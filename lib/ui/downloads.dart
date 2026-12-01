@@ -1,0 +1,257 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../core/download_service.dart';
+import '../state/app_state.dart';
+import 'widgets.dart';
+import 'theme.dart';
+
+/// 下载页（Dock：搜索 与 我的 之间）：任务列表、实时进度/网速、暂停/继续/取消。
+class DownloadsPage extends StatelessWidget {
+  const DownloadsPage({super.key});
+
+  String _label(DownloadStatus s) => switch (s) {
+        DownloadStatus.queued => '等待中',
+        DownloadStatus.running => '下载中',
+        DownloadStatus.paused => '已暂停',
+        DownloadStatus.converting => '正在转译',
+        DownloadStatus.completed => '已完成',
+        DownloadStatus.failed => '失败',
+      };
+
+  Color _color(DownloadStatus s, Color brand) => switch (s) {
+        DownloadStatus.converting => Colors.lightBlueAccent,
+        DownloadStatus.completed => Colors.greenAccent,
+        DownloadStatus.failed => Colors.redAccent,
+        DownloadStatus.paused => Colors.orangeAccent,
+        DownloadStatus.running => brand,
+        DownloadStatus.queued => Colors.white54,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final st = context.watch<AppState>();
+    final dl = context.watch<DownloadService>();
+    final c = AppColors(st.darkMode);
+
+    if (dl.tasks.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.download_outlined, size: 48, color: c.textSecondary),
+            const SizedBox(height: 12),
+            Text('还没有下载任务',
+                style: TextStyle(color: c.textSecondary, fontSize: 13)),
+            const SizedBox(height: 6),
+            Text('在播放页点「下载剧集」即可添加',
+                style: TextStyle(color: c.textSecondary, fontSize: 11)),
+          ],
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
+      itemCount: dl.tasks.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (_, i) {
+        final t = dl.tasks[i];
+        return ElasticIn(
+          delayMs: (i % 6) * 45,
+          child: glassCard(
+            color: c.surface.withOpacity(0.85),
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 46,
+                    height: 64,
+                    child: PosterImage(
+                      url: t.poster,
+                      baseUrl: st.baseUrl,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              t.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: c.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: _color(t.status, st.brand).withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              _label(t.status),
+                              style: TextStyle(
+                                  color: _color(t.status, st.brand), fontSize: 10),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(t.episodeName,
+                          style: TextStyle(
+                              color: c.textSecondary, fontSize: 11)),
+                      const SizedBox(height: 8),
+
+                      // 进度条：转译阶段显示转译进度
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: (t.status == DownloadStatus.converting
+                                  ? t.convertPercent
+                                  : t.percent) >
+                                0
+                              ? (t.status == DownloadStatus.converting
+                                      ? t.convertPercent
+                                      : t.percent) /
+                                  100
+                              : null,
+                          minHeight: 4,
+                          backgroundColor: Colors.white.withOpacity(0.18),
+                          color: t.status == DownloadStatus.converting
+                              ? Colors.lightBlueAccent
+                              : st.brand,
+                        ),
+                      ),
+                      if (t.convertMessage.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 10,
+                                height: 10,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 1.5,
+                                    color: Colors.lightBlueAccent),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '${t.convertMessage}${t.convertPercent > 0 ? ' ${t.convertPercent}%' : ''}',
+                                  style: const TextStyle(
+                                      color: Colors.lightBlueAccent,
+                                      fontSize: 11),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Text(
+                            (t.status == DownloadStatus.converting
+                                        ? t.convertPercent
+                                        : t.percent) >
+                                    0
+                                ? '${t.status == DownloadStatus.converting ? t.convertPercent : t.percent}%'
+                                : '—',
+                            style: TextStyle(
+                                color: c.textPrimary, fontSize: 11),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            t.status == DownloadStatus.running
+                                ? formatSpeed(t.speedBps)
+                                : (t.message.isNotEmpty ? t.message : ''),
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 11),
+                          ),
+                          const Spacer(),
+                          if (t.totalBytes > 0)
+                            Text(
+                              '${formatBytes(t.downloadedBytes)} / ${formatBytes(t.totalBytes)}',
+                              style: TextStyle(
+                                  color: c.textSecondary, fontSize: 10),
+                            ),
+                        ],
+                      ),
+                      if (t.segTotal > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(
+                            '分片 ${t.segDone} / ${t.segTotal}',
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 10),
+                          ),
+                        ),
+                      const SizedBox(height: 6),
+
+                      // 操作按钮
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (t.status == DownloadStatus.running)
+                            _miniBtn(Icons.pause, '暂停', () => dl.pause(t.id)),
+                          if (t.status == DownloadStatus.paused ||
+                              t.status == DownloadStatus.failed ||
+                              t.status == DownloadStatus.queued)
+                            _miniBtn(Icons.play_arrow, '继续', () => dl.resume(t.id)),
+                          if (t.status == DownloadStatus.completed)
+                            _miniBtn(Icons.delete_outline, '移除',
+                                () => dl.removeCompleted(t.id)),
+                          if (t.status == DownloadStatus.converting)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 6),
+                              child: Text('转译中…',
+                                  style: TextStyle(
+                                      color: Colors.lightBlueAccent,
+                                      fontSize: 11)),
+                            ),
+                          _miniBtn(Icons.close, '取消', () => dl.cancel(t.id)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _miniBtn(IconData icon, String label, VoidCallback onTap) => Padding(
+        padding: const EdgeInsets.only(left: 6),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: Colors.white70),
+                const SizedBox(width: 3),
+                Text(label,
+                    style: const TextStyle(color: Colors.white70, fontSize: 11)),
+              ],
+            ),
+          ),
+        ),
+      );
+}

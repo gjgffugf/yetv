@@ -1,6 +1,0 @@
--keepattributes *Annotation*
--keep class com.yetvplus.nativeapp.data.** { *; }
--keep class com.google.gson.** { *; }
--dontwarn okhttp3.**
--dontwarn okio.**
--dontwarn androidx.media3.**

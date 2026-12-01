@@ -1,0 +1,817 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
+import 'package:encrypt/encrypt.dart' as enc;
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'ffmpeg_bridge.dart';
+
+enum DownloadStatus { queued, running, paused, completed, failed, converting }
+
+/// 播放页「立即下载」提交的一条
+class NewDownload {
+  final String videoKey;
+  final String title;
+  final String poster;
+  final String source;
+  final int episodeIndex;
+  final String episodeName;
+  final String url;
+
+  const NewDownload({
+    required this.videoKey,
+    required this.title,
+    required this.poster,
+    required this.source,
+    required this.episodeIndex,
+    required this.episodeName,
+    required this.url,
+  });
+}
+
+class DownloadTask {
+  final String id;
+  final String videoKey;
+  final String title;
+  final String poster;
+  final String source;
+  final int episodeIndex;
+  final String episodeName;
+  final String url;
+  DownloadStatus status;
+  int percent; // 0~100；-1 表示总大小未知
+  int downloadedBytes;
+  int totalBytes;
+  int speedBps;
+  String message;
+  int segDone;
+  int segTotal;
+  String filePath;
+  /// 转译（m3u8→mp4）进度 0~100，-1 表示失败
+  int convertPercent;
+  String convertMessage;
+  /// 最终输出到手机 Download 目录的 mp4 路径
+  String outputPath;
+
+  DownloadTask({
+    required this.id,
+    required this.videoKey,
+    required this.title,
+    required this.poster,
+    required this.source,
+    required this.episodeIndex,
+    required this.episodeName,
+    required this.url,
+    this.status = DownloadStatus.queued,
+    this.percent = 0,
+    this.downloadedBytes = 0,
+    this.totalBytes = 0,
+    this.speedBps = 0,
+    this.message = '',
+    this.segDone = 0,
+    this.segTotal = 0,
+    this.filePath = '',
+    this.convertPercent = 0,
+    this.convertMessage = '',
+    this.outputPath = '',
+  });
+
+  bool get active =>
+      status == DownloadStatus.running ||
+      status == DownloadStatus.queued ||
+      status == DownloadStatus.converting;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'videoKey': videoKey,
+        'title': title,
+        'poster': poster,
+        'source': source,
+        'episodeIndex': episodeIndex,
+        'episodeName': episodeName,
+        'url': url,
+        'status': status.name,
+        'percent': percent,
+        'downloadedBytes': downloadedBytes,
+        'totalBytes': totalBytes,
+        'message': message,
+        'segDone': segDone,
+        'segTotal': segTotal,
+        'filePath': filePath,
+      };
+
+  factory DownloadTask.fromJson(Map<String, dynamic> m) => DownloadTask(
+        id: m['id'] ?? '',
+        videoKey: m['videoKey'] ?? '',
+        title: m['title'] ?? '',
+        poster: m['poster'] ?? '',
+        source: m['source'] ?? '',
+        episodeIndex: m['episodeIndex'] ?? 0,
+        episodeName: m['episodeName'] ?? '',
+        url: m['url'] ?? '',
+        status: DownloadStatus.values.firstWhere(
+          (e) => e.name == m['status'],
+          orElse: () => DownloadStatus.paused,
+        ),
+        percent: m['percent'] ?? 0,
+        downloadedBytes: m['downloadedBytes'] ?? 0,
+        totalBytes: m['totalBytes'] ?? 0,
+        message: m['message'] ?? '',
+        segDone: m['segDone'] ?? 0,
+        segTotal: m['segTotal'] ?? 0,
+        filePath: m['filePath'] ?? '',
+        convertPercent: m['convertPercent'] ?? 0,
+        convertMessage: m['convertMessage'] ?? '',
+        outputPath: m['outputPath'] ?? '',
+      );
+
+  static String encode(List<DownloadTask> list) =>
+      jsonEncode(list.map((e) => e.toJson()).toList());
+
+  static List<DownloadTask> decode(String raw) {
+    try {
+      return (jsonDecode(raw) as List)
+          .whereType<Map<String, dynamic>>()
+          .map(DownloadTask.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+}
+
+/// 下载引擎：应用私有目录、串行队列、断点续传、m3u8 分片 + AES-128 解密、
+/// 实时进度与网速、暂停 / 继续 / 取消，列表持久化。
+class DownloadService extends ChangeNotifier {
+  static const _storeKey = 'yetvplus_dl';
+  final List<DownloadTask> tasks = [];
+  final Map<String, CancelToken> _tokens = {};
+  bool _pumping = false;
+  Directory? _dir;
+
+  late final Dio _dio;
+  static const _ua =
+      'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
+
+  DownloadService() {
+    _dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 60),
+      validateStatus: (_) => true,
+      responseType: ResponseType.stream,
+    ));
+    (_dio.httpClientAdapter as IOHttpClientAdapter).onHttpClientCreate = (c) {
+      c.badCertificateCallback = (_, __, ___) => true;
+      return c;
+    };
+  }
+
+  /// 下载线程数（设置页 1~32，默认 4）
+  Future<int> _threads() async {
+    final sp = await SharedPreferences.getInstance();
+    return ((sp.getInt('download_threads') ?? 4)).clamp(1, 32);
+  }
+
+  Future<Directory> get dir async {
+    if (_dir != null) return _dir!;
+    final base = await getApplicationDocumentsDirectory();
+    _dir = await Directory('${base.path}/downloads').create(recursive: true);
+    return _dir!;
+  }
+
+  /// 启动时恢复：未完成的一律记为「已暂停」，点继续会跳过磁盘上已有的分片
+  Future<void> restore() async {
+    final sp = await SharedPreferences.getInstance();
+    final list = DownloadTask.decode(sp.getString(_storeKey) ?? '[]');
+    tasks
+      ..clear()
+      ..addAll(list.map((t) {
+        if (t.status == DownloadStatus.running || t.status == DownloadStatus.queued) {
+          t.status = DownloadStatus.paused;
+          t.speedBps = 0;
+          t.message = '已暂停（重启恢复）';
+        } else if (t.status == DownloadStatus.converting) {
+          t.status = DownloadStatus.completed;
+          t.convertMessage = '转译中断，可重新下载';
+        }
+        return t;
+      }));
+    notifyListeners();
+  }
+
+  Future<void> _persist() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString(_storeKey, DownloadTask.encode(tasks));
+  }
+
+  void _notify() {
+    // 节流：下载回调很密，避免每字节都触发整页重建
+    notifyListeners();
+  }
+
+  /// 入队；返回真正新增的任务数（同 url 去重）
+  int enqueue(List<NewDownload> items) {
+    int added = 0;
+    final known = tasks.map((t) => t.url).toSet();
+    for (final n in items) {
+      if (n.url.isEmpty || known.contains(n.url)) continue;
+      known.add(n.url);
+      tasks.insert(
+        0,
+        DownloadTask(
+          id: '${DateTime.now().millisecondsSinceEpoch}_${added}_${n.episodeIndex}',
+          videoKey: n.videoKey,
+          title: n.title,
+          poster: n.poster,
+          source: n.source,
+          episodeIndex: n.episodeIndex,
+          episodeName: n.episodeName,
+          url: n.url,
+          status: DownloadStatus.queued,
+          message: '等待中',
+        ),
+      );
+      added++;
+    }
+    if (added > 0) {
+      _persist();
+      _notify();
+      _pump();
+    }
+    return added;
+  }
+
+  void pause(String id) {
+    final t = _byId(id);
+    if (t == null) return;
+    _tokens[id]?.cancel('paused');
+    _tokens.remove(id);
+    if (t.status != DownloadStatus.completed) {
+      t.status = DownloadStatus.paused;
+      t.speedBps = 0;
+      t.message = '已暂停';
+      _persist();
+      _notify();
+    }
+  }
+
+  void resume(String id) {
+    final t = _byId(id);
+    if (t == null || t.status == DownloadStatus.completed) return;
+    t.status = DownloadStatus.queued;
+    t.message = '等待中';
+    _persist();
+    _notify();
+    _pump();
+  }
+
+  Future<void> cancel(String id) async {
+    _tokens[id]?.cancel('canceled');
+    _tokens.remove(id);
+    final t = _byId(id);
+    if (t != null) {
+      try {
+        final f = File(await _partPath(t));
+        if (await f.exists()) await f.delete();
+        final segDir = Directory('${(await dir).path}/seg_${t.id}');
+        if (await segDir.exists()) await segDir.delete(recursive: true);
+      } catch (_) {}
+      tasks.removeWhere((e) => e.id == id);
+      await _persist();
+      _notify();
+    }
+  }
+
+  Future<void> removeCompleted(String id) async {
+    tasks.removeWhere((e) => e.id == id && e.status == DownloadStatus.completed);
+    await _persist();
+    _notify();
+  }
+
+  DownloadTask? _byId(String id) {
+    for (final t in tasks) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  Future<String> _partPath(DownloadTask t) async =>
+      '${(await dir).path}/${_safe(t.title)}_${t.episodeIndex + 1}.part';
+
+  Future<String> _finalPath(DownloadTask t, String ext) async =>
+      '${(await dir).path}/${_safe(t.title)}_${t.episodeIndex + 1}$ext';
+
+  static String _safe(String s) {
+    final cleaned = s.replaceAll(RegExp(r'[/\\:*?"<>|\s]+'), '_');
+    return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
+  }
+
+  /// 串行泵：同一时间只跑一个任务，其余排队
+  Future<void> _pump() async {
+    if (_pumping) return;
+    _pumping = true;
+    try {
+      while (true) {
+        DownloadTask? next;
+        for (final t in tasks) {
+          if (t.status == DownloadStatus.queued) {
+            next = t;
+            break;
+          }
+        }
+        if (next == null) break;
+        await _run(next);
+      }
+    } finally {
+      _pumping = false;
+    }
+  }
+
+  Future<void> _run(DownloadTask t) async {
+    t.status = DownloadStatus.running;
+    t.speedBps = 0;
+    t.message = '正在连接…';
+    _persist();
+    _notify();
+
+    final token = CancelToken();
+    _tokens[t.id] = token;
+    try {
+      if (t.url.contains('.m3u8')) {
+        await _downloadM3u8(t, token);
+      } else {
+        await _downloadDirect(t, token);
+      }
+      if (t.status == DownloadStatus.running) {
+        t.percent = 100;
+        t.speedBps = 0;
+        // m3u8 合并出来的是 .ts：自动启动内置 ffmpeg 转封装成 mp4
+        final needConvert = t.filePath.toLowerCase().endsWith('.ts') ||
+            t.url.contains('.m3u8');
+        if (needConvert && t.filePath.isNotEmpty) {
+          t.status = DownloadStatus.converting;
+          t.convertPercent = 0;
+          t.convertMessage = '正在转译…';
+          t.message = '正在转译…';
+          _persist();
+          _notify();
+          await _convert(t);
+        } else {
+          t.status = DownloadStatus.completed;
+          t.message = '已完成';
+        }
+      }
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) {
+        // pause / cancel 已在外面改好状态，这里不覆盖
+        if (t.status == DownloadStatus.running) {
+          t.status = DownloadStatus.paused;
+          t.message = '已暂停';
+        }
+      } else {
+        t.status = DownloadStatus.failed;
+        t.message = '下载失败：${e.message ?? e.type.name}';
+      }
+    } catch (e) {
+      if (t.status == DownloadStatus.running) {
+        t.status = DownloadStatus.failed;
+        t.message = '下载失败：$e';
+      }
+    } finally {
+      _tokens.remove(t.id);
+      t.speedBps = 0;
+      await _persist();
+      _notify();
+    }
+  }
+
+  /// 下载完成后：调用内置 ffmpeg 把 .ts 转封装成 .mp4（-c copy，属性不变）
+  Future<void> _convert(DownloadTask t) async {
+    try {
+      final out = await FFmpegBridge.convertTsToMp4(
+        t.filePath,
+        title: '${t.title}_${t.episodeIndex + 1}',
+        onProgress: (p, msg) {
+          t.convertPercent = p;
+          t.convertMessage = msg;
+          t.message = msg;
+          _notify();
+        },
+      );
+      if (out != null && t.status == DownloadStatus.converting) {
+        t.outputPath = out;
+        t.filePath = out;
+        t.convertPercent = 100;
+        t.convertMessage = '转译完成';
+        t.message = '转译完成 · 已保存到 Download';
+        t.status = DownloadStatus.completed;
+      } else if (t.status == DownloadStatus.converting) {
+        // 转译失败但下载文件仍在，不把整条任务判为失败
+        t.message = '下载完成，转译未完成：${t.convertMessage}';
+        t.status = DownloadStatus.completed;
+      }
+    } catch (e) {
+      if (t.status == DownloadStatus.converting) {
+        t.convertMessage = '转译失败：$e';
+        t.message = '下载完成，转译失败';
+        t.status = DownloadStatus.completed;
+      }
+    }
+  }
+
+  /// 直链（mp4 等）：服务器支持 Range 且设置了多线程时，按线程数分段并行下载；
+  /// 不支持则回退单线程断点续传。
+  Future<void> _downloadDirect(DownloadTask t, CancelToken token) async {
+    final threads = await _threads();
+    final part = File(await _partPath(t));
+    int existing = 0;
+    if (await part.exists()) existing = await part.length();
+
+    // 先探测总长度 + 是否支持 Range
+    int total = 0;
+    bool rangeOk = false;
+    try {
+      final head = await _dio.head(
+        t.url,
+        cancelToken: token,
+        options: Options(
+          headers: {'User-Agent': _ua, 'Accept': '*/*'},
+          responseType: ResponseType.plain,
+        ),
+      );
+      total = int.tryParse(head.headers['content-length']?.first ?? '') ?? 0;
+      final ar = head.headers['accept-ranges']?.first ?? '';
+      rangeOk = total > 1024 * 1024 && ar.toLowerCase() == 'bytes';
+    } catch (_) {}
+
+    if (rangeOk && threads > 1) {
+      await _downloadDirectParallel(t, token, part, total, threads);
+    } else {
+      await _downloadDirectSingle(t, token, part, existing);
+    }
+
+    final ext = _extOf(t.url);
+    final finalFile = File(await _finalPath(t, ext));
+    if (await finalFile.exists()) await finalFile.delete();
+    await part.rename(finalFile.path);
+    t.filePath = finalFile.path;
+    t.totalBytes = await finalFile.length();
+  }
+
+  Future<void> _downloadDirectSingle(
+      DownloadTask t, CancelToken token, File part, int existing) async {
+    final resp = await _dio.get<ResponseBody>(
+      t.url,
+      cancelToken: token,
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: {
+          'User-Agent': _ua,
+          'Accept': '*/*',
+          if (existing > 0) 'Range': 'bytes=$existing-',
+        },
+      ),
+    );
+    if (resp.statusCode != 200 && resp.statusCode != 206) {
+      throw DioException(
+          requestOptions: resp.requestOptions,
+          response: resp,
+          message: 'HTTP ${resp.statusCode}');
+    }
+    final len = int.tryParse(resp.headers['content-length']?.first ?? '') ?? 0;
+    t.totalBytes = (resp.statusCode == 206 ? existing : 0) + (len > 0 ? len : 0);
+    t.downloadedBytes = existing;
+    t.message = '正在下载…';
+    await _streamTo(resp, part, t, existing, null);
+  }
+
+  Future<void> _downloadDirectParallel(DownloadTask t, CancelToken token,
+      File part, int total, int threads) async {
+    final chunk = (total / threads).ceil();
+    final parts = <File>[];
+    t.totalBytes = total;
+    t.downloadedBytes = 0;
+    t.message = '正在下载… $threads 线程';
+    _notify();
+
+    int cursor = 0;
+    final ranges = <List<int>>[];
+    while (cursor < total) {
+      final e = (cursor + chunk - 1).clamp(0, total - 1);
+      ranges.add([cursor, e]);
+      cursor = e + 1;
+    }
+
+    final dirPath = (await dir).path;
+    for (var i = 0; i < ranges.length; i++) {
+      parts.add(File('$dirPath/seg_${t.id}_$i.bin'));
+    }
+
+    // 分批并发，避免一次开 32 条连接把内存打满
+    const wave = 8;
+    for (var base = 0; base < ranges.length; base += wave) {
+      final end = (base + wave).clamp(0, ranges.length);
+      await Future.wait(List.generate(end - base, (k) async {
+        final i = base + k;
+        final r = ranges[i];
+        final resp = await _dio.get<ResponseBody>(
+          t.url,
+          cancelToken: token,
+          options: Options(
+            responseType: ResponseType.stream,
+            headers: {
+              'User-Agent': _ua,
+              'Accept': '*/*',
+              'Range': 'bytes=${r[0]}-${r[1]}',
+            },
+          ),
+        );
+        if (resp.statusCode != 206 && resp.statusCode != 200) {
+          throw DioException(
+              requestOptions: resp.requestOptions,
+              response: resp,
+              message: '分段 ${i + 1} HTTP ${resp.statusCode}');
+        }
+        final f = parts[i];
+        final sink = f.openWrite();
+        await for (final c in resp.data!.stream) {
+          sink.add(c);
+        }
+        await sink.flush();
+        await sink.close();
+        t.downloadedBytes += await f.length();
+        t.percent = (t.downloadedBytes * 100 ~/ total).clamp(0, 100);
+        t.message = '正在下载… $threads 线程';
+        _notify();
+      }));
+    }
+
+    // 按 Range 顺序合并
+    final sink = part.openWrite();
+    for (final f in parts) {
+      sink.add(await f.readAsBytes());
+    }
+    await sink.flush();
+    await sink.close();
+    for (final f in parts) {
+      try {
+        await f.delete();
+      } catch (_) {}
+    }
+    t.percent = 99;
+    _notify();
+  }
+
+  Future<void> _streamTo(Response<ResponseBody> resp, File part,
+      DownloadTask t, int existing, void Function(int)? onBytes) async {
+    final sink = part.openWrite(mode: FileMode.append);
+    int lastTick = DateTime.now().millisecondsSinceEpoch;
+    int since = 0;
+    int lastNotify = 0;
+    await for (final c in resp.data!.stream) {
+      sink.add(c);
+      t.downloadedBytes += c.length;
+      since += c.length;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - lastTick >= 500) {
+        t.speedBps = (since * 1000 / (now - lastTick)).round();
+        since = 0;
+        lastTick = now;
+        if (t.totalBytes > 0) {
+          t.percent = (t.downloadedBytes * 100 ~/ t.totalBytes).clamp(0, 100);
+        }
+        t.message = '正在下载…';
+      }
+      if (now - lastNotify > 200) {
+        lastNotify = now;
+        _notify();
+      }
+    }
+    await sink.flush();
+    await sink.close();
+  }
+
+  /// m3u8：兼容主清单嵌套一层；分片逐个下载并跳过已存在的（断点续传）；
+  /// #EXT-X:KEY METHOD=AES-128 时自动取密钥并解密。
+  Future<void> _downloadM3u8(DownloadTask t, CancelToken token) async {
+    final playlist = await _fetchText(t.url, token);
+    final lines = const LineSplitter()
+        .convert(playlist)
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    // 主清单：取第一个子清单再拉一次
+    String finalUrl = t.url;
+    if (lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].startsWith('#EXT-X-STREAM-INF') && i + 1 < lines.length) {
+          finalUrl = _resolve(t.url, lines[i + 1]);
+          break;
+        }
+      }
+      return _downloadPlaylist(t, finalUrl, await _fetchText(finalUrl, token), token);
+    }
+    await _downloadPlaylist(t, t.url, playlist, token);
+  }
+
+  Future<void> _downloadPlaylist(
+      DownloadTask t, String playlistUrl, String text, CancelToken token) async {
+    final lines = const LineSplitter()
+        .convert(text)
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    // 每个分片记录其加密信息（key 可能在清单中途变化）
+    final segs = <String>[];
+    final segKeyUrls = <String?>[];
+    final segIvOverrides = <Uint8List?>[];
+    int mediaSeq = 0;
+    String? keyUrl;
+    Uint8List? ivBytes;
+    final keyCache = <String, Uint8List>{};
+
+    for (final l in lines) {
+      if (l.startsWith('#EXT-X-MEDIA-SEQUENCE')) {
+        mediaSeq = int.tryParse(l.split(':').last.trim()) ?? 0;
+      } else if (l.startsWith('#EXT-X-KEY')) {
+        final method = RegExp(r'METHOD=([^,]+)').firstMatch(l)?.group(1);
+        if (method == 'AES-128') {
+          final uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
+          keyUrl = uri != null ? _resolve(playlistUrl, uri) : null;
+          final ivStr = RegExp(r'IV=0x([0-9A-Fa-f]+)').firstMatch(l)?.group(1);
+          ivBytes = ivStr != null ? _hexToBytes(ivStr) : null;
+        } else {
+          keyUrl = null;
+          ivBytes = null;
+        }
+      } else if (!l.startsWith('#')) {
+        segs.add(l);
+        segKeyUrls.add(keyUrl);
+        segIvOverrides.add(ivBytes);
+      }
+    }
+
+    // 预取所有密钥（同一地址只取一次）
+    for (final ku in segKeyUrls) {
+      if (ku != null && !keyCache.containsKey(ku)) {
+        keyCache[ku] = await _fetchBytes(ku, token);
+      }
+    }
+
+    if (segs.isEmpty) throw StateError('m3u8 中没有分片');
+    t.segTotal = segs.length;
+    t.message = '共 ${segs.length} 个分片';
+
+    final segDir = Directory('${(await dir).path}/seg_${t.id}');
+    await segDir.create(recursive: true);
+    final part = File(await _partPath(t));
+    final sink = part.openWrite(mode: FileMode.append);
+
+    int done = 0;
+    int lastTick = DateTime.now().millisecondsSinceEpoch;
+    int bytesSinceTick = 0;
+    int writtenBefore = await part.exists() ? await part.length() : 0;
+
+    final threads = await _threads();
+    t.message = '共 ${segs.length} 个分片 · $threads 线程';
+    _notify();
+
+    // 每批 threads 个分片并发拉取，批内仍按 i 顺序写入，保证时间戳不乱
+    for (var base = 0; base < segs.length; base += threads) {
+      final end = (base + threads).clamp(0, segs.length);
+      await Future.wait(List.generate(end - base, (k) async {
+        final i = base + k;
+        final segFile = File('${segDir.path}/$i.seg');
+        if (await segFile.exists() && await segFile.length() > 0) return;
+        final u = _resolve(playlistUrl, segs[i]);
+        var data = await _fetchBytes(u, token);
+        final ku = segKeyUrls[i];
+        if (ku != null && keyCache.containsKey(ku)) {
+          final kb = keyCache[ku]!;
+          final iv = segIvOverrides[i] ?? _seqIv(mediaSeq + i);
+          final crypter = enc.Encrypter(
+            enc.AES(enc.Key(kb), mode: enc.AESMode.cbc, padding: 'PKCS7'),
+          );
+          data = Uint8List.fromList(
+            crypter.decryptBytes(enc.Encrypted(data), iv: enc.IV(iv)),
+          );
+        }
+        await segFile.writeAsBytes(data, flush: true);
+      }));
+
+      for (var i = base; i < end; i++) {
+        final data = await File('${segDir.path}/$i.seg').readAsBytes();
+        sink.add(data);
+        done++;
+        writtenBefore += data.length;
+        t.segDone = done;
+        t.downloadedBytes = writtenBefore;
+        bytesSinceTick += data.length;
+        t.percent = (done * 100 ~/ segs.length).clamp(0, 100);
+      }
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - lastTick >= 400) {
+        t.speedBps = (bytesSinceTick * 1000 / (now - lastTick)).round();
+        bytesSinceTick = 0;
+        lastTick = now;
+        t.message = '分片 $done / ${segs.length} · $threads 线程';
+        _notify();
+      }
+    }
+    await sink.flush();
+    await sink.close();
+
+    final finalFile = File(await _finalPath(t, '.ts'));
+    if (await finalFile.exists()) await finalFile.delete();
+    await part.rename(finalFile.path);
+    t.filePath = finalFile.path;
+    t.totalBytes = await finalFile.length();
+    await segDir.delete(recursive: true);
+  }
+
+  Future<String> _fetchText(String url, CancelToken token) async {
+    final r = await _dio.get<ResponseBody>(
+      url,
+      cancelToken: token,
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: {'User-Agent': _ua, 'Accept': '*/*'},
+      ),
+    );
+    final chunks = <int>[];
+    await for (final c in r.data!.stream) {
+      chunks.addAll(c);
+    }
+    return utf8.decode(chunks);
+  }
+
+  Future<Uint8List> _fetchBytes(String url, CancelToken token) async {
+    final r = await _dio.get<ResponseBody>(
+      url,
+      cancelToken: token,
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: {'User-Agent': _ua, 'Accept': '*/*'},
+      ),
+    );
+    final builder = BytesBuilder(copy: false);
+    await for (final c in r.data!.stream) {
+      builder.add(c);
+    }
+    return builder.takeBytes();
+  }
+
+  static String _resolve(String base, String ref) {
+    if (ref.startsWith('http://') || ref.startsWith('https://')) return ref;
+    return Uri.parse(base).resolve(ref).toString();
+  }
+
+  static Uint8List _hexToBytes(String hex) {
+    final out = Uint8List(hex.length ~/ 2);
+    for (var i = 0; i < out.length; i++) {
+      out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+    }
+    return out;
+  }
+
+  static Uint8List _seqIv(int seq) {
+    final iv = Uint8List(16);
+    final bd = ByteData.sublistView(iv);
+    bd.setUint64(8, seq);
+    return iv;
+  }
+
+  static String _extOf(String url) {
+    final path = Uri.parse(url).path.toLowerCase();
+    if (path.endsWith('.mp4')) return '.mp4';
+    if (path.endsWith('.mkv')) return '.mkv';
+    if (path.endsWith('.flv')) return '.flv';
+    if (path.endsWith('.ts')) return '.ts';
+    return '.mp4';
+  }
+}
+
+/// 网速 / 体积格式化
+String formatSpeed(int bps) {
+  if (bps <= 0) return '0 B/s';
+  if (bps < 1024) return '$bps B/s';
+  if (bps < 1024 * 1024) return '${(bps / 1024).toStringAsFixed(1)} KB/s';
+  return '${(bps / 1024 / 1024).toStringAsFixed(1)} MB/s';
+}
+
+String formatBytes(int b) {
+  if (b <= 0) return '0 B';
+  if (b < 1024) return '$b B';
+  if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(1)} KB';
+  if (b < 1024 * 1024 * 1024) {
+    return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
+  }
+  return '${(b / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
+}

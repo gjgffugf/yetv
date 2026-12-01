@@ -1,0 +1,326 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../core/api.dart';
+import '../core/models.dart';
+import '../core/prefs.dart';
+import '../state/app_state.dart';
+import 'widgets.dart';
+import 'theme.dart';
+import 'detail.dart';
+
+/// 首页：大栏目 + 子栏目 + 3 列海报网格，上拉加载下一页，24h 缓存。
+class HomePage extends StatefulWidget {
+  final Api api;
+  final Prefs prefs;
+  const HomePage({super.key, required this.api, required this.prefs});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _section = 0;
+  int _tag = 0;
+  int _page = 0;
+  final List<DoubanItem> _items = [];
+  bool _loading = false;
+  bool _loadingMore = false;
+  String _error = '';
+  int _generation = 0; // 竞态保护：切栏目时丢弃旧请求的结果
+  final _scroll = ScrollController();
+
+  static const _pageSize = 24;
+
+  MainSection get _sec => kMainSections[_section];
+  String get _tagName =>
+      _sec.tags.isEmpty ? '热门' : _sec.tags[_tag.clamp(0, _sec.tags.length - 1)];
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 200) {
+        _loadMore();
+      }
+    });
+    _load(reset: true);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  String _cacheKey() => '${_sec.type}:$_tagName:$_page';
+
+  Future<void> _load({bool reset = true, String? fallbackTag}) async {
+    final gen = ++_generation;
+    final tag = fallbackTag ?? _tagName;
+    final type = _sec.type;
+    if (reset) {
+      setState(() {
+        _page = 0;
+        _items.clear();
+        _loading = true;
+        _error = '';
+      });
+    } else {
+      if (_loadingMore) return;
+      setState(() => _loadingMore = true);
+    }
+
+    // 24h 缓存（仅首屏）
+    if (reset) {
+      final cached = await widget.prefs.getCache(_cacheKey());
+      if (cached != null) {
+        try {
+          final arr = (jsonDecode(cached) as List)
+              .whereType<Map<String, dynamic>>()
+              .map((m) => DoubanItem(
+                    id: m['id'] ?? '',
+                    title: m['title'] ?? '',
+                    poster: m['poster'] ?? '',
+                    rate: m['rate'] ?? '',
+                    year: m['year'] ?? '',
+                  ))
+              .toList();
+          if (gen != _generation) return;
+          setState(() {
+            _items.addAll(arr);
+            _loading = false;
+          });
+          return;
+        } catch (_) {}
+      }
+    }
+
+    try {
+      final list = await widget.api.douban(type, tag,
+          limit: _pageSize, start: _page * _pageSize);
+      if (gen != _generation) return; // 旧结果作废
+      final known = _items.map((e) => e.id).toSet();
+      final added = list.where((e) => !known.contains(e.id)).toList();
+      setState(() {
+        _items.addAll(added);
+        _loading = false;
+        _loadingMore = false;
+      });
+      if (reset) {
+        await widget.prefs.putCache(
+          _cacheKey(),
+          jsonEncode(_items
+              .map((e) => {
+                    'id': e.id,
+                    'title': e.title,
+                    'poster': e.poster,
+                    'rate': e.rate,
+                    'year': e.year,
+                  })
+              .toList()),
+        );
+      }
+      // 空结果自动回退第一个标签
+      if (_items.isEmpty && fallbackTag == null && tag != _sec.tags.first) {
+        await _load(reset: true, fallbackTag: _sec.tags.first);
+        return;
+      }
+      if (_items.isEmpty) {
+        setState(() => _error = '暂无数据，可点下方按钮重试或换个子栏目');
+      }
+    } catch (e) {
+      if (gen != _generation) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _error = e.toString().toLowerCase().contains('timeout')
+            ? '加载超时，可点下方按钮重试'
+            : '加载失败：$e';
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || _error.isNotEmpty) return;
+    _page++;
+    await _load(reset: false);
+  }
+
+  void _changeSection(int i) {
+    if (_section == i) return;
+    setState(() {
+      _section = i;
+      _tag = 0;
+    });
+    _load(reset: true);
+  }
+
+  void _changeTag(int i) {
+    if (_tag == i) return;
+    setState(() => _tag = i);
+    _load(reset: true);
+  }
+
+  void _open(DoubanItem d, AppState state) {
+    // 直达详情：框架立刻渲染，源在详情内异步解析，不等网络
+    state.openDetail(douban: d);
+    Navigator.of(context).push(elasticRoute(DetailPage(api: widget.api, prefs: widget.prefs)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final c = AppColors(state.darkMode);
+    final base = state.baseUrl;
+    return Column(
+      children: [
+        // 大栏目
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            itemCount: kMainSections.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final active = i == _section;
+              return GestureDetector(
+                onTap: () => _changeSection(i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 340),
+                  curve: Curves.easeOutBack,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: active ? state.brand.withOpacity(0.24) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: active ? state.brand : Colors.transparent,
+                    ),
+                  ),
+                  child: Text(
+                    kMainSections[i].name,
+                    style: TextStyle(
+                      color: active ? Colors.white : c.textSecondary,
+                      fontSize: active ? 15 : 14,
+                      fontWeight: active ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        // 子栏目
+        SizedBox(
+          height: 38,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            itemCount: _sec.tags.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 6),
+            itemBuilder: (_, i) {
+              final active = i == _tag;
+              return GestureDetector(
+                onTap: () => _changeTag(i),
+                child: AnimatedScale(
+                  scale: active ? 1.06 : 1.0,
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutBack,
+                  child: Chip(
+                    label: Text(_sec.tags[i], style: const TextStyle(fontSize: 11)),
+                    backgroundColor: active
+                        ? state.brand.withOpacity(0.30)
+                        : c.surface.withOpacity(0.6),
+                    side: BorderSide.none,
+                    padding: EdgeInsets.zero,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        // 网格（带淡入过渡）
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 260),
+            child: _loading
+                ? Center(child: CircleLoading(text: '正在加载…', color: state.brand))
+                : _error.isNotEmpty && _items.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(_error, style: TextStyle(color: c.hint, fontSize: 13)),
+                            const SizedBox(height: 10),
+                            ElevatedButton(
+                              onPressed: () => _load(reset: true),
+                              child: const Text('重试'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : GridView.builder(
+                        key: ValueKey('$_section:$_tag'),
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          childAspectRatio: 0.62,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 10,
+                        ),
+                        itemCount: _items.length + (_loadingMore ? 1 : 0),
+                        itemBuilder: (_, i) {
+                          if (i >= _items.length) {
+                            return const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(12),
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            );
+                          }
+                          final d = _items[i];
+                          return ElasticIn(
+                            delayMs: (i % 9) * 35,
+                            child: GestureDetector(
+                              onTap: () => _open(d, state),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: PosterImage(
+                                        url: d.poster,
+                                        baseUrl: base,
+                                        fit: BoxFit.cover,
+                                        badge: d.rate.isEmpty ? null : d.rate,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    d.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: c.textPrimary, fontSize: 12),
+                                  ),
+                                  if (d.year.isNotEmpty)
+                                    Text(d.year,
+                                        style: TextStyle(
+                                            color: c.textSecondary, fontSize: 10)),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ),
+      ],
+    );
+  }
+}

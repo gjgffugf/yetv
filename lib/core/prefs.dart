@@ -1,0 +1,160 @@
+import 'package:shared_preferences/shared_preferences.dart';
+import 'models.dart';
+
+/// 本地持久化：与 Kotlin 版 Prefs.kt 的键名保持一致，方便双版行为对齐。
+class Prefs {
+  static const _defaultBase = 'https://ytv.ffurry.cc.cd';
+  SharedPreferences? _sp;
+
+  Future<SharedPreferences> get sp async =>
+      _sp ??= await SharedPreferences.getInstance();
+
+  Future<String> get baseUrl async => (await sp).getString('base_url') ?? _defaultBase;
+  Future<void> setBaseUrl(String v) async =>
+      (await sp).setString('base_url', v.trim().isEmpty ? _defaultBase : v.trim());
+
+  Future<String> get apiPrefix async => (await sp).getString('api_prefix') ?? '';
+  Future<void> setApiPrefix(String v) async => (await sp).setString('api_prefix', v);
+
+  Future<String> get cookie async => (await sp).getString('cookie') ?? '';
+  Future<void> setCookie(String v) async => (await sp).setString('cookie', v);
+  bool isLoggedInSync(String cookie) => cookie.isNotEmpty;
+
+  Future<String> get role async => (await sp).getString('role') ?? '';
+  Future<void> setRole(String v) async => (await sp).setString('role', v);
+
+  Future<String> get storageType async => (await sp).getString('storage_type') ?? '';
+  Future<void> setStorageType(String v) async => (await sp).setString('storage_type', v);
+  bool _localMode(String t) => t.toLowerCase() == 'localstorage';
+  Future<bool> get storageTypeIsLocal async => _localMode(await storageType);
+
+  Future<String> get siteName async => (await sp).getString('site_name') ?? 'YETVPLUS';
+  Future<void> setSiteName(String v) async => (await sp).setString('site_name', v);
+
+  Future<String> get announcement async => (await sp).getString('announcement') ?? '';
+  Future<void> setAnnouncement(String v) async => (await sp).setString('announcement', v);
+
+  Future<bool> get registerEnabled async => (await sp).getBool('register_enabled') ?? false;
+  Future<void> setRegisterEnabled(bool v) async => (await sp).setBool('register_enabled', v);
+
+  Future<bool> get registerNeedInvite async => (await sp).getBool('reg_invite') ?? false;
+  Future<void> setRegisterNeedInvite(bool v) async => (await sp).setBool('reg_invite', v);
+
+  Future<bool> get oidcEnabled async => (await sp).getBool('oidc_enabled') ?? false;
+  Future<void> setOidcEnabled(bool v) async => (await sp).setBool('oidc_enabled', v);
+  Future<String> get oidcButtonText async => (await sp).getString('oidc_text') ?? '其他登录';
+  Future<void> setOidcButtonText(String v) async => (await sp).setString('oidc_text', v);
+  Future<String> get oidcAuthUrl async => (await sp).getString('oidc_auth') ?? '';
+  Future<void> setOidcAuthUrl(String v) async => (await sp).setString('oidc_auth', v);
+
+  Future<int> get themeColor async => (await sp).getInt('theme_color') ?? 0xFF7C6BFF;
+  Future<void> setThemeColor(int v) async => (await sp).setInt('theme_color', v);
+
+  Future<bool> get darkMode async => (await sp).getBool('dark_mode') ?? true;
+  Future<void> setDarkMode(bool v) async => (await sp).setBool('dark_mode', v);
+
+  Future<int> get refreshRate async => (await sp).getInt('refresh_rate') ?? 60;
+  Future<void> setRefreshRate(int v) async => (await sp).setInt('refresh_rate', v);
+
+  Future<String> get bgPath async => (await sp).getString('bg_path') ?? '';
+  Future<void> setBgPath(String v) async => (await sp).setString('bg_path', v);
+  // 下载线程数：默认 4，最高 32
+  Future<int> get downloadThreads async =>
+      ((await sp).getInt('download_threads') ?? 4).clamp(1, 32);
+  Future<void> setDownloadThreads(int v) async =>
+      (await sp).setInt('download_threads', v.clamp(1, 32));
+
+  Future<double> get bgDim async => (await sp).getDouble('bg_dim') ?? 0.35;
+  Future<void> setBgDim(double v) async => (await sp).setDouble('bg_dim', v);
+
+  Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
+  Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
+
+  // ---- 启动加载缓存（24 小时）----
+  Future<int> get splashLoadedAt async => (await sp).getInt('splash_loaded_at') ?? 0;
+  Future<void> setSplashLoadedAt(int v) async => (await sp).setInt('splash_loaded_at', v);
+  Future<bool> get splashValid async {
+    final t = await splashLoadedAt;
+    return DateTime.now().millisecondsSinceEpoch - t < 24 * 60 * 60 * 1000;
+  }
+
+  // ---- 搜索历史 ----
+  Future<List<String>> get searchHistory async =>
+      (await sp).getStringList('search_history') ?? <String>[];
+  Future<void> addSearchHistory(String q) async {
+    final t = q.trim();
+    if (t.isEmpty) return;
+    final list = await searchHistory;
+    list
+      ..remove(t)
+      ..insert(0, t);
+    await (await sp).setStringList('search_history', list.take(20).toList());
+  }
+  Future<void> removeSearchHistory(String q) async {
+    final list = await searchHistory;
+    list.remove(q);
+    await (await sp).setStringList('search_history', list);
+  }
+  Future<void> clearSearchHistory() async =>
+      (await sp).setStringList('search_history', []);
+
+  // ---- 观看进度（集数记忆）----
+  Future<double> getProgress(String videoKey, int index) async =>
+      (await sp).getDouble('wp_${videoKey}_$index') ?? 0.0;
+  Future<void> setProgress(String videoKey, int index, double p) async =>
+      (await sp).setDouble('wp_${videoKey}_$index', p.clamp(0.0, 1.0));
+  Future<bool> isFinished(String videoKey, int index) async =>
+      (await sp).getBool('wf_${videoKey}_$index') ?? false;
+  Future<void> setFinished(String videoKey, int index, bool v) async =>
+      (await sp).setBool('wf_${videoKey}_$index', v);
+
+  Future<void> clearProgress() async {
+    final p = await sp;
+    for (final k in p.getKeys().toList()) {
+      if (k.startsWith('wp_') || k.startsWith('wf_')) p.remove(k);
+    }
+  }
+
+  // ---- 观看记录：按片名去重，一部片只留最新一条 ----
+  Future<List<WatchRecord>> get watchRecords async =>
+      WatchRecord.decode((await sp).getString('watch_records') ?? '[]');
+  Future<void> putWatchRecord(WatchRecord r) async {
+    final list = await watchRecords;
+    list.removeWhere((e) => e.title == r.title || e.videoKey == r.videoKey);
+    list.insert(0, r);
+    await (await sp).setString('watch_records', WatchRecord.encode(list));
+  }
+  Future<void> removeWatchRecord(String key) async {
+    final list = await watchRecords;
+    list.removeWhere((e) => e.videoKey == key);
+    await (await sp).setString('watch_records', WatchRecord.encode(list));
+  }
+  Future<void> clearWatchRecords() async =>
+      (await sp).setString('watch_records', '[]');
+
+  // ---- 首页榜单 24h 缓存 ----
+  Future<String?> getCache(String key) async {
+    final p = await sp;
+    final ts = p.getInt('cache_${key}_ts') ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - ts > 24 * 60 * 60 * 1000) {
+      return null;
+    }
+    return p.getString('cache_$key');
+  }
+  Future<void> putCache(String key, String json) async {
+    final p = await sp;
+    await p.setString('cache_$key', json);
+    await p.setInt('cache_${key}_ts', DateTime.now().millisecondsSinceEpoch);
+  }
+  Future<void> clearCache() async {
+    final p = await sp;
+    for (final k in p.getKeys().toList()) {
+      if (k.startsWith('cache_')) p.remove(k);
+    }
+  }
+
+  Future<void> logout() async {
+    await setCookie('');
+    await setRole('');
+  }
+}

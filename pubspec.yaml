@@ -1,0 +1,32 @@
+name: yetvplus
+description: YETV PLUS — 原生接口驱动的影视聚合客户端（Flutter 版，与原 Kotlin 版功能对齐）
+publish_to: 'none'
+version: 1.0.2+3
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dio: ^5.4.3+1
+  shared_preferences: ^2.2.3
+  cached_network_image: ^3.3.1
+  video_player: ^2.8.6
+  path_provider: ^2.1.2
+  provider: ^6.1.2
+  encrypt: ^5.0.3
+  url_launcher: ^6.2.6
+  connectivity_plus: ^6.0.5
+  image_picker: ^1.0.7
+  # 内置 ffmpeg（社区维护的 FFmpegKit 续版，构建时把 .so 打进 APK）
+  ffmpeg_kit_flutter_new: 4.6.8
+
+dev_dependencies:
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  # 声明整个目录：往 assets/ 放 bg_1.jpg … bg_20.jpg 即自动参与随机，无需改代码
+  assets:
+    - assets/

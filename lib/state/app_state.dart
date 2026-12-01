@@ -1,0 +1,153 @@
+import 'package:flutter/material.dart';
+import '../core/prefs.dart';
+import '../core/models.dart';
+
+/// 全局可观察状态（对应原版 UiState + themeArgbState + darkModeState）。
+/// 任何字段改动都会 notifyListeners，界面立即重组，无需重启。
+class AppState extends ChangeNotifier {
+  final Prefs prefs;
+  AppState(this.prefs);
+
+  int themeColor = 0xFF7C6BFF;
+  bool darkMode = true;
+  String baseUrl = 'https://ytv.ffurry.cc.cd';
+  String role = '';
+  int refreshRate = 60;
+  bool mergeSearch = true;
+  int downloadThreads = 4;
+  /// 全屏播放时为 true：全局下载圆环此时隐藏
+  bool fullscreenActive = false;
+  String bgPath = '';
+  double bgDim = 0.35;
+  String siteName = 'YETVPLUS';
+  String announcement = '';
+  bool registerEnabled = false;
+  bool oidcEnabled = false;
+
+  // 搜索状态：切到别的 Dock 页再回来不重载
+  String keyword = '';
+  String submitted = '';
+  String loadedQuery = '';
+  List<SearchGroup> groups = [];
+
+  // 详情/播放之间传递的参数（对应原版 NavArgs）
+  SearchGroup? navGroup;
+  DoubanItem? navDouban;
+  VideoItem? navVideo;
+  int navVariantIndex = 0;
+
+  bool get isManager => role == 'owner' || role == 'admin';
+
+  Color get brand => Color(themeColor);
+
+  Future<void> init() async {
+    themeColor = await prefs.themeColor;
+    darkMode = await prefs.darkMode;
+    baseUrl = await prefs.baseUrl;
+    role = await prefs.role;
+    refreshRate = await prefs.refreshRate;
+    mergeSearch = await prefs.mergeSearch;
+    downloadThreads = await prefs.downloadThreads;
+    bgPath = await prefs.bgPath;
+    bgDim = await prefs.bgDim;
+    siteName = await prefs.siteName;
+    announcement = await prefs.announcement;
+    registerEnabled = await prefs.registerEnabled;
+    oidcEnabled = await prefs.oidcEnabled;
+    notifyListeners();
+  }
+
+  Future<void> setThemeColor(int v) async {
+    themeColor = v;
+    await prefs.setThemeColor(v);
+    notifyListeners();
+  }
+
+  Future<void> setDarkMode(bool v) async {
+    darkMode = v;
+    await prefs.setDarkMode(v);
+    notifyListeners();
+  }
+
+  Future<void> setBg(String path, double dim) async {
+    bgPath = path;
+    bgDim = dim;
+    await prefs.setBgPath(path);
+    await prefs.setBgDim(dim);
+    notifyListeners();
+  }
+
+  Future<void> setRole(String v) async {
+    role = v;
+    await prefs.setRole(v);
+    notifyListeners();
+  }
+
+  Future<void> setRefreshRate(int v) async {
+    refreshRate = v;
+    await prefs.setRefreshRate(v);
+    notifyListeners();
+  }
+
+  Future<void> setMergeSearch(bool v) async {
+    mergeSearch = v;
+    await prefs.setMergeSearch(v);
+    notifyListeners();
+  }
+
+  Future<void> setDownloadThreads(int v) async {
+    downloadThreads = v.clamp(1, 32);
+    await prefs.setDownloadThreads(downloadThreads);
+    notifyListeners();
+  }
+
+  void setFullscreen(bool v) {
+    if (fullscreenActive == v) return;
+    fullscreenActive = v;
+    notifyListeners();
+  }
+
+  Future<void> setRegister(bool v) async {
+    registerEnabled = v;
+    await prefs.setRegisterEnabled(v);
+    notifyListeners();
+  }
+
+  Future<void> setOidc(bool v) async {
+    oidcEnabled = v;
+    await prefs.setOidcEnabled(v);
+    notifyListeners();
+  }
+
+  Future<void> setSite(String name, String ann) async {
+    siteName = name;
+    announcement = ann;
+    await prefs.setSiteName(name);
+    await prefs.setAnnouncement(ann);
+    notifyListeners();
+  }
+
+  void openDetail({SearchGroup? group, DoubanItem? douban, VideoItem? video}) {
+    navGroup = group;
+    navDouban = douban;
+    navVideo = video;
+    navVariantIndex = 0;
+    notifyListeners();
+  }
+
+  void setSearchResult(String q, List<SearchGroup> g) {
+    submitted = q;
+    loadedQuery = q;
+    groups = g;
+    notifyListeners();
+  }
+
+  void clearSession() {
+    role = '';
+    keyword = '';
+    submitted = '';
+    loadedQuery = '';
+    groups = [];
+    notifyListeners();
+  }
+}

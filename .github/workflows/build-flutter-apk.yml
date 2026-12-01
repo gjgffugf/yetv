@@ -1,0 +1,149 @@
+name: Build APK (Flutter 版)
+
+on:
+  push:
+    branches: [ "**" ]
+    paths-ignore:
+      - '**.md'
+      - '**.html'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - '**.html'
+  workflow_dispatch:
+
+concurrency:
+  group: build-flutter-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 编译 Flutter APK
+    runs-on: ubuntu-latest
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      GRADLE_OPTS: -Dorg.gradle.daemon=false
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 接受 Android SDK 许可（非交互）
+        run: |
+          set -e
+          SDK="$ANDROID_HOME"
+          mkdir -p "$SDK/licenses"
+          printf '%s\n' \
+            "24333f8a63b6825ea9c5514f83c2829b004d1fee" \
+            "8933bad161af4178b1185d1a37fbf41ea5269c55" \
+            "d975f751698a77b662f1254ddbeed3901e976f5a" \
+            > "$SDK/licenses/android-sdk-license"
+          printf '%s\n' "84831b9409646a918e30573bab4c9c91346d8abd" \
+            > "$SDK/licenses/android-sdk-preview-license"
+          printf '%s\n' "601085b94cd77f0b54ff86406957099beebe8c7" \
+            > "$SDK/licenses/android-googletv-license"
+          printf '%s\n' "33b6a2b64607f11b759f320ef9dff4ae5c47d97b" \
+            > "$SDK/licenses/google-gdk-license"
+          printf '%s\n' "e9acab5b5fbb560a72cfaecce8946896ff6aab9d" \
+            > "$SDK/licenses/intel-android-extra-license"
+          printf '%s\n' "859f317696f67ef1079c5fc9a9cd5e8ee7c5e5a0" \
+            > "$SDK/licenses/android-sdk-arm-dbt-license"
+
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$SDK/cmdline-tools/16.0/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$(command -v sdkmanager || true)"
+          if [ -n "$SM" ]; then
+            yes 2>/dev/null | timeout 300 "$SM" --licenses > /dev/null 2>&1 || true
+            timeout 900 "$SM" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+          fi
+
+      - name: 安装 Flutter（stable，带 pub 缓存）
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 缓存 Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: wrapper
+
+      - name: 写入 local.properties（Flutter / Android SDK 路径）
+        run: |
+          set -e
+          # 兼容不同的 flutter-action 版本：优先 FLUTTER_ROOT，否则从 PATH 反推
+          ROOT="${FLUTTER_ROOT:-}"
+          if [ -z "$ROOT" ]; then
+            BIN="$(command -v flutter)"
+            ROOT="$(dirname "$(dirname "$(readlink -f "$BIN")")")"
+          fi
+          echo "FLUTTER_ROOT = $ROOT"
+          {
+            echo "flutter.sdk=$ROOT"
+            echo "sdk.dir=$ANDROID_HOME"
+          } > android/local.properties
+
+      - name: 校验内置签名库（禁止现场生成）
+        run: |
+          set -e
+          if [ ! -f android/app/yetvplus.jks ]; then
+            echo "::error::缺少 android/app/yetvplus.jks，签名将不固定，终止构建"
+            exit 1
+          fi
+          echo "内置签名库指纹（每次构建应完全一致）："
+          keytool -list -v \
+            -keystore android/app/yetvplus.jks \
+            -storepass yetvplus \
+            -alias yetvplus 2>/dev/null \
+            | grep -E 'SHA256|Owner' || true
+
+      - name: 拉取依赖
+        run: flutter pub get
+
+      - name: 编译 Debug APK
+        run: flutter build apk --debug --no-pub
+
+      - name: 编译 Release APK（内置固定签名）
+        run: flutter build apk --release --no-pub
+
+      - name: 校验 Release 签名
+        run: |
+          set -e
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::未产出 release APK"
+            exit 1
+          fi
+          AS="$(command -v apksigner || true)"
+          [ -n "$AS" ] || AS="$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          if [ -x "$AS" ]; then
+            echo "--- APK 签名证书 ---"
+            "$AS" verify --print-certs "$APK" | grep -E 'SHA-256|Signer' || true
+          fi
+
+      - name: 整理产物
+        if: always()
+        run: |
+          set -e
+          mkdir -p out
+          VER="$(grep -oP '^version:\s*\K[^+]+' pubspec.yaml | head -1 || echo 1.0.2)"
+          cp build/app/outputs/flutter-apk/app-debug.apk   "out/YETVPlus-Flutter-v${VER}-debug.apk"   2>/dev/null || true
+          cp build/app/outputs/flutter-apk/app-release.apk "out/YETVPlus-Flutter-v${VER}-release.apk" 2>/dev/null || true
+          ls -lh out/
+
+      - name: 上传 APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: YETVPlus-Flutter-APK
+          path: out/*.apk
+          if-no-files-found: warn
+          retention-days: 30

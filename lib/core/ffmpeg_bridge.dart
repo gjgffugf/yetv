@@ -1,0 +1,149 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/services.dart';
+// 只依赖这一个导出文件：executeAsync 的三个回调参数类型由函数签名推断，
+// 不需要额外 import statistics / session / log / return_code 等子文件，
+// 避免不同 5.x 小版本的导出文件名差异导致编译失败。
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+
+/// 内置 FFmpeg 桥接层。
+///
+/// 「内置」= 构建时把 ffmpeg-kit 的 .so 打进 APK（pub 依赖
+/// `ffmpeg_kit_flutter_new`，社区维护的 FFmpegKit 续版；官方
+/// `com.arthenica:ffmpeg-kit-*` 已于 2025-04 从 Maven Central 移除，
+/// 不能再用）。运行时不依赖系统 ffmpeg、不依赖浏览器。
+///
+/// 转封装命令用 `-c copy`：不重编码，视频/音频编码、分辨率、帧率、
+/// 码率、音轨、时间戳等所有属性原样保留，只把 MPEG-TS 换进 MP4 容器。
+/// `-bsf:a aac_adtstoasc` 修 AAC ADTS 头（TS→MP4 常见兼容问题），
+/// `-movflags +faststart` 把 moov 挪到文件头，便于边下边播/拖动。
+class FFmpegBridge {
+  static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
+
+  /// 手机公共 Download 目录（进 app 时 MainActivity 会检查并请求权限）
+  static Future<String> downloadDir() async {
+    try {
+      final p = await _channel.invokeMethod<String>('getDownloadDir');
+      if (p != null && p.isNotEmpty) return p;
+    } catch (_) {}
+    return '/storage/emulated/0/Download';
+  }
+
+  /// 进入 app 时调用：未授予「所有文件访问」则弹系统设置页。
+  static Future<bool> ensureDownloadPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('ensureDownloadPermission') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> hasDownloadPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('hasDownloadPermission') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String safeName(String s) {
+    final cleaned = s.replaceAll(RegExp(r'[/\\:*?"<>|\r\n\s]+'), '_');
+    return cleaned.length > 70 ? cleaned.substring(0, 70) : cleaned;
+  }
+
+  /// 从 ffmpeg 日志里的 `Duration: HH:MM:SS.xx` 解析总时长（毫秒）
+  static int _parseDuration(String line) {
+    final m = RegExp(r'Duration:\s*(\d+):(\d+):(\d+\.?\d*)').firstMatch(line);
+    if (m == null) return 0;
+    final h = int.tryParse(m.group(1) ?? '0') ?? 0;
+    final mi = int.tryParse(m.group(2) ?? '0') ?? 0;
+    final sec = double.tryParse(m.group(3) ?? '0') ?? 0;
+    return ((h * 3600 + mi * 60 + sec) * 1000).round();
+  }
+
+  /// 把已下载合并好的 .ts 转成 .mp4，输出到手机 Download 目录。
+  /// [onProgress] 回调 0~100（或 -1 表示失败）；返回生成的 mp4 路径。
+  static Future<String?> convertTsToMp4(
+    String input, {
+    required String title,
+    required void Function(int percent, String message) onProgress,
+  }) async {
+    final f = File(input);
+    if (!await f.exists()) {
+      onProgress(-1, '源文件不存在');
+      return null;
+    }
+
+    final dir = await downloadDir();
+    final out = '$dir/${safeName(title)}.mp4';
+    // -y 覆盖同名；-c copy 保持所有属性不变
+    final cmd = '-y -i "$input" -c copy -bsf:a aac_adtstoasc '
+        '-movflags +faststart "$out"';
+
+    onProgress(0, '正在解析时长…');
+    int totalMs = 0;
+    int last = 0;
+
+    // 用 completion 回调拿返回码，不依赖 executeAsync 的返回类型
+    final done = Completer<int>();
+    await FFmpegKit.executeAsync(
+      cmd,
+      (session) async {
+        final rc = await session.getReturnCode();
+        int v = -1;
+        try {
+          v = (rc?.getValue() as num?)?.toInt() ?? -1;
+        } catch (_) {
+          try {
+            v = int.tryParse('${rc?.getValue()}') ?? -1;
+          } catch (_) {
+            v = -1;
+          }
+        }
+        if (!done.isCompleted) done.complete(v);
+      },
+      (log) {
+        final msg = '${log.getMessage()}';
+        if (totalMs <= 0) {
+          final d = _parseDuration(msg);
+          if (d > 0) totalMs = d;
+        }
+      },
+      (stat) {
+        if (totalMs <= 0) return;
+        int t = 0;
+        try {
+          t = (stat.getTime() as num).toInt();
+        } catch (_) {
+          return;
+        }
+        if (t <= 0) return;
+        final p = (t * 100 ~/ totalMs).clamp(0, 99);
+        if (p > last) {
+          last = p;
+          onProgress(p, '正在转译… $p%');
+        }
+      },
+    );
+
+    final code = await done.future.timeout(
+      const Duration(minutes: 30),
+      onTimeout: () => -1,
+    );
+    if (code != 0) {
+      onProgress(-1, '转译失败（FFmpeg 返回 $code）');
+      return null;
+    }
+    final mp4 = File(out);
+    if (!await mp4.exists() || await mp4.length() == 0) {
+      onProgress(-1, '转译未生成有效文件（检查 Download 写入权限）');
+      return null;
+    }
+    // 转译成功后删掉中间的 .ts，避免双份占空间
+    try {
+      await f.delete();
+    } catch (_) {}
+    onProgress(100, '转译完成');
+    return out;
+  }
+}
