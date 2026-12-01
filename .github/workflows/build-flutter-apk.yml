@@ -76,6 +76,42 @@ jobs:
         with:
           gradle-version: wrapper
 
+      - name: 缓存 Android NDK（跳过约 4 分钟解压）
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk
+          key: android-ndk-r28c-${{ runner.os }}-v1
+          restore-keys: |
+            android-ndk-${{ runner.os }}-
+      - name: 自检 Kotlin 重复 import（编译前快速拦截）
+        run: |
+          python3 - <<'PY'
+          import glob, sys, collections
+          files = [f for f in glob.glob('**/*.kt', recursive=True)
+                   if '/build/' not in f and '/.gradle/' not in f
+                   and not f.startswith('build/')]
+          bad = []
+          for f in files:
+              seen = {}
+              by_simple = collections.defaultdict(list)
+              for n, line in enumerate(open(f, encoding='utf-8'), 1):
+                  t = line.strip()
+                  if not t.startswith('import '):
+                      continue
+                  imp = t[7:].strip()
+                  if imp in seen:
+                      bad.append('%s:%d: 重复 import %s（首次第 %d 行）' % (f, n, imp, seen[imp]))
+                  seen[imp] = n
+                  if not imp.endswith('.*') and ' as ' not in imp:
+                      by_simple[imp.rsplit('.', 1)[-1]].append((imp, n))
+              for k, v in by_simple.items():
+                  if len(v) > 1:
+                      bad.append('%s: 简单名 %s 冲突 -> %s' % (f, k, v))
+          if bad:
+              print('\n'.join(bad))
+              sys.exit(1)
+          print('OK: %d 个 Kotlin 文件，import 无冲突' % len(files))
+          PY
       - name: 写入 local.properties（Flutter / Android SDK 路径）
         run: |
           set -e

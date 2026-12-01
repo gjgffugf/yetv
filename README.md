@@ -1,5 +1,19 @@
 # YETV PLUS · Flutter 版
 
+## CI 修复记录（2026-12-01）
+
+GitHub Actions 报 `Conflicting import: imported name 'Build' is ambiguous`、
+`:app:compileDebugKotlin` 失败 → `MainActivity.kt` 第 6、10 行重复
+`import android.os.Build`，已删第 10 行（上一轮加下载权限检查时重复插入，与 ffmpeg / 依赖 / 签名无关）。
+
+- 三份工作流均在编译前新增「Kotlin 重复 import 自检」，5 秒内拦截同类错误，
+  不再等 4 分钟 Gradle 编译才报错。
+- Flutter 工作流另加 Android NDK r28c 缓存，跳过日志里约 4 分钟的解压。
+- 日志里的 `applies the Kotlin Gradle Plugin ... future versions of Flutter` 只是警告，
+  按官方 Built-in Kotlin 指南后续迁移即可，**现在不是失败原因**。
+
+---
+
 ## 本轮补充（体验修复 + 内置 ffmpeg 转译）
 
 | 项 | 改动 |

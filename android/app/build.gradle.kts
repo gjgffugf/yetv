@@ -1,28 +1,24 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    id("kotlin-android")
     id("dev.flutter.flutter-gradle-plugin")
 }
 
 android {
     namespace = "com.yetvplus.nativeapp"
-    compileSdk = 36
+    compileSdk = 34
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-        }
-    }
+    kotlinOptions { jvmTarget = "17" }
 
     defaultConfig {
         // 与 Kotlin 原版保持一致（用户要求包名一致）
         applicationId = "com.yetvplus.nativeapp"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 34
         versionCode = 3
         versionName = "1.0.2"
     }

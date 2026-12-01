@@ -305,10 +305,8 @@ class DownloadService extends ChangeNotifier {
   Future<String> _finalPath(DownloadTask t, String ext) async =>
       '${(await dir).path}/${_safe(t.title)}_${t.episodeIndex + 1}$ext';
 
-  static String _safe(String s) {
-    final cleaned = s.replaceAll(RegExp(r'[/\\:*?"<>|\s]+'), '_');
-    return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
-  }
+  static String _safe(String s) =>
+      s.replaceAll(RegExp(r'[/\\:*?"<>|\s]+'), '_').take(60).toString();
 
   /// 串行泵：同一时间只跑一个任务，其余排队
   Future<void> _pump() async {
