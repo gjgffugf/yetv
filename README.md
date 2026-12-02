@@ -1,5 +1,77 @@
 # YETV PLUS · Flutter 版
 
+## CI 修复记录（2026-12-02 · Gradle 工具链代差）
+
+### 现象
+
+```
+:gradle:compileKotlin
+CopyFlutterAssetsTask.kt:74 Unresolved reference: filePermissions
+                        :75 Unresolved reference: user
+                        :76 Unresolved reference: read
+                        :77 Unresolved reference: write
+BUILD FAILED in 1m 4s
+```
+
+`:gradle:compileKotlin` 编译的是 **Flutter SDK 自己**的
+`packages/flutter_tools/gradle`（included build），不是 app 代码。
+它用的 Gradle 版本来自工程的 `android/gradle/wrapper/gradle-wrapper.properties`。
+
+### 根因
+
+`ConfigurableFilePermissions` 这套 DSL 是 **Gradle 8.3+** 才有的，而工程 wrapper
+还锁在 **8.2**（上一轮从 Kotlin 原版复制过来的）。CI 拉的是 `stable-3.50.1`，
+代差过大，Flutter 工具链自身就编译不过。另外 Flutter 3.50 还有强校验：
+
+| 组件 | 3.50 最低 | 3.50 模板默认 | 工程旧值 |
+|---|---|---|---|
+| AGP | 9.1.1 | **9.3.1** | 8.1.4 |
+| Gradle | 9.3.1 | **9.5.0** | 8.2 |
+| KGP（应用时） | 2.4.10 | 2.4.20 | 1.9.10 |
+| JDK | 17 | 17 | 17 ✓ |
+
+### 已改
+
+- wrapper → `gradle-9.5.0-all.zip`（腾讯镜像已实测 HEAD 200；官方源兜底）
+- `settings.gradle.kts` → AGP 9.3.1；**移除 KGP 声明**
+- `app/build.gradle.kts` → 移除 `kotlin-android` 插件与 `kotlinOptions` 块，
+  `compileSdk` / `targetSdk` → 35，保留 legacy `android {}` DSL（3.50 默认
+  `android.newDsl=false`，这些写法仍可用）
+- `gradle.properties` → 移除 AGP 9 可能不再支持的 `android.enableJetifier`
+- 工作流 SDK 组件补 `platforms;android-35` / `build-tools;35.0.0`
+
+> **为什么移除 kotlin-android**：AGP 9 默认启用 built-in Kotlin，会直接拒绝
+> `kotlin-android` 插件。移除后 `MainActivity.kt` 由 AGP 内置 Kotlin 编译，
+> 也就不再需要对齐 KGP 版本（官方文档里的 "when applied" 最低要求不适用）。
+
+### 防再犯：`android/ci_align.sh`
+
+三份工作流的 Flutter job 在编译前都会跑它：
+
+1. 直接采用 `$FLUTTER_ROOT/packages/flutter_tools/gradle/gradle-wrapper.properties`
+   —— 这正是编译 `CopyFlutterAssetsTask.kt` 需要的 Gradle 版本，最精准
+2. 从 `gradle_utils.dart` 读官方模板 AGP / Gradle / KGP 版本，patch 工程配置
+   （常量改名或读不到时回退到 3.50 默认值 9.3.1 / 9.5.0 / 2.4.20）
+3. `compileSdk` 至少 35
+4. 探测腾讯镜像是否有同名 Gradle 包，有则加速、没有回退官方源
+
+本地也能跑：`bash android/ci_align.sh`。以后 stable 再升级，不用手改版本。
+
+### 如果想钉 Flutter 版本（不推荐）
+
+`flutter-action` 里加 `flutter-version: '3.47.x'` 可以回到 AGP 8.x 一代。
+但**必须同时**把 `org.jetbrains.kotlin.android` 声明和 `id("kotlin-android")`
+插件加回来——AGP 8 没有内置 Kotlin。本工程已按 3.50 的 built-in Kotlin
+配置，钉旧版本反而更容易失配，建议保持 `channel: stable` + 对齐脚本。
+
+### 说明
+
+沙盒没有 Flutter SDK / Android SDK，以上依据 Flutter 官方
+「Raised minimum Android build tool versions」文档与本地模拟（含 SDK 模板
+缺失时的回退）完成，未实机编译。重跑若出现新的报错，把日志贴来即可。
+
+---
+
 ## CI 修复记录（2026-12-01）
 
 GitHub Actions 报 `Conflicting import: imported name 'Build' is ambiguous`、

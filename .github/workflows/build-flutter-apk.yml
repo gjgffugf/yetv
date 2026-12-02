@@ -62,7 +62,7 @@ jobs:
           [ -x "$SM" ] || SM="$(command -v sdkmanager || true)"
           if [ -n "$SM" ]; then
             yes 2>/dev/null | timeout 300 "$SM" --licenses > /dev/null 2>&1 || true
-            timeout 900 "$SM" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+            timeout 900 "$SM" --install "platform-tools" "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0" > /dev/null || true
           fi
 
       - name: 安装 Flutter（stable，带 pub 缓存）
@@ -127,6 +127,10 @@ jobs:
             echo "sdk.dir=$ANDROID_HOME"
           } > android/local.properties
 
+      - name: 对齐 Flutter 官方 Android 工具链（修 Gradle 代差）
+        run: |
+          chmod +x android/ci_align.sh
+          bash android/ci_align.sh
       - name: 校验内置签名库（禁止现场生成）
         run: |
           set -e
