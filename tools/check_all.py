@@ -169,17 +169,44 @@ for f in allkt:
     if "androidx.compose.animation.core.animateColorAsState" in seen:
         add("E",f"{rel}: animateColorAsState 导错包（应在 androidx.compose.animation）")
 
-# 原版 res：同名不同扩展名冲突（Android 资源名不含扩展名）
-if kotl:
-    resroot=os.path.join(kot_root,"app/src/main/res")
-    for d,_,files in os.walk(resroot):
+# ===== Android res：同名冲突 + XML 资源引用完整性 =====
+def check_res(root,label):
+    """扫描 res/ 下：
+    1) 同一目录里同名不同扩展名（Android 资源名不含扩展名，会判 Duplicate resources）
+    2) 所有 XML 里 @drawable/ @mipmap/ @color/ @string/ @style/ @xml/ 等引用是否存在
+       —— 这是 :app:processDebugResources 报 'resource not found' 的根因类型。
+    """
+    if not os.path.isdir(root): return
+    defined=set()
+    for d,_,files in os.walk(root):
         by=collections.defaultdict(list)
         for fn in files:
             by[os.path.splitext(fn)[0]].append(fn)
+            defined.add((os.path.basename(d).split("-")[0],os.path.splitext(fn)[0]))
         for base,fs in by.items():
             if len(fs)>1:
-                add("E",f"{os.path.relpath(d,ROOT)}: 资源名 {base} 重复 -> {fs}（Android 会因扩展名不同仍判冲突）")
-    info.append(f"原版 res 资源同名冲突扫描完成")
+                add("E",f"{label}/{os.path.relpath(d,root)}: 资源名 {base} 重复 -> {fs}（扩展名不同仍冲突）")
+    values=[os.path.join(d,f) for d,_,fs in os.walk(root)
+            for f in fs if os.path.basename(d).startswith("values") and f.endswith(".xml")]
+    nref=0
+    for f in glob.glob(os.path.join(root,"**/*.xml"),recursive=True):
+        txt=open(f,encoding="utf-8").read()
+        for m in re.finditer(r'@(drawable|mipmap|color|string|style|xml|dimen|array)/([A-Za-z0-9_]+)',txt):
+            typ,name=m.group(1),m.group(2); nref+=1
+            ok=(typ,name) in defined
+            if not ok and typ in ("drawable","mipmap"):
+                ok=("mipmap",name) in defined or ("drawable",name) in defined
+            if not ok and typ in ("color","string","style","dimen","array"):
+                ok=any(re.search(r'name="%s"'%re.escape(name),open(v,encoding="utf-8").read()) for v in values)
+            if not ok and typ=="xml":
+                ok=os.path.exists(os.path.join(root,"xml",name+".xml"))
+            if not ok:
+                add("E",f"{label}: XML 引用缺失 @{typ}/{name}（来自 {os.path.relpath(f,root)}）"
+                       " -> :app:processDebugResources 会报 resource not found")
+    info.append(f"{label}: res 定义 {len(defined)} 项，XML 引用 {nref} 处，已核对")
+
+if kotl: check_res(os.path.join(kot_root,"app/src/main/res"),"Kotlin/res")
+if flut: check_res(os.path.join(flut_root,"android/app/src/main/res"),"Flutter/res")
 
 # ================= Gradle / Manifest / 版本一致性 =================
 def check_gradle(root,label,is_flutter):

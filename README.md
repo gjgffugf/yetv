@@ -85,6 +85,52 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## CI 修复记录（2026-12-02 · 第四次：Android 资源链接失败）
+
+### 现象（编译已走到资源打包阶段，前几轮修复均生效）
+
+```
+FAILURE: Execution failed for task ':app:processDebugResources'
+> Android resource linking failed
+  mipmap-anydpi-v26/ic_launcher.xml:4:
+    error: resource drawable/ic_launcher_foreground not found.
+  mipmap-anydpi-v26/ic_launcher_round.xml:4:
+    error: resource drawable/ic_launcher_foreground not found.
+  error: failed linking file resources.
+```
+
+### 根因
+
+自适应图标 XML 引用 `@drawable/ic_launcher_foreground`，但 Flutter 版把
+`ic_launcher_foreground.png` 只放在了 **`assets/`**（Flutter asset 目录），
+`android/app/src/main/res/drawable/` 里没有。Android 资源链接器完全看不到
+Flutter assets —— 两者是两套独立资源体系。Kotlin 原版当时放在
+`res/drawable/`，所以只有 Flutter 版挂。
+
+### 修法
+
+把同一张 PNG（432×432，与原版 md5 完全一致）补进
+`android/app/src/main/res/drawable/ic_launcher_foreground.png`。
+`assets/` 里那份保留（Flutter 侧仍可用），不冲突。
+
+### 防再犯：自检升级
+
+`tools/check_all.py` 的 res 检查从「同名不同扩展名冲突」扩展为
+**「XML 资源引用完整性」**：扫描所有 res XML 的
+`@drawable/ @mipmap/ @color/ @string/ @style/ @xml/ @dimen/ @array/`
+引用，逐一核对定义是否存在（drawable 与 mipmap 互通、values 内按
+`name="..."` 匹配）。已做反向测试：临时移走前景图 → 自检准确报
+「XML 引用缺失 @drawable/ic_launcher_foreground」并 exit 1；放回 → 0 错误。
+
+### 顺带：构建提速
+
+日志里 8m46s 主要耗在 `Unzipping android-ndk-r28c` 与
+`Installing CMake 3.22.1`。工作流缓存现在同时覆盖
+`$ANDROID_HOME/ndk`、`ndk-bundle`、`cmake`，key 升到 v2。
+这些是 AGP 9 首次运行的自动安装，不是错误；缓存建立后下次会跳过。
+
+---
+
 ## CI 修复记录（2026-12-02 · 第三次：Gradle 依赖 429 限流 + 全量自检）
 
 ### 现象（这次不是代码错误）

@@ -76,12 +76,17 @@ jobs:
         with:
           gradle-version: wrapper
 
-      - name: 缓存 Android NDK（跳过约 4 分钟解压）
+      - name: 缓存 Android NDK / CMake（跳过约 8 分钟解压与安装）
         uses: actions/cache@v4
         with:
-          path: ${{ env.ANDROID_HOME }}/ndk
-          key: android-ndk-r28c-${{ runner.os }}-v1
+          # side-by-side NDK 在 ndk/，老式在 ndk-bundle/，CMake 在 cmake/
+          path: |
+            ${{ env.ANDROID_HOME }}/ndk
+            ${{ env.ANDROID_HOME }}/ndk-bundle
+            ${{ env.ANDROID_HOME }}/cmake
+          key: android-ndk-r28c-cmake-${{ runner.os }}-v2
           restore-keys: |
+            android-ndk-r28c-${{ runner.os }}-
             android-ndk-${{ runner.os }}-
       - name: 编译前全量源码自检（Kotlin / Dart / Gradle / YAML / 资源）
         run: |
