@@ -1,5 +1,90 @@
 # YETV PLUS · Flutter 版
 
+## CI 修复记录（2026-12-02 · 第二次：Dart 编译错误 + SDK 36 警告）
+
+### 现象
+
+```
+lib/core/download_service.dart:309:53: Error: The method 'take' isn't defined for the type 'String'.
+lib/core/ffmpeg_bridge.dart:50:57:  Error: The method 'take' isn't defined for the type 'String'.
+Target kernel_snapshot_program failed: Exception
+FAILURE: :app:compileFlutterBuildDebug  →  Process '.../flutter' finished with non-zero exit value 1
+```
+
+注意任务名是 **`:app:compileFlutterBuildDebug`**（Dart kernel snapshot），
+不是 `:app:compileDebugKotlin` —— 上一轮的 Gradle 工具链问题已经修好，
+这次卡在 **Dart 源码编译**。
+
+### 根因 1（真正的失败点）：String 没有 take()
+
+`take()` 是 `Iterable` 的方法，Dart 的 `String` 不实现 `Iterable`。
+我写文件名清洗时顺手用了别的语言习惯：
+
+```dart
+s.replaceAll(RegExp(...), '_').take(60).toString()   // ❌
+```
+
+两处都这么写：`DownloadService._safe()` 和 `FFmpegBridge.safeName()`。
+
+**修法**：改用 `runes` 截断，顺便避免把 emoji / 代理对切成半个字符：
+
+```dart
+final cleaned = s.replaceAll(RegExp(...), '_');
+final r = cleaned.runes.toList();
+return r.length <= 60 ? cleaned : String.fromCharCodes(r.take(60));
+```
+
+（`prefs.dart` 里 `list.take(20)` 是 `List<String>`，合法，未动。）
+
+### 根因 2（Warning，日志明确要求修）：插件要求 Android SDK 36
+
+```
+flutter_plugin_android_lifecycle / image_picker_android /
+shared_preferences_android / sqflite_android / url_launcher_android /
+video_player_android  ... require Android SDK version 36 or higher
+Your project is configured to compile against Android SDK 35 ...
+Fix this issue by compiling against the highest Android SDK version
+```
+
+`compileSdk` / `targetSdk` → **36**，工作流 `sdkmanager` 补
+`platforms;android-36` / `build-tools;36.0.0`（`|| true` 兜底，AGP 也会自动下载）。
+这些插件是向后兼容的，升 compileSdk 不影响 minSdk 24。
+
+### 根因 3（Warning）：KGP 2.4.10 "will soon be dropped"
+
+Flutter 3.50 校验器读不到显式 KGP 声明时，只能读到 AGP 内置的 2.4.10。
+现在在 `settings.gradle.kts` 显式写：
+
+```kotlin
+id("org.jetbrains.kotlin.android") version "2.4.20" apply false
+```
+
+并在 `gradle.properties` 显式 `android.builtInKotlin=true`。
+`apply false` 只解析版本、不应用到模块，因此**不会**触发 AGP 9
+「built-in Kotlin 项目不得 apply kotlin-android」的拒绝逻辑。
+`ci_align.sh` 会从 `gradle_utils.dart` 读模板 KGP 版本自动对齐，
+常量名支持 `templateKotlinGradlePluginVersion` / `templateKotlinVersion`
+/ `kotlinVersion` 三种，读不到回退 2.4.20。
+
+### 防再犯：自检脚本扩展
+
+三份工作流的「编译前源码自检」现在同时扫两类问题：
+
+1. Kotlin 重复 import / 简单名冲突（上一轮的坑）
+2. Dart 里 `replaceAll(...).take(...)` 这类 **String 误用 take()**
+   （跳过注释行；`runes.take` / `List.take` 合法不误报）
+
+已本地实跑：正常工程 `OK: 1 个 Kotlin 文件、22 个 Dart 文件`；
+注入一行误用代码后正确报 `String 上误用 take()` 并 `exit 1`。
+
+### 说明
+
+沙盒没有 Flutter SDK / Android SDK，未实机编译。以上依据日志与
+官方文档完成，并做了 YAML 解析、脚本实跑、反向注入测试。
+重跑若出现新的报错，继续贴日志即可。
+
+---
+
 ## CI 修复记录（2026-12-02 · Gradle 工具链代差）
 
 ### 现象
@@ -33,16 +118,17 @@ BUILD FAILED in 1m 4s
 ### 已改
 
 - wrapper → `gradle-9.5.0-all.zip`（腾讯镜像已实测 HEAD 200；官方源兜底）
-- `settings.gradle.kts` → AGP 9.3.1；**移除 KGP 声明**
+- `settings.gradle.kts` → AGP 9.3.1；**显式声明 KGP 2.4.20 `apply false`**（见下方 12-02 补充）
 - `app/build.gradle.kts` → 移除 `kotlin-android` 插件与 `kotlinOptions` 块，
   `compileSdk` / `targetSdk` → 35，保留 legacy `android {}` DSL（3.50 默认
   `android.newDsl=false`，这些写法仍可用）
 - `gradle.properties` → 移除 AGP 9 可能不再支持的 `android.enableJetifier`
 - 工作流 SDK 组件补 `platforms;android-35` / `build-tools;35.0.0`
 
-> **为什么移除 kotlin-android**：AGP 9 默认启用 built-in Kotlin，会直接拒绝
-> `kotlin-android` 插件。移除后 `MainActivity.kt` 由 AGP 内置 Kotlin 编译，
-> 也就不再需要对齐 KGP 版本（官方文档里的 "when applied" 最低要求不适用）。
+> **为什么模块里移除 `kotlin-android`**：AGP 9 默认启用 built-in Kotlin，会直接拒绝
+> 模块级 `kotlin-android` 插件。移除后 `MainActivity.kt` 由 AGP 内置 Kotlin 编译。
+> 注意这与 settings 里 `apply false` 声明 KGP 版本是两回事：后者只把插件版本
+> 放进 classpath，不会应用到任何模块，也不会触发 AGP 的拒绝逻辑。
 
 ### 防再犯：`android/ci_align.sh`
 

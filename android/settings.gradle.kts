@@ -40,8 +40,11 @@ pluginManagement {
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
     // Flutter 3.50 模板默认 AGP 9.3.1。
-    // AGP 9 默认启用 built-in Kotlin，会拒绝 kotlin-android 插件，
-    // 因此不再声明 KGP（"when applied" 的最低版本要求不适用）。
     id("com.android.application") version "9.3.1" apply false
+    // 显式声明模板默认 KGP 2.4.20（apply false：只解析版本，不应用到模块）。
+    // AGP 9 用内置的 built-in Kotlin 编译 MainActivity.kt，模块里绝不能
+    // apply kotlin-android，否则会被拒绝；但 Flutter 3.50 的校验器会读这行，
+    // 不写就只能读到 AGP 内置的 2.4.10，从而报 "will soon be dropped" 警告。
+    id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 }
 include(":app")

@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.yetvplus.nativeapp"
-    compileSdk = 35
+    compileSdk = 36
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -16,7 +16,7 @@ android {
         // 与 Kotlin 原版保持一致（用户要求包名一致）
         applicationId = "com.yetvplus.nativeapp"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 3
         versionName = "1.0.2"
     }

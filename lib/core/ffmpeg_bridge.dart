@@ -46,8 +46,12 @@ class FFmpegBridge {
     }
   }
 
-  static String safeName(String s) =>
-      s.replaceAll(RegExp(r'[/\\:*?"<>|\r\n\s]+'), '_').take(70).toString();
+  /// 输出文件名清洗 + 截断（同 download_service：String 没有 take()）
+  static String safeName(String s) {
+    final cleaned = s.replaceAll(RegExp(r'[/\\:*?"<>|\r\n\s]+'), '_');
+    final r = cleaned.runes.toList();
+    return r.length <= 70 ? cleaned : String.fromCharCodes(r.take(70));
+  }
 
   /// 从 ffmpeg 日志里的 `Duration: HH:MM:SS.xx` 解析总时长（毫秒）
   static int _parseDuration(String line) {

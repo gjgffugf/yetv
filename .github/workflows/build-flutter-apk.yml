@@ -62,7 +62,7 @@ jobs:
           [ -x "$SM" ] || SM="$(command -v sdkmanager || true)"
           if [ -n "$SM" ]; then
             yes 2>/dev/null | timeout 300 "$SM" --licenses > /dev/null 2>&1 || true
-            timeout 900 "$SM" --install "platform-tools" "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0" > /dev/null || true
+            timeout 900 "$SM" --install "platform-tools" "platforms;android-34" "platforms;android-35" "platforms;android-36" "build-tools;34.0.0" "build-tools;35.0.0" "build-tools;36.0.0" > /dev/null || true
           fi
 
       - name: 安装 Flutter（stable，带 pub 缓存）
@@ -83,15 +83,15 @@ jobs:
           key: android-ndk-r28c-${{ runner.os }}-v1
           restore-keys: |
             android-ndk-${{ runner.os }}-
-      - name: 自检 Kotlin 重复 import（编译前快速拦截）
+      - name: 编译前源码自检（Kotlin import + Dart String.take）
         run: |
           python3 - <<'PY'
-          import glob, sys, collections
-          files = [f for f in glob.glob('**/*.kt', recursive=True)
-                   if '/build/' not in f and '/.gradle/' not in f
-                   and not f.startswith('build/')]
+          import glob, sys, collections, re
           bad = []
-          for f in files:
+          kt = [f for f in glob.glob('**/*.kt', recursive=True)
+                if '/build/' not in f and '/.gradle/' not in f
+                and not f.startswith('build/')]
+          for f in kt:
               seen = {}
               by_simple = collections.defaultdict(list)
               for n, line in enumerate(open(f, encoding='utf-8'), 1):
@@ -107,10 +107,21 @@ jobs:
               for k, v in by_simple.items():
                   if len(v) > 1:
                       bad.append('%s: 简单名 %s 冲突 -> %s' % (f, k, v))
+          # Dart 的 String 没有 take()（take 属于 Iterable）。
+          # 检测 replaceAll(...).take(...) 这类误用；runes/List 的 take 合法，
+          # 注释行跳过。
+          dart = glob.glob('lib/**/*.dart', recursive=True)
+          for f in dart:
+              for n, line in enumerate(open(f, encoding='utf-8'), 1):
+                  t = line.strip()
+                  if t.startswith('//') or t.startswith('///'):
+                      continue
+                  if 'replaceAll(' in t and re.search(r'\)\.take\(', t) and 'runes' not in t:
+                      bad.append('%s:%d: String 上误用 take() -> %s' % (f, n, t[:80]))
           if bad:
               print('\n'.join(bad))
               sys.exit(1)
-          print('OK: %d 个 Kotlin 文件，import 无冲突' % len(files))
+          print('OK: %d 个 Kotlin 文件、%d 个 Dart 文件，源码自检通过' % (len(kt), len(dart)))
           PY
       - name: 写入 local.properties（Flutter / Android SDK 路径）
         run: |

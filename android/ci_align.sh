@@ -44,15 +44,18 @@ root = os.environ["FLUTTER_ROOT"]
 utils = os.path.join(root, "packages/flutter_tools/lib/src/android/gradle_utils.dart")
 txt = open(utils, encoding="utf-8").read() if os.path.exists(utils) else ""
 
-def const(name, default):
-    m = re.search(r"(?:const|final)\s+%s\s*=\s*'([^']+)'" % re.escape(name), txt)
-    if not m:
-        m = re.search(r"%s\s*=\s*'([^']+)'" % re.escape(name), txt)
-    return m.group(1) if m else default
+def const(names, default):
+    for name in names:
+        m = re.search(r"(?:const|final)\s+%s\s*=\s*'([^']+)'" % re.escape(name), txt)
+        if not m:
+            m = re.search(r"%s\s*=\s*'([^']+)'" % re.escape(name), txt)
+        if m:
+            return m.group(1)
+    return default
 
-agp = const("templateAndroidGradlePluginVersion", "9.3.1")
-gradle = const("templateDefaultGradleVersion", "9.5.0")
-kgp = const("templateKotlinGradlePluginVersion", "2.4.20")
+agp = const(["templateAndroidGradlePluginVersion", "androidGradlePluginVersion"], "9.3.1")
+gradle = const(["templateDefaultGradleVersion", "defaultGradleVersion"], "9.5.0")
+kgp = const(["templateKotlinGradlePluginVersion", "templateKotlinVersion", "kotlinVersion"], "2.4.20")
 print("官方模板版本：AGP=%s  Gradle=%s  KGP=%s" % (agp, gradle, kgp))
 
 p = "android/settings.gradle.kts"
@@ -60,8 +63,14 @@ s = open(p, encoding="utf-8").read()
 s = re.sub(r'id\("com\.android\.application"\) version "[^"]+"',
            'id("com.android.application") version "%s"' % agp, s)
 # 兼容仍显式声明 KGP 的旧骨架；本工程已移除（AGP 9 用内置 Kotlin）
-s = re.sub(r'id\("org\.jetbrains\.kotlin\.android"\) version "[^"]+"',
-           'id("org.jetbrains.kotlin.android") version "%s"' % kgp, s)
+if re.search(r'id\("org\.jetbrains\.kotlin\.android"\)', s):
+    s = re.sub(r'id\("org\.jetbrains\.kotlin\.android"\) version "[^"]+"',
+               'id("org.jetbrains.kotlin.android") version "%s"' % kgp, s)
+else:
+    # 显式声明（apply false）可让 Flutter 校验器读到 2.4.20，
+    # 避免它只读到 AGP 内置 2.4.10 而报 "will soon be dropped"。
+    s = re.sub(r'(id\("com\.android\.application"\) version "[^"]+" apply false)',
+               r'\1\n    id("org.jetbrains.kotlin.android") version "%s" apply false' % kgp, s, count=1)
 open(p, "w", encoding="utf-8").write(s)
 
 wp = "android/gradle/wrapper/gradle-wrapper.properties"
@@ -75,7 +84,7 @@ open(wp, "w", encoding="utf-8").write(w)
 bp = "android/app/build.gradle.kts"
 b = open(bp, encoding="utf-8").read()
 def bump(mm):
-    return mm.group(0).replace(mm.group(1), str(max(int(mm.group(1)), 35)))
+    return mm.group(0).replace(mm.group(1), str(max(int(mm.group(1)), 36)))
 b = re.sub(r'compileSdk\s*=\s*(\d+)', bump, b)
 b = re.sub(r'targetSdk\s*=\s*(\d+)', bump, b)
 open(bp, "w", encoding="utf-8").write(b)

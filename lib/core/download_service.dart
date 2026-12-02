@@ -305,8 +305,15 @@ class DownloadService extends ChangeNotifier {
   Future<String> _finalPath(DownloadTask t, String ext) async =>
       '${(await dir).path}/${_safe(t.title)}_${t.episodeIndex + 1}$ext';
 
-  static String _safe(String s) =>
-      s.replaceAll(RegExp(r'[/\\:*?"<>|\s]+'), '_').take(60).toString();
+  /// 文件名清洗 + 截断。
+  /// 注意：Dart 的 String 没有 take()（take 是 Iterable 的方法），
+  /// 上一版写成 replaceAll(...).take(60).toString() 会直接编译不过。
+  /// 用 runes 截断还能避免把 emoji / 代理对切成半个字符。
+  static String _safe(String s) {
+    final cleaned = s.replaceAll(RegExp(r'[/\\:*?"<>|\s]+'), '_');
+    final r = cleaned.runes.toList();
+    return r.length <= 60 ? cleaned : String.fromCharCodes(r.take(60));
+  }
 
   /// 串行泵：同一时间只跑一个任务，其余排队
   Future<void> _pump() async {
