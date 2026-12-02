@@ -83,46 +83,10 @@ jobs:
           key: android-ndk-r28c-${{ runner.os }}-v1
           restore-keys: |
             android-ndk-${{ runner.os }}-
-      - name: 编译前源码自检（Kotlin import + Dart String.take）
+      - name: 编译前全量源码自检（Kotlin / Dart / Gradle / YAML / 资源）
         run: |
-          python3 - <<'PY'
-          import glob, sys, collections, re
-          bad = []
-          kt = [f for f in glob.glob('**/*.kt', recursive=True)
-                if '/build/' not in f and '/.gradle/' not in f
-                and not f.startswith('build/')]
-          for f in kt:
-              seen = {}
-              by_simple = collections.defaultdict(list)
-              for n, line in enumerate(open(f, encoding='utf-8'), 1):
-                  t = line.strip()
-                  if not t.startswith('import '):
-                      continue
-                  imp = t[7:].strip()
-                  if imp in seen:
-                      bad.append('%s:%d: 重复 import %s（首次第 %d 行）' % (f, n, imp, seen[imp]))
-                  seen[imp] = n
-                  if not imp.endswith('.*') and ' as ' not in imp:
-                      by_simple[imp.rsplit('.', 1)[-1]].append((imp, n))
-              for k, v in by_simple.items():
-                  if len(v) > 1:
-                      bad.append('%s: 简单名 %s 冲突 -> %s' % (f, k, v))
-          # Dart 的 String 没有 take()（take 属于 Iterable）。
-          # 检测 replaceAll(...).take(...) 这类误用；runes/List 的 take 合法，
-          # 注释行跳过。
-          dart = glob.glob('lib/**/*.dart', recursive=True)
-          for f in dart:
-              for n, line in enumerate(open(f, encoding='utf-8'), 1):
-                  t = line.strip()
-                  if t.startswith('//') or t.startswith('///'):
-                      continue
-                  if 'replaceAll(' in t and re.search(r'\)\.take\(', t) and 'runes' not in t:
-                      bad.append('%s:%d: String 上误用 take() -> %s' % (f, n, t[:80]))
-          if bad:
-              print('\n'.join(bad))
-              sys.exit(1)
-          print('OK: %d 个 Kotlin 文件、%d 个 Dart 文件，源码自检通过' % (len(kt), len(dart)))
-          PY
+          python3 -m pip install --quiet pyyaml 2>/dev/null || true
+          python3 tools/check_all.py .
       - name: 写入 local.properties（Flutter / Android SDK 路径）
         run: |
           set -e
@@ -142,6 +106,24 @@ jobs:
         run: |
           chmod +x android/ci_align.sh
           bash android/ci_align.sh
+      - name: 配置 Gradle 镜像与重试（修 429 Too Many Requests）
+        run: |
+          set -e
+          GH="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GH/init.d"
+          cp android/mirrors.init.gradle "$GH/init.d/mirrors.gradle"
+          # 幂等写入：先剔除旧值，再追加，重复跑不会累积重复键
+          touch "$GH/gradle.properties"
+          grep -v -E '^org\.gradle\.internal\.(http\.(connectionTimeout|socketTimeout)|repository\.(max\.retries|initial\.backoff))=' \
+            "$GH/gradle.properties" > "$GH/gradle.properties.tmp" || true
+          mv "$GH/gradle.properties.tmp" "$GH/gradle.properties"
+          cat >> "$GH/gradle.properties" <<'EOF'
+          org.gradle.internal.http.connectionTimeout=60000
+          org.gradle.internal.http.socketTimeout=120000
+          org.gradle.internal.repository.max.retries=10
+          org.gradle.internal.repository.initial.backoff=2000
+          EOF
+          echo "✓ init.d/mirrors.gradle + HTTP 超时/重试参数已注入 ($GH)"
       - name: 校验内置签名库（禁止现场生成）
         run: |
           set -e

@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""YETV PLUS 双版全量静态自检。
+
+用法: python3 check_all.py [根目录]   （默认当前目录）
+自动识别：Flutter 单仓 / Kotlin 单仓 / 双目录仓库。
+不依赖 Flutter SDK / Android SDK，只做静态可判定检查。
+退出码：有错误 1，仅警告 0。
+"""
+import os, re, sys, glob, collections
+
+ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
+issues, warns, info = [], [], []
+
+def add(level, msg):
+    (issues if level == "E" else warns).append(msg)
+
+def strip_code(s):
+    out=[]; i=0; n=len(s); depth=0
+    while i<n:
+        if depth>0:
+            if s.startswith("*/",i): depth-=1; i+=2; continue
+            if s.startswith("/*",i): depth+=1; i+=2; continue
+            i+=1; continue
+        if s.startswith("//",i):
+            j=s.find("\n",i); i=n if j<0 else j; continue
+        if s.startswith("/*",i): depth=1; i+=2; continue
+        if s[i] in "\"'":
+            q=s[i]
+            if s.startswith(q*3,i):
+                j=s.find(q*3,i+3); i=n if j<0 else j+3; continue
+            i+=1
+            while i<n and s[i]!=q:
+                if s[i]=="\\": i+=1
+                i+=1
+            i+=1; continue
+        out.append(s[i]); i+=1
+    return "".join(out)
+
+def code_lines(s):
+    out=[]
+    for n,l in enumerate(s.splitlines(),1):
+        t=l.strip()
+        if not t or t.startswith("//") or t.startswith("///") or t.startswith("*"):
+            continue
+        q=None; cut=len(t)
+        for idx,ch in enumerate(t):
+            if q:
+                if ch==q: q=None
+            elif ch in "\"'": q=ch
+            elif ch=="/" and idx+1<len(t) and t[idx+1]=="/":
+                cut=idx; break
+        out.append((n,t[:cut]))
+    return out
+
+def balanced(f,s):
+    c=strip_code(s)
+    for a,b in [("(",")"),("{","}"),("[","]")]:
+        if c.count(a)!=c.count(b):
+            add("E", f"{f}: 括号不平衡 {a}{b} = {c.count(a)}/{c.count(b)}")
+
+def has(p): return os.path.exists(os.path.join(ROOT,p))
+flut = has("pubspec.yaml") or has("YETVPlusFlutter/pubspec.yaml")
+kotl = has("app/src/main/java") or has("moontv/app/src/main/java")
+flut_root = os.path.join(ROOT,"YETVPlusFlutter") if has("YETVPlusFlutter/pubspec.yaml") else ROOT
+kot_root  = os.path.join(ROOT,"moontv") if has("moontv/app/src/main/java") else ROOT
+info.append(f"根目录={ROOT} | Flutter={os.path.relpath(flut_root,ROOT) if flut else '无'} | Kotlin={os.path.relpath(kot_root,ROOT) if kotl else '无'}")
+
+# ================= Dart =================
+if flut:
+    darts=glob.glob(os.path.join(flut_root,"lib/**/*.dart"),recursive=True)
+    pub=open(os.path.join(flut_root,"pubspec.yaml"),encoding="utf-8").read()
+    deps=set(re.findall(r'^\s{2}([a-z_][a-z_0-9]*)\s*:',pub,re.M))
+    info.append(f"Dart {len(darts)} 文件 | pubspec 依赖 {len(deps)} 项")
+    for f in darts:
+        s=open(f,encoding="utf-8").read(); rel=os.path.relpath(f,ROOT)
+        balanced(rel,s)
+        for m in re.finditer(r"^\s*import\s+['\"]([^'\"]+)['\"]",s,re.M):
+            p=m.group(1)
+            if p.startswith(("dart:","package:")): continue
+            if not os.path.exists(os.path.normpath(os.path.join(os.path.dirname(f),p))):
+                add("E",f"{rel}: import 目标不存在 -> {p}")
+        used={m.group(1) for m in re.finditer(r"['\"]package:([^/'\"]+)/",s)}
+        for u in used:
+            if u not in deps and u!="flutter":
+                add("E",f"{rel}: 引用 package:{u} 但 pubspec 未声明")
+        # String 上误用 Iterable 方法（take/skip/where/...）
+        for n,t in code_lines(s):
+            if re.search(r"replaceAll\([^)]*\)\s*\.\s*(take|skip|where|expand|fold|map|firstWhere|toSet|toList)\s*\(",t):
+                add("E",f"{rel}:{n}: String 上误用 Iterable 方法 -> {t[:90]}")
+            if re.search(r"['\"][^'\"]*['\"]\s*\.\s*(take|skip|where)\s*\(",t):
+                add("E",f"{rel}:{n}: 字符串字面量上误用 Iterable 方法 -> {t[:90]}")
+            if "await " in t and "async" not in t and "=>" in t:
+                add("W",f"{rel}:{n}: 箭头函数内 await 但未见 async -> {t[:80]}")
+    # assets：支持具体文件与目录两种声明
+    assets=re.findall(r'^\s*-\s+(assets/\S*)',pub,re.M)
+    for a in assets:
+        if not os.path.exists(os.path.join(flut_root,a)):
+            add("E",f"pubspec assets 不存在 -> {a}")
+    adir=os.path.join(flut_root,"assets")
+    if not os.path.isdir(adir) or not os.listdir(adir):
+        add("E","Flutter assets/ 目录缺失或为空（背景图/图标/海报占位图不会被打进包）")
+    # 代码里硬编码的 assets/xxx 路径必须真实存在
+    for f in darts:
+        txt=open(f,encoding="utf-8").read()
+        for m in re.finditer(r"['\"](assets/[^'\"]+)['\"]",txt):
+            ap=m.group(1)
+            if "$" in ap:   # 'assets/bg_${i+1}.jpg' 是运行时拼接，静态无法判定
+                continue
+            if not os.path.exists(os.path.join(flut_root,ap)):
+                add("E",f"{os.path.relpath(f,ROOT)}: 引用不存在的 asset -> {ap}")
+    init=os.path.join(flut_root,"android/mirrors.init.gradle")
+    if not os.path.exists(init):
+        add("W","Flutter 版缺 android/mirrors.init.gradle（CI 429 限流时无镜像兜底）")
+    info.append(f"assets 声明 {len(assets)} 项，目录内 {len(os.listdir(adir)) if os.path.isdir(adir) else 0} 个文件")
+
+# ================= Kotlin =================
+kts=glob.glob(os.path.join(kot_root,"app/src/main/java/**/*.kt"),recursive=True) if kotl else []
+fkt=glob.glob(os.path.join(flut_root,"android/app/src/main/kotlin/**/*.kt"),recursive=True) if flut else []
+allkt=kts+fkt
+info.append(f"Kotlin {len(allkt)} 文件（原版 {len(kts)} / Flutter {len(fkt)}）")
+for f in allkt:
+    s=open(f,encoding="utf-8").read(); rel=os.path.relpath(f,ROOT)
+    balanced(rel,s)
+    seen={}; simp=collections.defaultdict(list); wildcards=set()
+    for n,l in enumerate(s.splitlines(),1):
+        t=l.strip()
+        if not t.startswith("import "): continue
+        imp=t[7:].strip()
+        if imp in seen: add("E",f"{rel}:{n}: 重复 import {imp}（首次 {seen[imp]} 行）")
+        seen[imp]=n
+        if imp.endswith(".*"): wildcards.add(imp[:-2])
+        elif " as " not in imp: simp[imp.rsplit(".",1)[-1]].append((imp,n))
+    for k,v in simp.items():
+        if len(v)>1: add("E",f"{rel}: 简单名 {k} 冲突 -> {v}")
+    def covered(pkg,name):
+        return (f"{pkg}.{name}" in seen) or (pkg in wildcards) or (f"{pkg}.*" in seen)
+    for imp,n in seen.items():
+        if imp in ("androidx.compose.ui.Modifier.weight",
+                   "androidx.compose.foundation.gestures.tryAwaitRelease",
+                   "androidx.compose.foundation.gestures.awaitEachGesture"):
+            add("E",f"{rel}:{n}: 非法 import（成员方法不可导入）-> {imp}")
+    ls=s.splitlines()
+    for i,l in enumerate(ls):
+        if l.strip()!="@Composable": continue
+        j=i+1; seen_dup=False
+        while j<len(ls) and (not ls[j].strip() or ls[j].lstrip().startswith(("*","//","/*","*/"))):
+            if ls[j].strip()=="@Composable": seen_dup=True
+            j+=1
+        if seen_dup: add("E",f"{rel}:{i+1}: 重复 @Composable 注解（中间夹注释）")
+        if j>=len(ls) or not re.match(r"\s*(private\s+|internal\s+|public\s+)?(@\w+\s+)*fun\s",ls[j]):
+            add("E",f"{rel}:{i+1}: @Composable 后面不是 fun（疑似误挂）-> {ls[j].strip()[:60] if j<len(ls) else 'EOF'}")
+    # by 委托：通配符 import 也算覆盖
+    if "androidx.compose" in s and re.search(r"\bvar\s+\w+\s+by\s",s):
+        if not covered("androidx.compose.runtime","getValue"):
+            add("E",f"{rel}: `var x by` 缺 getValue 导入")
+        if re.search(r"\bvar\s+\w+\s+by\s+(remember|mutableStateOf|mutableFloatStateOf|mutableIntStateOf)",s) \
+           and not covered("androidx.compose.runtime","setValue"):
+            add("E",f"{rel}: `var x by mutableStateOf` 缺 setValue 导入")
+    ncomp=len(re.findall(r"\bcompanion object\b",s))
+    if ncomp>1: add("W",f"{rel}: {ncomp} 个 companion object（确认是否同类重复）")
+    for n,t in code_lines(s):
+        if re.search(r"==\s*0x[0-9A-Fa-f]{8}",t) or re.search(r"0x[0-9A-Fa-f]{8}\s*==",t):
+            add("W",f"{rel}:{n}: 8位 ARGB 字面量推断为 Long，与 Int 比较需注意")
+    # 全限定调用不需要 import
+    if "DefaultMediaSourceFactory" in s:
+        if "androidx.media3.exoplayer.source.DefaultMediaSourceFactory" not in s \
+           and "androidx.media3.exoplayer.source.DefaultMediaSourceFactory" not in seen:
+            add("E",f"{rel}: DefaultMediaSourceFactory 需全限定或 import ...exoplayer.source.*")
+    if "androidx.compose.animation.core.animateColorAsState" in seen:
+        add("E",f"{rel}: animateColorAsState 导错包（应在 androidx.compose.animation）")
+
+# 原版 res：同名不同扩展名冲突（Android 资源名不含扩展名）
+if kotl:
+    resroot=os.path.join(kot_root,"app/src/main/res")
+    for d,_,files in os.walk(resroot):
+        by=collections.defaultdict(list)
+        for fn in files:
+            by[os.path.splitext(fn)[0]].append(fn)
+        for base,fs in by.items():
+            if len(fs)>1:
+                add("E",f"{os.path.relpath(d,ROOT)}: 资源名 {base} 重复 -> {fs}（Android 会因扩展名不同仍判冲突）")
+    info.append(f"原版 res 资源同名冲突扫描完成")
+
+# ================= Gradle / Manifest / 版本一致性 =================
+def check_gradle(root,label,is_flutter):
+    rel=lambda p: os.path.relpath(p,ROOT)
+    wp=os.path.join(root,"gradle/wrapper/gradle-wrapper.properties")
+    gv=None
+    if os.path.exists(wp):
+        w=open(wp,encoding="utf-8").read()
+        m=re.search(r"gradle-([\d.]+)-(all|bin)\.zip",w)
+        if m: gv=m.group(1)
+        else: add("E",f"{label}: wrapper 未解析到 Gradle 版本")
+    st=os.path.join(root,"settings.gradle.kts")
+    agp=kgp=None
+    if os.path.exists(st):
+        s=open(st,encoding="utf-8").read(); balanced(rel(st),s)
+        a=re.search(r'id\("com\.android\.application"\)\s+version\s+"([^"]+)"',s)
+        k=re.search(r'id\("org\.jetbrains\.kotlin\.android"\)\s+version\s+"([^"]+)"',s)
+        agp=a.group(1) if a else None; kgp=k.group(1) if k else None
+        if is_flutter and agp and tuple(map(int,agp.split(".")[:2]))>=(9,0) and not kgp:
+            add("W",f"{label}: AGP 9 建议显式声明 KGP apply false（否则校验器读到内置 2.4.10）")
+    ab=os.path.join(root,"app/build.gradle.kts")
+    cs=ts=aid=None; ver=None
+    if os.path.exists(ab):
+        s=open(ab,encoding="utf-8").read(); balanced(rel(ab),s)
+        cs=re.search(r"compileSdk\s*=\s*(\d+)",s); ts=re.search(r"targetSdk\s*=\s*(\d+)",s)
+        aid=re.search(r'applicationId\s*=\s*"([^"]+)"',s)
+        ver=re.search(r'versionName\s*=\s*"([^"]+)"',s)
+        cs=int(cs.group(1)) if cs else 0; ts=int(ts.group(1)) if ts else 0
+        if is_flutter and cs<36: add("E",f"{label}: compileSdk {cs} < 36，Flutter 3.50 插件会失败")
+        if is_flutter and 'id("kotlin-android")' in s:
+            add("E",f"{label}: AGP 9 built-in Kotlin 不得 apply kotlin-android")
+    info.append(f"{label}: Gradle {gv} / AGP {agp or '见根构建脚本'} / KGP {kgp or '未声明'} / compileSdk {cs} / {aid.group(1) if aid else '?'}")
+    gp=os.path.join(root,"gradle.properties")
+    if is_flutter and os.path.exists(gp) and "android.builtInKotlin=true" not in open(gp,encoding="utf-8").read():
+        add("W",f"{label}: 建议显式 android.builtInKotlin=true")
+    if not os.path.exists(os.path.join(root,"app/yetvplus.jks")):
+        add("E",f"{label}: 缺 app/yetvplus.jks（签名不固定）")
+    mf=os.path.join(root,"app/src/main/AndroidManifest.xml")
+    if os.path.exists(mf):
+        s=open(mf,encoding="utf-8").read(); balanced(rel(mf),s)
+        # 接受 .MainActivity / .ui.MainActivity / 全限定
+        if not re.search(r'android:name="(?:\.[\w.]*|com\.yetvplus\.nativeapp[\w.]*)MainActivity"',s):
+            add("W",f"{label}: Manifest 未匹配到 MainActivity 声明（确认 activity 名字）")
+        if "android.permission.INTERNET" not in s: add("E",f"{label}: Manifest 缺 INTERNET 权限")
+    return {"aid":aid.group(1) if aid else None,"ver":ver.group(1) if ver else None}
+
+fa=check_gradle(os.path.join(flut_root,"android"),"Flutter/android",True) if flut else {}
+ka=check_gradle(kot_root,"Kotlin",False) if kotl else {}
+# 版本/包名一致性
+if fa and ka:
+    if fa["aid"]!=ka["aid"]: add("E",f"两版 applicationId 不一致: {fa['aid']} vs {ka['aid']}")
+    if flut:
+        pv=re.search(r"^version:\s*([+\d.]+)",open(os.path.join(flut_root,"pubspec.yaml"),encoding="utf-8").read(),re.M)
+        pvn=pv.group(1).split("+")[0] if pv else None
+        if pvn and ka["ver"] and pvn!=ka["ver"]:
+            add("E",f"版本号不一致: pubspec {pvn} vs 原版 {ka['ver']}")
+        info.append(f"版本一致性: pubspec {pvn} / 原版 {ka['ver']}")
+
+# ================= YAML 工作流 =================
+ymls=[]
+_LEGACY={"YETVPlus","YETVPlusNative"}   # 历史目录，不参与本次交付
+for _d,_sub,_fs in os.walk(ROOT):
+    _sub[:] = [x for x in _sub if not (os.path.abspath(_d)==ROOT and x in _LEGACY)]
+    if os.path.basename(_d)=="workflows":
+        ymls += [os.path.join(_d,_f) for _f in _fs if _f.endswith(".yml")]
+ymls=sorted(set(ymls))
+try:
+    import yaml
+    for f in ymls:
+        rel=os.path.relpath(f,ROOT)
+        try: d=yaml.safe_load(open(f,encoding="utf-8"))
+        except Exception as e: add("E",f"{rel}: YAML 解析失败 -> {e}"); continue
+        if not isinstance(d,dict) or "jobs" not in d: add("E",f"{rel}: 缺 jobs"); continue
+        raw=open(f,encoding="utf-8").read()
+        if "keytool -genkeypair" in raw or "keytool -genkey" in raw:
+            add("E",f"{rel}: 工作流仍在现场生成签名密钥")
+        if "mirrors.init.gradle" in raw:
+            # 引用了就该存在（单仓在 android/，双目录在 YETVPlusFlutter/android/）
+            cands=[os.path.join(ROOT,"android/mirrors.init.gradle"),
+                   os.path.join(ROOT,"YETVPlusFlutter/android/mirrors.init.gradle")]
+            if not any(os.path.exists(c) for c in cands):
+                add("E",f"{rel}: 引用了 mirrors.init.gradle 但文件不存在")
+        for job,body in d["jobs"].items():
+            names=[str(x.get("name",x.get("uses","?"))) for x in body.get("steps",[])]
+            info.append(f"{rel}/{job}: {len(names)} 步")
+            isfj="flutter" in job.lower() or any("Flutter" in n for n in names)
+            idx=lambda kw: next((i for i,n in enumerate(names) if kw in n),-1)
+            a,b=idx("对齐 Flutter"),idx("源码自检")
+            c=idx("编译 Debug APK") if idx("编译 Debug APK")>=0 else idx("拉取依赖并编译")
+            if c<0: c=idx("编译")
+            # 只要求「对齐 / 自检」都在编译之前，不强制二者相对顺序
+            if a>=0 and c>=0 and a>c: add("E",f"{rel}/{job}: 工具链对齐必须在编译之前")
+            if b>=0 and c>=0 and b>c: add("E",f"{rel}/{job}: 源码自检必须在编译之前")
+            if isfj:
+                if idx("429")<0: add("W",f"{rel}/{job}: 未配置 429 镜像/重试（GitHub Actions 易限流）")
+                if "flutter build apk" in raw and "--no-pub" not in raw:
+                    add("W",f"{rel}/{job}: flutter build 建议带 --no-pub 避免重复 pub get")
+except ImportError:
+    add("W","未安装 PyYAML，跳过 YAML 解析（CI 里 pip install pyyaml 即可）")
+
+# local.properties 不应随源码分发
+for p in ["moontv/local.properties","YETVPlusFlutter/android/local.properties",
+          "local.properties","android/local.properties"]:
+    fp=os.path.join(ROOT,p)
+    if os.path.exists(fp):
+        ignored=False
+        cur=os.path.dirname(fp)
+        for _ in range(3):   # 自身目录 / 父 / 祖父
+            g=os.path.join(cur,".gitignore")
+            if os.path.exists(g) and "local.properties" in open(g,encoding="utf-8").read():
+                ignored=True; break
+            cur=os.path.dirname(cur)
+        if not ignored:
+            add("E",f"{p}: 含本机 SDK 路径且未被 .gitignore 忽略（会被误提交/打包）")
+        else:
+            add("W",f"{p}: 含本机 SDK 路径，打包时应排除（.gitignore 已覆盖）")
+
+print("\n".join("  "+x for x in info))
+print(f"\n=== 错误 {len(issues)} / 警告 {len(warns)} ===")
+for x in issues: print("  [E]",x)
+for x in warns:  print("  [W]",x)
+sys.exit(1 if issues else 0)

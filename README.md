@@ -85,6 +85,77 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## CI 修复记录（2026-12-02 · 第三次：Gradle 依赖 429 限流 + 全量自检）
+
+### 现象（这次不是代码错误）
+
+```
+BUILD FAILED in 30s
+Error resolving plugin [id: 'dev.flutter.flutter-plugin-loader', version: '1.0.0']
+> Could not resolve all artifacts for configuration 'classpath'
+  > Could not resolve org.jetbrains.kotlin:kotlin-stdlib:2.3.20
+  > Could not resolve org.jetbrains.kotlin:kotlin-gradle-plugins-bom:2.2.20
+  > Repository Gradle Central Plugin Repository is disabled due to earlier error
+  > Received status code 429 from server: Too Many Requests
+```
+
+日志里 `Retrying Gradle Build: #1, wait time: 100ms` 是 Flutter 自带的重试，
+100ms 对 429 毫无意义；仓库被连续 429 后 Gradle 会临时禁用它，于是连锁全挂。
+
+### 根因
+
+Flutter 3.50 把 `$FLUTTER_ROOT/packages/flutter_tools/gradle` 作为
+**included build（项目 `:gradle`）** 编译，它自己的 `buildscript classpath`
+要解析 kotlin-dsl 相关依赖。主工程 `settings.gradle.kts` 的
+`pluginManagement.repositories` **对 included build 不生效**，所以即使主工程
+已经配了阿里云镜像，它仍然直连 `plugins.gradle.org` / `repo.maven.apache.org`，
+GitHub Actions 共享出口 IP 被限流 → 429。
+
+### 修法（三层）
+
+1. **`android/mirrors.init.gradle`**：CI 注入到
+   `$GRADLE_USER_HOME/init.d/mirrors.gradle`。Gradle init script 对**每个 build
+   （含 included build）**都会执行，用 `beforeProject` / `settingsEvaluated`
+   把镜像前置到 `buildscript.repositories` / `pluginManagement.repositories` /
+   `dependencyResolutionManagement.repositories`；原有仓库保留兜底，不清空。
+2. **镜像顺序按实测排**：本环境实测 `mirrors.cloud.tencent.com/nexus/repository/maven-public/`
+   对上面两个 pom 返回 **200**，而官方源 / 阿里云 / 华为返回 403/429，
+   所以腾讯第一、阿里云（gradle-plugin / google / public）次之、华为兜底。
+   主工程与 Kotlin 原版的 settings 也加了同一镜像作额外保险。
+3. **超时与退避**：`$GRADLE_USER_HOME/gradle.properties` 写入
+   `connectionTimeout=60000` / `socketTimeout=120000` /
+   `repository.max.retries=10` / `initial.backoff=2000`，幂等写入不累积重复键。
+
+init script 所有操作都包在 try/catch 里：即使某个 Gradle 版本不允许
+`add(index, repo)`，也会退化成重建仓库或干脆保留原配置，**绝不会让构建挂掉**。
+
+### 全量自检（本次新增）
+
+`tools/check_all.py` —— 不依赖 Flutter / Android SDK 的静态检查器，
+CI 每次编译前自动跑（`python3 tools/check_all.py .`），覆盖：
+
+| 维度 | 检查项 |
+|---|---|
+| Dart 22 文件 | 括号平衡、import 路径存在性、package 引用是否声明、**String 误用 Iterable 方法**、asset 引用 |
+| Kotlin 23 文件 | 括号、重复/冲突 import、`@Composable` 误挂、`by` 委托导入、媒体/动画包路径 |
+| 资源 | `res/` 同名不同扩展名冲突、Flutter `assets/` 目录与声明 |
+| Gradle | wrapper / AGP / KGP / compileSdk / applicationId / 签名库 |
+| Manifest | INTERNET 权限、MainActivity 声明 |
+| 一致性 | 两版包名与版本号一致 |
+| 工作流 | YAML 解析、步骤顺序、**禁止现场生成密钥**、429 配置、`--no-pub` |
+
+本次全仓库实跑：**0 错误**，仅 2 条无害警告（`local.properties` 含本机 SDK 路径，
+打包时已排除）。自检脚本也修正了三类误报：通配符 import、全限定调用、
+`assets/` 目录声明与 `${}` 动态路径。
+
+### 本地想跑全量自检
+
+```bash
+python3 tools/check_all.py .
+```
+
+---
+
 ## CI 修复记录（2026-12-02 · Gradle 工具链代差）
 
 ### 现象

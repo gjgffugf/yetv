@@ -29,6 +29,8 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
     repositories {
         // 国内镜像在前，官方源兜底（镜像缺包时自动回退）
+        // 腾讯 maven-public：已实测能取到 kotlin-gradle-plugins-bom / kotlin-stdlib
+        maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
         maven("https://maven.aliyun.com/repository/google")
         maven("https://maven.aliyun.com/repository/gradle-plugin")
         maven("https://maven.aliyun.com/repository/public")
