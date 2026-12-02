@@ -57,17 +57,21 @@ def prependMirrors = { handler ->
             }
         }
     } catch (Exception e) {
-        // 某些 Gradle 版本不允许 add(index, e)：退化成「清空并重建」。
-        // 会把三家官方源加回来，功能等价，只是顺序不同。
+        // 某些 Gradle 版本的 RepositoryHandler 不支持 add(index, e)：
+        // 退化成「清空并重建」。逐个 try 添加官方源，避免某个扩展方法
+        // （google()/mavenCentral()/gradlePluginPortal）不存在就整体失败。
         try {
             handler.clear()
             MIRROR_URLS.each { url -> handler.maven { it.setUrl(url) } }
-            handler.google()
-            handler.mavenCentral()
-            handler.gradlePluginPortal()
+            ['google', 'mavenCentral', 'gradlePluginPortal'].each { m ->
+                try { handler."$m"() } catch (Exception ignored2) {}
+            }
             println("[mirrors] 已重建仓库顺序（镜像优先）：${e.message}")
         } catch (Exception ignored) {
-            println('[mirrors] 仓库镜像注入失败，保留原配置（不影响功能）')
+            // 走到这里说明该 handler 完全不允许修改（例如 FAIL_ON_PROJECT_REPOS
+            // 下的只读视图）。这不是错误：主工程 settings 里本来就有镜像 +
+            // 官方源，依赖仍能解析。降级为明确说明，避免误判为构建失败。
+            println('[mirrors] 该仓库容器只读，跳过注入（settings 中已配镜像，不影响解析）')
         }
     }
 }

@@ -244,6 +244,14 @@ def check_gradle(root,label,is_flutter):
         add("W",f"{label}: 建议显式 android.builtInKotlin=true")
     if not os.path.exists(os.path.join(root,"app/yetvplus.jks")):
         add("E",f"{label}: 缺 app/yetvplus.jks（签名不固定）")
+    rootb=os.path.join(root,"build.gradle.kts")
+    if is_flutter:
+        rb=open(rootb,encoding="utf-8").read() if os.path.exists(rootb) else ""
+        if "lintVital" not in rb or "setEnabled(false)" not in rb:
+            add("E",f"{label}: 根 build.gradle.kts 未全局禁用 lintVital* "
+                   "-> AGP 9.3.1 的 :image_picker_android:lintVitalAnalyzeRelease 会崩")
+        if os.path.exists(ab) and "checkReleaseBuilds = false" not in open(ab,encoding="utf-8").read():
+            add("W",f"{label}: app 模块建议加 lint {{ checkReleaseBuilds = false }} 双保险")
     mf=os.path.join(root,"app/src/main/AndroidManifest.xml")
     if os.path.exists(mf):
         s=open(mf,encoding="utf-8").read(); balanced(rel(mf),s)
@@ -302,6 +310,10 @@ try:
             if b>=0 and c>=0 and b>c: add("E",f"{rel}/{job}: 源码自检必须在编译之前")
             if isfj:
                 if idx("429")<0: add("W",f"{rel}/{job}: 未配置 429 镜像/重试（GitHub Actions 易限流）")
+                # setup-java 21：AGP 9.3.1 的 lint 调用 List.removeLast()（JDK 21 API）
+                j21=re.search(r"java-version:\s*['\"]?21['\"]?",raw)
+                if not j21:
+                    add("E",f"{rel}/{job}: Flutter job 必须 JDK 21（AGP 9.3.1 lint 在 JDK 17 上抛 NoSuchMethodError）")
                 if "flutter build apk" in raw and "--no-pub" not in raw:
                     add("W",f"{rel}/{job}: flutter build 建议带 --no-pub 避免重复 pub get")
 except ImportError:

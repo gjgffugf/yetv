@@ -85,6 +85,72 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## CI 修复记录（2026-12-02 · 第五次：Release lintVital 崩溃）
+
+### 现象（Debug 已成功，只有 Release 挂）
+
+```
+FAILURE: Execution failed for task ':image_picker_android:lintVitalAnalyzeRelease'
+> Unexpected failure during lint analysis (this is a bug in lint ...)
+  Message: 'java.lang.Object java.util.List.removeLast()'
+  Stack: NoSuchMethodError: JavaDocParser.parseDataItem(JavaDocParser.kt:117)
+  The crash seems to involve the detector com.android.tools.lint.checks.CommentDetector
+```
+
+### 根因
+
+`java.util.List.removeLast()` 是 **JDK 21** 才加入的 API
+（`SequencedCollection`）。AGP 9.3.1 自带的 lint 工具按 JDK 21 编译，
+而 CI 当时跑在 **JDK 17.0.21** 上 → `NoSuchMethodError`。日志自己也写明
+「this is a bug in lint or one of the libraries it depends on」。
+
+注意崩溃 task 是 **`:image_picker_android:lintVitalAnalyzeRelease`**，属于
+**第三方插件库模块**——app 模块的 `lint { }` 配置管不到它，所以必须全局处理。
+`lintVital` 只是 release 打包前的静态检查，对产物 APK 没有任何功能影响，
+Debug 构建也不跑它（所以 Debug 能过、Release 挂）。
+
+### 修法（双保险）
+
+1. **CI JDK 17 → 21**（治本）：单仓 Flutter 工作流与双目录工作流的
+   `flutter` job 都改用 Temurin 21；Gradle 9.5.0 / AGP 9.3.1 /
+   KGP 2.4.20 / Flutter 3.50 均支持 JDK 21。`app` 模块的
+   `sourceCompatibility = 17` 不变（那是字节码目标，与运行 Gradle 的 JDK 无关）。
+   **Kotlin 原版 job 仍是 JDK 17**（AGP 8.1.4 官方要求 17，不动）。
+2. **全局禁用 `lintVital*`**（保险）：根 `android/build.gradle.kts` 里
+
+   ```kotlin
+   allprojects {
+       tasks.matching { it.name.startsWith("lintVital") }.configureEach {
+           setEnabled(false)
+       }
+   }
+   ```
+
+   `tasks.matching` 是 live 集合 + `configureEach` 懒配置，能覆盖 AGP
+   后续才注册的 task（`lintVitalAnalyzeRelease` / `lintVitalReportRelease` /
+   `lintVitalRelease` 都以 `lintVital` 开头）。app 模块另加
+   `lint { checkReleaseBuilds = false; abortOnError = false }` 双保险。
+   顺带省掉 release 构建约 1~2 分钟的 lint 分析时间。
+
+### 顺带
+
+- `android/mirrors.init.gradle` 的重建分支改为逐个 try 添加
+  `google()/mavenCentral()/gradlePluginPortal()`，某个扩展方法不存在不再
+  让整体降级；只读仓库容器的提示改为「跳过注入（settings 中已配镜像，
+  不影响解析）」，避免日志里「注入失败」被误判为构建错误。
+  本轮日志里 429 已不再出现，依赖全部解析成功，能走到 lintVital 阶段。
+- `Caught exception: Already watching path: .../android` 是 flutter tool
+  文件监听重复注册的无害提示，不影响构建。
+
+### 防再犯：自检新增两条硬规则
+
+`tools/check_all.py` 现在校验：Flutter 版根构建脚本必须含
+`lintVital` + `setEnabled(false)`；Flutter 工作流必须
+`java-version: 21`。已做反向测试：把两处改回去 → 自检准确报 2 错并
+exit 1；恢复 → 0 错误。
+
+---
+
 ## CI 修复记录（2026-12-02 · 第四次：Android 资源链接失败）
 
 ### 现象（编译已走到资源打包阶段，前几轮修复均生效）

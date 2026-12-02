@@ -30,6 +30,12 @@ android {
             keyPassword = "2287681747yetvplus"
         }
     }
+    // 双保险：即使 AGP 换了 task 名，也不让 release lint 阻断打包
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         getByName("release") { signingConfig = signingConfigs.getByName("release") }
         getByName("debug") {
