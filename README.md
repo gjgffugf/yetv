@@ -85,6 +85,69 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 构建后自动发布 Release（2026-12-05）
+
+### 行为
+
+| 场景 | 结果 |
+|---|---|
+| push 到任意分支 | 构建成功 → 自动发一个 **prerelease**，tag = `v{版本}-build.{run_number}` |
+| push `v*` tag | 直接用该 tag 发 **正式 Release** |
+| Pull Request | 只构建上传 artifact，**不发布**（fork 的 GITHUB_TOKEN 只读） |
+| 手动 `workflow_dispatch` | 可填 `tag` 指定、可把 `publish` 选 `false` 只构建不发 |
+
+实现用 runner 自带的 `gh` CLI（不引第三方 action，少一个网络依赖）：
+
+- tag 已存在 → `gh release upload --clobber` 覆盖同名 APK，不报错
+- tag 不存在 → `gh release create --generate-notes`，自动创建 tag
+- 自动 tag 含 `-build.` → 自动加 `--prerelease`，不会把正式版刷掉
+- 发布结果写进 Job Summary（tag / 链接 / 文件名与大小）
+
+### 必须做一次的权限设置
+
+工作流里已写 `permissions: contents: write`，但**仓库级设置可能把它压成只读**。
+去 `Settings → Actions → General → Workflow permissions` 选
+**Read and write permissions**，否则 `gh release create` 会 403。
+
+### 可选：联动 App 内「检查更新」
+
+App 读的是 `https://raw.githubusercontent.com/gjgffugf/update/main/yetvplusupdate.json`，
+在**另一个仓库**。发布步骤末尾带了一个默认关闭的同步块：
+
+1. 在仓库 `Settings → Secrets and variables → Actions` 加
+   `UPDATE_REPO_TOKEN`（对 `gjgffugf/update` 有写权限的 PAT）
+2. 之后每次发布自动生成并推送：
+
+```json
+{
+  "versionCode": 3,
+  "versionName": "1.0.2",
+  "apkUrl": "https://github.com/.../releases/download/<tag>/<apk>",
+  "changelog": "v1.0.2 自动构建 #42",
+  "force": false
+}
+```
+
+没配 token 就跳过，**不影响 Release**。三份工作流都带了这个块，但只建议在
+**其中一个仓库**配 token，避免两处同时写同一份 JSON 互相覆盖。
+任何同步失败都只发 `::warning::`，不会让已完成的 Release 失败。
+
+### 双目录工作流
+
+新增 `publish` job，`needs: [kotlin, flutter]`，用
+`actions/download-artifact@v4` 的 `pattern: YETVPlus-*-APK` +
+`merge-multiple: true` 把两版 APK 汇到一起，校验至少 2 个 APK 后才发布。
+任意一个构建 job 失败 → publish 整体跳过。
+
+### 自检规则
+
+`tools/check_all.py` 新增：含 `gh release create` 必须有
+`permissions: contents: write` 与 `GH_TOKEN`、发布步骤必须排在编译之后、
+必须排除 `pull_request` 且带 `success()`、`publish` job 的 needs 必须含两个构建
+job。另外所有 `run:` 块都过了 `bash -n` 语法检查。
+
+---
+
 ## CI 修复记录（2026-12-05 · 第七次：dart analyze 参数非法）
 
 ### 现象

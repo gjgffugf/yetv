@@ -471,6 +471,48 @@ def check_liquid_glass():
             add("E", f"{rel}: Flutter 工作流缺 Rust 引擎编译步骤")
         if "flutter build apk --release" in raw or "assembleRelease" in raw:
             info.append(f"{rel}: 仅构建 release")
+        # ---------- 自动发布 Release ----------
+        if "gh release create" in raw:
+            try:
+                import yaml as _yaml
+                _d = _yaml.safe_load(raw)
+                _top_perms = _d.get("permissions") or {}
+                _has_write = isinstance(_top_perms, dict) and \
+                    _top_perms.get("contents") == "write"
+                for _job, _body in (_d.get("jobs") or {}).items():
+                    _perms = _body.get("permissions") or _top_perms
+                    if isinstance(_perms, dict) and _perms.get("contents") == "write":
+                        _has_write = True
+                    _ns = [str(x.get("name", x.get("uses", "?")))
+                           for x in _body.get("steps", [])]
+                    _pi = next((i for i, n in enumerate(_ns)
+                                if "自动发布 Release" in n), -1)
+                    _ci = next((i for i, n in enumerate(_ns)
+                                if "编译 Release APK" in n
+                                or "拉取依赖并编译" in n
+                                or n.strip() == "编译"), -1)
+                    if _pi >= 0 and _ci >= 0 and _pi < _ci:
+                        add("E", f"{rel}/{_job}: 发布步骤排在编译之前")
+                    if _pi >= 0:
+                        _if = str(_body["steps"][_pi].get("if", ""))
+                        if "pull_request" not in _if:
+                            add("E", f"{rel}/{_job}: 发布步骤未排除 PR（会误发 / GITHUB_TOKEN 只读）")
+                        if "success()" not in _if:
+                            add("E", f"{rel}/{_job}: 发布步骤缺 success()（构建失败也可能发布）")
+                if not _has_write:
+                    add("E", f"{rel}: 含 gh release create 但无 permissions: contents: write")
+                if "GH_TOKEN" not in raw:
+                    add("E", f"{rel}: 发布步骤缺 GH_TOKEN（gh CLI 无法鉴权）")
+                if _d.get("jobs", {}).get("publish"):
+                    _needs = _d["jobs"]["publish"].get("needs") or []
+                    if isinstance(_needs, str):
+                        _needs = [_needs]
+                    if len(_needs) < 2:
+                        add("E", f"{rel}: publish job 的 needs 必须包含两个构建 job")
+                info.append(f"{rel}: 自动发布 Release ✓")
+            except Exception as _e:
+                add("W", f"{rel}: 发布规则检查跳过 -> {_e}")
+
 
 
 check_liquid_glass()

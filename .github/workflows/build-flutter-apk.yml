@@ -3,6 +3,7 @@ name: Build APK (Flutter 版)
 on:
   push:
     branches: [ "**" ]
+    tags: [ "v*" ]
     paths-ignore:
       - '**.md'
       - '**.html'
@@ -11,6 +12,18 @@ on:
       - '**.md'
       - '**.html'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag（留空=自动生成 v版本-build.序号）'
+        required: false
+        default: ''
+        type: string
+      publish:
+        description: '构建成功后自动发布 Release'
+        required: false
+        default: 'true'
+        type: choice
+        options: [ 'true', 'false' ]
 
 concurrency:
   group: build-flutter-apk-${{ github.ref }}
@@ -20,6 +33,8 @@ jobs:
   build:
     name: 编译 Flutter APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -225,3 +240,92 @@ jobs:
           path: out/*.apk
           if-no-files-found: warn
           retention-days: 30
+
+      - name: 自动发布 Release（构建成功后）
+        if: >-
+          github.event_name != 'pull_request' &&
+          success() &&
+          (github.event_name != 'workflow_dispatch' || inputs.publish != 'false')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+          UPDATE_TOKEN: ${{ secrets.UPDATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(out/*.apk)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::没有找到 APK，无法发布 Release"
+            exit 1
+          fi
+          VER="$(grep -oP '^version:\s*\K[^+]+' pubspec.yaml | head -1 || echo 1.0.2)"
+          VER="${VER:-1.0.2}"
+          if [ -n "${INPUT_TAG:-}" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v${VER}-build.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "TAG=$TAG  VER=$VER  APK=${#files[@]} 个"
+          TITLE="YETV PLUS v${VER} · build ${GITHUB_RUN_NUMBER}"
+          args=(--title "$TITLE" --generate-notes)
+          if [[ "$TAG" == *-build.* ]]; then args+=(--prerelease); fi
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "该 tag 的 Release 已存在，改为上传并覆盖同名资源"
+            gh release upload "$TAG" "${files[@]}" --clobber --repo "$REPO"
+          else
+            gh release create "$TAG" "${files[@]}" "${args[@]}" --repo "$REPO"
+          fi
+          URL="https://github.com/${REPO}/releases/tag/${TAG}"
+          {
+            echo "### 🚀 已自动发布 Release"
+            echo "- Tag: \`$TAG\`"
+            echo "- $URL"
+            for f in "${files[@]}"; do
+              echo "- \`$(basename "$f")\` ($(du -h "$f" | cut -f1))"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "发布完成：$URL"
+          # 可选：同步 App 内更新 JSON 到 gjgffugf/update（需配 UPDATE_REPO_TOKEN）
+          if [ -n "${UPDATE_TOKEN:-}" ]; then
+            VC=3
+            for pf in pubspec.yaml YETVPlusFlutter/pubspec.yaml; do
+              if [ -f "$pf" ]; then
+                v="$(grep -oP '^version:\s*[^\s+]+\+\K\d+' "$pf" | head -1 || true)"
+                if [ -n "$v" ]; then VC="$v"; break; fi
+              fi
+            done
+            for bf in app/build.gradle.kts moontv/app/build.gradle.kts; do
+              if [ -f "$bf" ]; then
+                v="$(grep -oP 'versionCode\s*=\s*\K\d+' "$bf" | head -1 || true)"
+                if [ -n "$v" ]; then VC="$v"; break; fi
+              fi
+            done
+            APK_NAME="$(basename "${files[0]}")"
+            JURL="https://github.com/${REPO}/releases/download/${TAG}/${APK_NAME}"
+            printf '{\n  "versionCode": %s,\n  "versionName": "%s",\n  "apkUrl": "%s",\n  "changelog": "v%s 自动构建 #%s",\n  "force": false\n}\n' \
+              "$VC" "$VER" "$JURL" "$VER" "$GITHUB_RUN_NUMBER" > /tmp/yetvplusupdate.json
+            cat /tmp/yetvplusupdate.json
+            TMPD="$(mktemp -d)"
+            if git clone --depth 1 "https://x-access-token:${UPDATE_TOKEN}@github.com/gjgffugf/update.git" "$TMPD/repo" >/dev/null 2>&1; then
+              cp /tmp/yetvplusupdate.json "$TMPD/repo/yetvplusupdate.json"
+              ( cd "$TMPD/repo"
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add yetvplusupdate.json
+                if git diff --cached --quiet; then
+                  echo "更新 JSON 无变化，跳过提交"
+                else
+                  git commit -m "chore: 自动同步 v${VER} (${TAG})"
+                  git push origin HEAD:main || echo "::warning::推送更新 JSON 失败（不影响 Release）"
+                fi
+              ) || echo "::warning::更新 JSON 同步失败（不影响 Release）"
+            else
+              echo "::warning::无法克隆 gjgffugf/update，跳过 JSON 同步（不影响 Release）"
+            fi
+          else
+            echo "未配置 UPDATE_REPO_TOKEN，跳过更新 JSON 同步（Release 不受影响）"
+          fi
+
