@@ -23,26 +23,35 @@ ThemeData buildTheme({required Color brand, required bool dark}) {
       brightness: dark ? Brightness.dark : Brightness.light,
       surface: c.surface,
     ),
+    // 任何 Material 容器都不许自带不透明底色，否则滚动到边界时
+    // 会露出黑色 canvas（用户看到「变回黑色主题」）。
     scaffoldBackgroundColor: Colors.transparent,
+    canvasColor: Colors.transparent,
+    cardColor: Colors.transparent,
     snackBarTheme: SnackBarThemeData(
       backgroundColor: c.surfaceLight,
       contentTextStyle: TextStyle(color: c.textPrimary),
       behavior: SnackBarBehavior.floating,
     ),
-    // 输入框同样是薄霜玻璃底 + 一圈液态边缘光
+    // 输入框同样是薄霜玻璃底 + 一圈液态边缘光；深浅模式各自配色，
+    // 避免浅色模式下变成一块不透明白板（管理页公告框发白的根因）。
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: c.surfaceLight.withOpacity(0.34),
+      fillColor: dark
+          ? Colors.white.withOpacity(0.10)
+          : Colors.white.withOpacity(0.30),
       labelStyle: TextStyle(color: c.textSecondary),
       hintStyle: TextStyle(color: c.textSecondary),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.white.withOpacity(0.22)),
+        borderSide: BorderSide(
+            color: Colors.white.withOpacity(dark ? 0.26 : 0.72)),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),
-        borderSide: BorderSide(color: Colors.white.withOpacity(0.22)),
+        borderSide: BorderSide(
+            color: Colors.white.withOpacity(dark ? 0.26 : 0.72)),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(16),

@@ -226,6 +226,7 @@ class _HomePageState extends State<HomePage> {
                 padding: const EdgeInsets.symmetric(vertical: 5),
                 child: GlassCard(
                   radius: 20,
+                  blur: 0,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   color: active ? state.brand.withOpacity(0.22) : null,
                   onTap: () => _changeSection(i),
@@ -259,6 +260,7 @@ class _HomePageState extends State<HomePage> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: GlassCard(
                   radius: 18,
+                  blur: 0,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   color: active ? state.brand.withOpacity(0.26) : null,
                   onTap: () => _changeTag(i),

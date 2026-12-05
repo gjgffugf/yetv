@@ -20,11 +20,29 @@ import 'ui/mine.dart';
 import 'ui/admin.dart';
 import 'ui/floating_progress.dart';
 import 'ui/glass/glass_widgets.dart';
-import 'luna/liquid_glass_surface.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const YETVApp());
+}
+
+/// 全局滚动行为：到边界即停，不产生 overscroll glow / stretch。
+///
+/// 旧版在 Android 上滑到顶/底会拉伸列表并把内容推离屏幕，露出一帧
+/// Scaffold 下方的深色 canvas；同时 backdrop 采样区被移出屏幕，玻璃
+/// 短暂输出黑块 —— 两者叠加就是「滑到底变回原来的黑色主题一小段时间」。
+/// 这里只用官方 API：统一 Clamping（禁止拉伸）+ 去掉边界发光指示器。
+class _NoOverscrollBehavior extends ScrollBehavior {
+  const _NoOverscrollBehavior();
+
+  @override
+  Widget buildOverscrollIndicator(
+          BuildContext context, Widget child, AxisDirection axisDirection) =>
+      child;
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const ClampingScrollPhysics();
 }
 
 class YETVApp extends StatelessWidget {
@@ -66,8 +84,8 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
-    // 预编译 Luna 液态玻璃 GPU program（主页面出来前完成）
-    await LiquidGlassShaderCache.preloadAll();
+    // 适配层不再使用 Luna 的 FragmentShader（改用官方 BackdropFilter），
+    // 无需预编译 GPU program，启动更快也不会因 shader 采样失败输出黑块。
     final st = context.read<AppState>();
     final dl = context.read<DownloadService>();
     await st.init();
@@ -144,6 +162,10 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
       title: 'YETV PLUS',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(brand: st.brand, dark: st.darkMode),
+      // 到边界完全停住：禁止 overscroll 拉伸 / Android glow。
+      // 之前滑到顶/底时列表被拉出屏幕，露出一帧底层深色 canvas，
+      // 观感上就是「界面短暂变回黑色主题」。
+      scrollBehavior: const _NoOverscrollBehavior(),
       // 旧版启动/登录切换的 AnimatedSwitcher 会把整个 app 放进
       // OpacityLayer + TransformLayer，玻璃从此采不到壁纸。直接条件渲染。
       home: !_ready

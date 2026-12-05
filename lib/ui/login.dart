@@ -302,8 +302,9 @@ class _LoginPageState extends State<LoginPage> {
                                         ),
                                       )
                                     : Text(_showRegister ? '注 册' : '登 录',
+                                        // 颜色交给 GlassButton 的 DefaultTextStyle：
+                                        // 浅色模式自动变深色，不再白字看不清。
                                         style: const TextStyle(
-                                            color: Colors.white,
                                             fontSize: 15,
                                             fontWeight: FontWeight.bold)),
                               ),
@@ -361,7 +362,8 @@ class _LoginPageState extends State<LoginPage> {
         prefixIcon: Icon(icon, size: 18, color: c.textSecondary),
         suffixIcon: suffix,
         filled: true,
-        fillColor: c.surfaceLight.withOpacity(0.6),
+        fillColor: Colors.white.withOpacity(
+            widget.state.darkMode ? 0.10 : 0.30),
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),

@@ -292,8 +292,7 @@ class LiquidGlassTransformScope extends InheritedWidget {
 /// Precision RenderBox host that applies `shaders/liquid_glass.frag` directly
 /// through Impeller's `BackdropFilterLayer(ImageFilter.shader)`.
 ///
-/// Computes exact physical screen-space coordinates from the canvas
-/// transform plus the current paint offset (so scrolling stays in sync).
+/// Computes exact physical screen-space coordinates via `getTransformTo(null)`
 /// on every paint frame (zero post-frame callback lag, automatically tracks
 /// keyboard insets, `AnimatedSize`, scroll, and ancestor `Transform`s).
 /// Gracefully falls back to a translucent vector surface when Impeller
@@ -515,17 +514,8 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
   (ui.ImageFilter, bool) _resolveShaderFilter(
     ui.FragmentShader shader,
     LiquidGlassGeometry g,
-    Matrix4 paintTransform,
   ) {
-    // Luna 原版用 getTransformTo(null) 拿「local → root」矩阵，它只累加
-    // parentData 的静态布局偏移；Flutter 的 viewport 滚动是通过 paint 的
-    // offset 参数动态平移列表项实现的，不会出现在 transform 链里。于是
-    // 滚动时 shader 的全局物理坐标不变，玻璃几何体停在初始屏幕位置，
-    // 只有文字（super.paint 用 offset）跟着滚 —— 正是「按钮背景固定在
-    // 之前位置」的根因。paintTransform 已由 paint() 用
-    // canvas.getTransform() × translate(offset) 算出，含本次滚动位移，
-    // 单位仍是逻辑像素，后续乘 _dpr 的换算与 Luna 原版完全一致。
-    final Matrix4 transform = paintTransform;
+    final Matrix4 transform = getTransformTo(null);
     final Offset origin = MatrixUtils.transformPoint(transform, Offset.zero);
     final Offset dxVec =
         MatrixUtils.transformPoint(transform, const Offset(1.0, 0.0)) - origin;
@@ -706,20 +696,9 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     final ui.FragmentShader? activeShader = _shader;
 
     if (activeShader != null && ui.ImageFilter.isShaderFilterSupported) {
-      // canvas 当前变换只含祖先的 TransformLayer，不含通过 offset 参数传递
-      // 的滚动位移；显式叠加 offset 才是完整的「local → picture」矩阵。
-      final Float64List raw = context.canvas.getTransform();
-      // 不用 Matrix4(a0..a15)：vector_math 的该构造函数是反序填充的，
-      // 直接按 column-major 复制 storage 才与 Canvas.getTransform() 一致。
-      final Matrix4 paintTransform = Matrix4.zero();
-      for (int i = 0; i < 16; i++) {
-        paintTransform.storage[i] = raw[i];
-      }
-      paintTransform.translate(offset.dx, offset.dy);
       final (ui.ImageFilter filter, bool unchanged) = _resolveShaderFilter(
         activeShader,
         g,
-        paintTransform,
       );
       // Filters backed by the same shader compare equal even when its uniforms
       // move. A new layer forces the updated uniforms into the scene.
@@ -728,9 +707,6 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
           filter: filter,
           blendMode: BlendMode.srcOver,
         );
-        // 滚动导致的坐标变化必须连 ClipRectLayer 一起重建，否则旧的
-        // transform 会留在合成树里，表现为滚动后残留的黑条/色块。
-        _clipLayerHandle.layer = null;
       }
       final BackdropFilterLayer backdropLayer = _backdropLayerHandle.layer!;
 

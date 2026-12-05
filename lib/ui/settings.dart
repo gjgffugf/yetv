@@ -187,6 +187,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             final on = st.refreshRate == hz;
                             return GlassCard(
                               radius: 16,
+                              blur: 0,
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 7),
                               color: on ? st.brand.withOpacity(0.26) : null,

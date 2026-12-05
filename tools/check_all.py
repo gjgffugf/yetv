@@ -431,9 +431,11 @@ def check_liquid_glass():
 
         main_dart = open(os.path.join(fr, "lib/main.dart"), encoding="utf-8").read()
         for kw in ("GlassScope", "GlassThemeHost",
-                   "LiquidGlassShaderCache.preloadAll"):
+                   "scrollBehavior: const _NoOverscrollBehavior()"):
             if kw not in main_dart:
-                add("E", f"lib/main.dart 缺 {kw}（Luna 玻璃作用域/深浅适配/预编译）")
+                add("E", f"lib/main.dart 缺 {kw}（玻璃作用域/深浅适配/边界不露黑）")
+        if "LiquidGlassShaderCache.preloadAll" in main_dart:
+            add("E", "lib/main.dart 又预编译 Luna shader（适配层已不用 FragmentShader）")
         # 滚动期间 Luna 会把 frost 强制归零 → 玻璃退化成纯色块，禁止再用
         if "LiquidGlassFastMotion.enter" in main_dart or \
            "GlassScrollScope" in main_dart or \
@@ -562,13 +564,18 @@ def check_ui_and_download_fixes():
         # 旧版全屏折射背景已完全删除（Luna 自己按滚动坐标逐帧同步）
         if "class GlassRefractionBackdrop" in gw:
             add("E", "适配层又挂回旧版全屏折射背景（卡顿/圆形暗斑）")
-        if "AnimationController" in gw or "for (int i = 0; i < 3; i++)" in gw:
-            add("E", "液态玻璃背景又出现全屏动画或漂移液滴")
-        for k in ("LiquidGlassBackdrop(", "LiquidGlassCard(",
-                  "LiquidGlassCircleButton(", "LunaGlassSwitch(",
-                  "GlassThemeHost"):
+        if "for (int i = 0; i < 3; i++)" in gw:
+            add("E", "液态玻璃背景又出现全屏漂移液滴")
+        # 稳定适配层：官方 BackdropFilter + 自绘高光，复用 Luna 的开关/主题
+        for k in ("BackdropFilter(", "_GlassHighlightPainter",
+                  "LunaGlassSwitch(", "GlassThemeHost", "_GlassShell"):
             if k not in gw:
-                add("E", f"液态玻璃适配层未使用 Luna 原版组件 {k}")
+                add("E", f"液态玻璃适配层缺 {k}")
+        # 禁止再直接用 Luna 的 shader backdrop（滚动会错位/黑块/裁切）
+        for k in ("LiquidGlassBackdrop(", "LiquidGlassCard(",
+                  "LiquidGlassCircleButton("):
+            if k in gw:
+                add("E", f"适配层又直接使用 Luna shader 组件 {k}（会错位/黑块）")
         # 只查真正的自写渲染代码（注释里提到 RenderLiquidGlassBackdrop 不算）
         if "extends RenderProxyBox" in gw or "pushLayer(" in gw or \
            "BackdropFilterLayer(" in gw:
@@ -653,8 +660,10 @@ def check_ui_and_download_fixes():
     gw2 = _read(F("lib/ui/glass/glass_widgets.dart",
                   "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
     if gw2:
-        if "fillOpacity: 0.0" not in gw2:
-            add("E", "适配层未锁定 fillOpacity=0（会重新露出实色块）")
+        if "BackdropFilter(" not in gw2:
+            add("E", "适配层未使用官方 BackdropFilter（玻璃会错位/黑块）")
+        if "fillOpacity" in gw2 and "fillOpacity: 0.0" not in gw2:
+            add("E", "适配层又叠实色填充（会露出纯色块）")
         if "LunaSoftScrollEdges" in gw2 or "GlassRefractionBackdrop" in gw2:
             add("E", "适配层仍保留旧版滚动叠加层")
     st2 = _read(F("lib/ui/settings.dart",
@@ -730,17 +739,29 @@ def check_ui_and_download_fixes():
     lgs = _read(F("lib/luna/liquid_glass_surface.dart",
                   "YETVPlusFlutter/lib/luna/liquid_glass_surface.dart"))
     if lgs:
-        if "context.canvas.getTransform()" not in lgs:
-            add("E", "Luna 渲染层未改用 canvas 变换（滚动时玻璃背景会固定在旧坐标）")
-        if "getTransformTo(null)" in _code(lgs):
-            add("E", "Luna 渲染层仍在用 getTransformTo(null)（不含滚动偏移）")
-        if "_clipLayerHandle.layer = null;" not in lgs:
-            add("E", "坐标变化未重建 ClipRectLayer（滚动后会残留黑条）")
+        # 第十三轮结论：直接改 Luna 渲染层是错的（layer 复用被破坏 →
+        # 卡片框丢失/按钮裁切/边界黑块）。Luna 核心保持原版不动，
+        # 稳定玻璃由适配层用官方 BackdropFilter 实现。
+        if "getTransformTo(null)" not in _code(lgs):
+            add("E", "Luna 渲染层被改动（应保持仓库原版 getTransformTo(null)）")
+        if "context.canvas.getTransform()" in lgs:
+            add("E", "又改回 canvas.getTransform()（会破坏 layer 复用导致 UI 错乱）")
+    mn = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn:
+        if "_NoOverscrollBehavior" not in mn or \
+           "buildOverscrollIndicator" not in mn or \
+           "ClampingScrollPhysics()" not in mn:
+            add("E", "缺全局禁 overscroll（滑到顶/底会露出黑色 canvas）")
+    th = _read(F("lib/ui/theme.dart", "YETVPlusFlutter/lib/ui/theme.dart"))
+    if th and ("canvasColor: Colors.transparent" not in th or
+               "cardColor: Colors.transparent" not in th):
+        add("E", "Theme 的 canvas/card 不是透明（边界会露黑）")
     dt3 = _read(F("lib/ui/detail.dart",
                   "YETVPlusFlutter/lib/ui/detail.dart"))
     if dt3 and "cardInset" not in dt3:
         add("E", "选集列宽未扣除 GlassCard 内边距（集数排版会错乱）")
-    info.append("非 Luna 图层 / 滚动坐标 / 选集排版回归检查完成")
+    info.append("非 Luna 图层 / 稳定适配层 / 选集排版回归检查完成")
+    info.append("第十三轮：Luna 核心保持原版、适配层稳定玻璃、边界不露黑 检查完成")
 
 
 check_liquid_glass()

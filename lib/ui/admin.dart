@@ -103,6 +103,7 @@ class _AdminPageState extends State<AdminPage> {
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (_, i) => GlassCard(
               radius: 16,
+              blur: 0,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               color: i == _tab ? st.brand.withOpacity(0.26) : null,
               onTap: () => setState(() => _tab = i),
@@ -171,7 +172,9 @@ class _AdminPageState extends State<AdminPage> {
             onChanged: (v) => _announcement = v,
             decoration: InputDecoration(
               filled: true,
-              fillColor: c.surfaceLight,
+              fillColor: st.darkMode
+                  ? Colors.white.withOpacity(0.10)
+                  : Colors.white.withOpacity(0.30),
               border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
                   borderSide: BorderSide.none),

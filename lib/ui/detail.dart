@@ -353,6 +353,7 @@ class _DetailPageState extends State<DetailPage> {
                                 final active = i == _variant;
                                 return GlassCard(
                                   radius: 16,
+                                  blur: 0,
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 12, vertical: 8),
                                   color: active
@@ -395,6 +396,7 @@ class _DetailPageState extends State<DetailPage> {
                                                   right: 6),
                                               child: GlassCard(
                                                 radius: 16,
+                                                blur: 0,
                                                 padding: const EdgeInsets
                                                     .symmetric(
                                                         horizontal: 12,
