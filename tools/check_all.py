@@ -423,6 +423,20 @@ def check_liquid_glass():
                    "LiquidGlassShaderCache.preloadAll"):
             if kw not in main_dart:
                 add("E", f"lib/main.dart 缺 {kw}（全局玻璃作用域/折射背景/预编译）")
+        # BackdropFilterLayer 是 framework(rendering.dart) 层类，不在 dart:ui。
+        # 且 Flutter 3.50 把构造参数从 {filter:, blendMode:} 改成私有名，
+        # 必须统一用「无参构造 + 公开 setter」才跨版本可编译。
+        for gf in glob.glob(os.path.join(fr, "lib/ui/glass/*.dart")):
+            t = open(gf, encoding="utf-8").read()
+            rel = os.path.relpath(gf, ROOT)
+            if "ui.BackdropFilterLayer" in t:
+                add("E", f"{rel}: ui.BackdropFilterLayer 不存在于 dart:ui（编译失败）")
+            if re.search(r"BackdropFilterLayer\(\s*filter\s*:", t):
+                add("E", f"{rel}: BackdropFilterLayer(filter:) 在 Flutter 3.50 构造参数已改名，"
+                         "必须用无参构造 + ..filter = / ..blendMode =")
+            if "BackdropFilterLayer()" in t and "..filter =" not in t:
+                add("E", f"{rel}: BackdropFilterLayer() 后必须通过 ..filter = 设置滤镜")
+
         dock = open(os.path.join(fr, "lib/ui/dock.dart"), encoding="utf-8").read()
         if "GlassSurface(" not in dock:
             add("E", "lib/ui/dock.dart: 底部栏未使用液态玻璃 Surface")

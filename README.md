@@ -85,6 +85,81 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## CI 修复记录（2026-12-05 · 第六次：Dart kernel_snapshot 失败）
+
+### 现象
+
+Rust 引擎编译通过（53s、三 ABI `.so` 齐全），但
+`Target kernel_snapshot_program failed: Exception` →
+`:app:compileFlutterBuildRelease` 里 flutter tool 退出 1，7m23s 后失败。
+
+### 根因
+
+`lib/ui/glass/glass_surface.dart` 把 `BackdropFilterLayer` 写成了
+`ui.BackdropFilterLayer(...)`。这个类定义在 **`package:flutter/rendering.dart`**
+（framework 层），**不在 `dart:ui`**；dart:ui 里对应的是
+`BackdropFilterEngineLayer`。所以这是纯编译期错误，与 shader、Rust、
+签名、镜像都无关 —— 日志里前面所有步骤全绿也印证了这一点。
+
+### 雪上加霜：Flutter 3.50 改了构造参数
+
+| 版本 | `BackdropFilterLayer` 构造 |
+|---|---|
+| 3.47.9（Luna 用的） | `({ui.ImageFilter? filter, BlendMode blendMode = srcOver})` |
+| **3.50.1 / 3.50.2（本 CI）** | `({this._filter, this._blendMode = srcOver})` |
+
+3.50 的参数名带下划线，外部库**根本无法传命名参数**。所以即使只去掉
+`ui.` 前缀、保留 `filter:`，在 3.50.2 依然编译失败 —— 不能直接照抄 Luna。
+
+框架自身 `RenderBackdropFilter.paint` 的写法是无参构造 + 公开 setter：
+```dart
+layer ??= BackdropFilterLayer();
+layer!.filter = effectiveFilter;
+layer!.blendMode = _blendMode;
+context.pushLayer(layer!, super.paint, offset);
+```
+
+### 修法（跨 3.47 / 3.50.1 / 3.50.2 通用）
+
+```dart
+inner.pushLayer(
+  BackdropFilterLayer()
+    ..filter = filter
+    ..blendMode = ui.BlendMode.srcOver,
+  super.paint,
+  innerOffset,
+);
+```
+
+`filter` / `blendMode` 两版的公开 setter 都在，无参构造两版都合法，
+不依赖任何具体小版本的参数名。`ci_align.sh` 以后跟着 stable 升级也不会再挂。
+
+### 防止再等 7 分钟
+
+两个 Flutter 工作流新增：
+
+1. **「Dart 静态分析」**（`dart analyze lib/ --no-fatal-warnings
+   --no-fatal-infos`），放在编译前，几秒内就能把 undefined class /
+   类型不匹配这类编译错误报出来；
+2. **「输出编译错误明细（失败时）」**：`flutter build ... 2>&1 | tee
+   /tmp/flutter-build.log`，失败时 grep `Error|error:|Exception|Target
+   ... failed` 并 tail 末尾 80 行。之前截图里第 2~20 行被折叠，
+   真正的 Dart 报错看不到，这次直接铺开。
+
+`tools/check_all.py` 同步加 3 条硬规则：`ui.BackdropFilterLayer`、
+`BackdropFilterLayer(filter:`、无参构造却没 `..filter =`。
+已做反向测试：注入旧写法 → 准确报 2 错并 exit 1；恢复 → 0 错误。
+
+### 顺带核对过的 API（3.50.2 均存在）
+
+`WidgetState`（enum，`widget_state.dart`）、`AnimationController`
+（`duration` 可空）、`ui.ImageFilter.shader(FragmentShader)`（engine
+`lib/ui/painting.dart`，要求首个 uniform 为 vec2 = uSize，与 Luna shader
+一致）、`RenderProxyBoxWithHitTestBehavior`（abstract 但无抽象成员，
+concrete 子类可直接实例化）、`pushClipRRect` / `pushLayer` 签名。
+
+---
+
 ## 液态玻璃 UI 复刻 + Rust 性能层（2026-12-05）
 
 ### 来源与授权

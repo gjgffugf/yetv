@@ -164,8 +164,16 @@ jobs:
       - name: 拉取依赖
         run: flutter pub get
 
+      - name: Dart 静态分析（提前抓编译错误，无需等 7 分钟构建）
+        run: |
+          set -o pipefail
+          # 在「拉取依赖」之后、编译之前：analyzer 需要 package_config.json
+          dart analyze lib/ --no-fatal-warnings --no-fatal-infos 2>&1 | tee /tmp/dart-analyze.log
+
       - name: 编译 Release APK（唯一构建 · 内置固定签名）
-        run: flutter build apk --release --no-pub
+        run: |
+          set -o pipefail
+          flutter build apk --release --no-pub 2>&1 | tee /tmp/flutter-build.log
 
       - name: 校验 Release 签名
         run: |
@@ -182,6 +190,19 @@ jobs:
             "$AS" verify --print-certs "$APK" | grep -E 'SHA-256|Signer' || true
           fi
 
+
+      - name: 输出编译错误明细（失败时）
+        if: failure()
+        run: |
+          echo "=== Flutter / Dart 编译错误明细 ==="
+          if [ -f /tmp/flutter-build.log ]; then
+            grep -nE "Error|error:|Exception|Target .* failed|^lib/|^\s*#\d|Could not|Undefined|isn't defined|not found" \
+              /tmp/flutter-build.log | head -100 || true
+            echo "--- 末尾 80 行 ---"
+            tail -80 /tmp/flutter-build.log || true
+          else
+            echo "（无构建日志）"
+          fi
       - name: 整理产物
         if: always()
         run: |

@@ -277,11 +277,16 @@ class RenderLiquidGlass extends RenderProxyBoxWithHitTestBehavior {
         Offset.zero & size,
         rrect,
         (PaintingContext inner, Offset innerOffset) {
+          // BackdropFilterLayer 定义在 package:flutter/rendering.dart（framework
+          // 层），**不在 dart:ui**；给它加 ui. 前缀会直接编译失败。
+          // 另外它的构造参数在 Flutter 3.50 从 {filter:, blendMode:} 改成了
+          // {this._filter, this._blendMode}（参数名带下划线，外部不可用），
+          // 所以统一用「无参构造 + 公开 setter 级联」——3.47 / 3.50.1 /
+          // 3.50.2 三个版本都能编译，也是框架自身 RenderBackdropFilter 的写法。
           inner.pushLayer(
-            ui.BackdropFilterLayer(
-              filter: filter,
-              blendMode: ui.BlendMode.srcOver,
-            ),
+            BackdropFilterLayer()
+              ..filter = filter
+              ..blendMode = ui.BlendMode.srcOver,
             super.paint,
             innerOffset,
           );
