@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
 import 'detail.dart';
+import 'glass/glass_widgets.dart';
 
 class SearchPage extends StatefulWidget {
   final Api api;
@@ -98,7 +99,7 @@ class _SearchPageState extends State<SearchPage> {
               hintText: '搜索影视名称…',
               hintStyle: TextStyle(color: c.textSecondary, fontSize: 13),
               prefixIcon: Icon(Icons.search, color: c.textSecondary, size: 20),
-              suffixIcon: IconButton(
+              suffixIcon: GlassIconButton(
                 icon: Icon(Icons.arrow_forward_rounded, color: st.brand),
                 onPressed: () => _submit(_ctrl.text),
               ),
@@ -134,7 +135,7 @@ class _SearchPageState extends State<SearchPage> {
                     ),
                   ),
                 ),
-                IconButton(
+                GlassIconButton(
                   icon: const Icon(Icons.delete_outline, size: 18),
                   onPressed: () async {
                     await widget.prefs.clearSearchHistory();
@@ -155,7 +156,7 @@ class _SearchPageState extends State<SearchPage> {
                         children: [
                           Text(_error, style: TextStyle(color: c.hint, fontSize: 13)),
                           const SizedBox(height: 10),
-                          ElevatedButton(
+                          GlassButton(
                             onPressed: () => _submit(_ctrl.text, force: true),
                             child: const Text('重试'),
                           ),

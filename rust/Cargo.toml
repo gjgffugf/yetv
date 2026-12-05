@@ -1,0 +1,19 @@
+[package]
+name = "yetv_glass"
+version = "1.0.2"
+edition = "2021"
+publish = false
+
+[lib]
+name = "yetv_glass"
+crate-type = ["cdylib"]
+
+# 纯 std、零第三方依赖：CI 上 cargo build 不需要拉 crates.io，
+# 也避免与 Flutter 侧依赖解析互相拖慢（之前 429 限流的教训）。
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"

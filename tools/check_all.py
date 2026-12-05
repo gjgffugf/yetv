@@ -303,7 +303,15 @@ try:
             isfj="flutter" in job.lower() or any("Flutter" in n for n in names)
             idx=lambda kw: next((i for i,n in enumerate(names) if kw in n),-1)
             a,b=idx("对齐 Flutter"),idx("源码自检")
-            c=idx("编译 Debug APK") if idx("编译 Debug APK")>=0 else idx("拉取依赖并编译")
+            # 只认真正的「产出 APK」编译步骤，避免把
+            # 「编译前源码自检」/「编译 Rust 引擎」误当编译起点。
+            c=-1
+            for kw in ("编译 Release APK", "编译 Debug APK",
+                       "拉取依赖并编译", "编译 Debug + Release APK"):
+                ci=idx(kw)
+                if ci>=0:
+                    c=ci
+                    break
             if c<0: c=idx("编译")
             # 只要求「对齐 / 自检」都在编译之前，不强制二者相对顺序
             if a>=0 and c>=0 and a>c: add("E",f"{rel}/{job}: 工具链对齐必须在编译之前")
@@ -335,6 +343,109 @@ for p in ["moontv/local.properties","YETVPlusFlutter/android/local.properties",
             add("E",f"{p}: 含本机 SDK 路径且未被 .gitignore 忽略（会被误提交/打包）")
         else:
             add("W",f"{p}: 含本机 SDK 路径，打包时应排除（.gitignore 已覆盖）")
+
+# ================= 液态玻璃 / Rust / 只 release =================
+def check_liquid_glass():
+    """结构性校验：Luna shader 复刻、Rust 性能层、UI 全量玻璃化、
+    以及所有工作流只构建 release。"""
+    if flut:
+        fr = flut_root
+        must = {
+            "shaders/liquid_glass.frag": "Luna 物理折射 shader",
+            "shaders/soft_scroll_edge.frag": "Luna 软滚动边 shader",
+            "shaders/LICENSE_LUNA": "MIT 原仓库致谢声明",
+            "rust/Cargo.toml": "Rust crate 配置",
+            "rust/src/lib.rs": "Rust C ABI 入口",
+            "rust/src/glass.rs": "Rust uniform 计算引擎",
+            "rust_builder/build_android.sh": "cargo-ndk 构建脚本",
+            "lib/core/rust_glass.dart": "Dart FFI 桥",
+            "lib/ui/glass/glass_shader.dart": "shader 缓存 + uniform",
+            "lib/ui/glass/glass_surface.dart": "折射 RenderObject",
+            "lib/ui/glass/glass_widgets.dart": "玻璃组件库",
+            "lib/ui/glass/glass_motion.dart": "弹性动效",
+        }
+        for rel, desc in must.items():
+            if not os.path.exists(os.path.join(fr, rel)):
+                add("E", f"Flutter/{rel}: 缺失（{desc}）")
+
+        for rf in glob.glob(os.path.join(fr, "rust/src/**/*.rs"), recursive=True):
+            c = strip_code(open(rf, encoding="utf-8").read())
+            for a, b in [("(", ")"), ("{", "}"), ("[", "]")]:
+                if c.count(a) != c.count(b):
+                    add("E", f"{os.path.relpath(rf, ROOT)}: Rust 括号不平衡 {a}{b} {c.count(a)}/{c.count(b)}")
+
+        rust_lib = os.path.join(fr, "rust/src/lib.rs")
+        rust_glass = os.path.join(fr, "rust/src/glass.rs")
+        dart_ffi = os.path.join(fr, "lib/core/rust_glass.dart")
+        if all(os.path.exists(x) for x in (rust_lib, rust_glass, dart_ffi)):
+            rl = open(rust_lib, encoding="utf-8").read()
+            rg = open(rust_glass, encoding="utf-8").read()
+            df = open(dart_ffi, encoding="utf-8").read()
+            rust_fields = len(re.findall(r"^\s*pub\s+(\w+)\s*:\s*f64,", rg, re.M))
+            dart_fields = len(re.findall(
+                r"@ffi\.Double\(\)\s*\n\s*external double (\w+);", df))
+            if rust_fields and dart_fields and rust_fields != dart_fields:
+                add("E", f"Rust/Dart FFI 字段数不一致: Rust {rust_fields} vs Dart {dart_fields}")
+            else:
+                info.append(f"Rust/Dart ABI: GlassGeometry {rust_fields} 个 f64 字段一致")
+            if "UNIFORM_COUNT: usize = 44" not in rg:
+                add("E", "rust/src/glass.rs: UNIFORM_COUNT 必须是 44")
+            for sym in ("yetv_glass_uniforms", "yetv_glass_prewarm", "yetv_glass_version"):
+                if '"' + sym + '"' not in df.replace("'", '"'):
+                    add("E", f"Dart FFI 未绑定 Rust 导出符号 {sym}")
+            n_export = len(re.findall(r"#\[no_mangle\]", rl))
+            if n_export < 3:
+                add("E", f"rust/src/lib.rs 只导出 {n_export} 个 C ABI 符号（至少 3 个）")
+            info.append(f"Rust C ABI 导出 {n_export} 个符号")
+
+        pub = open(os.path.join(fr, "pubspec.yaml"), encoding="utf-8").read()
+        if "  ffi:" not in pub:
+            add("E", "pubspec.yaml 缺 ffi 依赖（lib/core/rust_glass.dart 需要 package:ffi）")
+        if "  shaders:" not in pub:
+            add("E", "pubspec.yaml 未声明 flutter.shaders")
+        for sh in ("shaders/liquid_glass.frag", "shaders/soft_scroll_edge.frag"):
+            if sh not in pub:
+                add("E", f"pubspec.yaml 未声明 shader -> {sh}")
+
+        for uf in sorted(glob.glob(os.path.join(fr, "lib/ui/*.dart"))):
+            t = open(uf, encoding="utf-8").read()
+            rel = os.path.relpath(uf, ROOT)
+            for old in ("ElevatedButton(", "TextButton(", "OutlinedButton(",
+                        "IconButton(", "Slider("):
+                if re.search(r"(?<![.\w])" + re.escape(old[:-1]) + r"\(", t):
+                    add("E", f"{rel}: 仍有未玻璃化的 {old}")
+            if re.search(r"Glass(Button|TextButton|OutlinedButton|IconButton|Slider|Card|Surface)\(", t) \
+               and "glass/glass_widgets.dart" not in t:
+                add("E", f"{rel}: 用了玻璃组件但缺 import 'glass/glass_widgets.dart'")
+
+        main_dart = open(os.path.join(fr, "lib/main.dart"), encoding="utf-8").read()
+        for kw in ("GlassScope", "GlassRefractionBackdrop",
+                   "LiquidGlassShaderCache.preloadAll"):
+            if kw not in main_dart:
+                add("E", f"lib/main.dart 缺 {kw}（全局玻璃作用域/折射背景/预编译）")
+        dock = open(os.path.join(fr, "lib/ui/dock.dart"), encoding="utf-8").read()
+        if "GlassSurface(" not in dock:
+            add("E", "lib/ui/dock.dart: 底部栏未使用液态玻璃 Surface")
+        widgets = open(os.path.join(fr, "lib/ui/widgets.dart"), encoding="utf-8").read()
+        if "GlassCard(color: color" not in widgets:
+            add("E", "lib/ui/widgets.dart: glassCard() 未升级为 GlassCard")
+        info.append("液态玻璃 / Rust 结构检查完成")
+
+    for wf in ymls:
+        raw = open(wf, encoding="utf-8").read()
+        rel = os.path.relpath(wf, ROOT)
+        for bad in ("assembleDebug", "flutter build apk --debug",
+                    "app-debug.apk", "编译 Debug APK"):
+            if bad in raw:
+                add("E", f"{rel}: 仍含 debug 构建 -> {bad}（要求只构建 release）")
+        if "flutter build apk --release" in raw and \
+           "rust_builder/build_android.sh" not in raw:
+            add("E", f"{rel}: Flutter 工作流缺 Rust 引擎编译步骤")
+        if "flutter build apk --release" in raw or "assembleRelease" in raw:
+            info.append(f"{rel}: 仅构建 release")
+
+
+check_liquid_glass()
 
 print("\n".join("  "+x for x in info))
 print(f"\n=== 错误 {len(issues)} / 警告 {len(warns)} ===")

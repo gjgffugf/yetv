@@ -29,6 +29,26 @@ ThemeData buildTheme({required Color brand, required bool dark}) {
       contentTextStyle: TextStyle(color: c.textPrimary),
       behavior: SnackBarBehavior.floating,
     ),
+    // 输入框同样是薄霜玻璃底 + 一圈液态边缘光
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: c.surfaceLight.withOpacity(0.34),
+      labelStyle: TextStyle(color: c.textSecondary),
+      hintStyle: TextStyle(color: c.textSecondary),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: Colors.white.withOpacity(0.22)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: Colors.white.withOpacity(0.22)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(color: brand.withOpacity(0.85), width: 1.4),
+      ),
+    ),
   );
 }
 

@@ -8,6 +8,7 @@ import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
 import 'detail.dart';
+import 'glass/glass_widgets.dart';
 
 /// 首页：大栏目 + 子栏目 + 3 列海报网格，上拉加载下一页，24h 缓存。
 class HomePage extends StatefulWidget {
@@ -254,7 +255,7 @@ class _HomePageState extends State<HomePage> {
                           children: [
                             Text(_error, style: TextStyle(color: c.hint, fontSize: 13)),
                             const SizedBox(height: 10),
-                            ElevatedButton(
+                            GlassButton(
                               onPressed: () => _load(reset: true),
                               child: const Text('重试'),
                             ),

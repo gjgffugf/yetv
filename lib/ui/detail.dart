@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
 import 'player.dart';
+import 'glass/glass_widgets.dart';
 
 /// 详情页：海报/标题/简介立刻渲染，集数区异步加载；切源海报保持不变。
 class DetailPage extends StatefulWidget {
@@ -175,7 +176,7 @@ class _DetailPageState extends State<DetailPage> {
                 // 顶栏
                 Row(
                   children: [
-                    IconButton(
+                    GlassIconButton(
                       icon: const Icon(Icons.arrow_back, color: Colors.white),
                       onPressed: () => Navigator.of(context).pop(),
                     ),

@@ -143,13 +143,28 @@ jobs:
             -alias yetvplus 2>/dev/null \
             | grep -E 'SHA256|Owner' || true
 
+      - name: 配置 Rust 工具链（液态玻璃性能层）
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: 编译 Rust 液态玻璃引擎（release，产出 .so）
+        run: |
+          set -e
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
+          if [ -x "$SM" ]; then
+            timeout 900 "$SM" --install "ndk;28.2.13676358" > /dev/null 2>&1 || true
+          fi
+          NDK="$(ls -1d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+          [ -n "$NDK" ] && export ANDROID_NDK_HOME="$NDK"
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-<由 AGP 自动解析>}"
+          bash rust_builder/build_android.sh
+          ls -lh android/app/src/main/jniLibs/*/libyetv_glass.so
       - name: 拉取依赖
         run: flutter pub get
 
-      - name: 编译 Debug APK
-        run: flutter build apk --debug --no-pub
-
-      - name: 编译 Release APK（内置固定签名）
+      - name: 编译 Release APK（唯一构建 · 内置固定签名）
         run: flutter build apk --release --no-pub
 
       - name: 校验 Release 签名
@@ -173,7 +188,6 @@ jobs:
           set -e
           mkdir -p out
           VER="$(grep -oP '^version:\s*\K[^+]+' pubspec.yaml | head -1 || echo 1.0.2)"
-          cp build/app/outputs/flutter-apk/app-debug.apk   "out/YETVPlus-Flutter-v${VER}-debug.apk"   2>/dev/null || true
           cp build/app/outputs/flutter-apk/app-release.apk "out/YETVPlus-Flutter-v${VER}-release.apk" 2>/dev/null || true
           ls -lh out/
 

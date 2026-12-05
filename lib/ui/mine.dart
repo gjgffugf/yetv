@@ -9,6 +9,7 @@ import 'widgets.dart';
 import 'theme.dart';
 import 'settings.dart';
 import 'detail.dart';
+import 'glass/glass_widgets.dart';
 
 /// 我的页：本地观看记录、深浅模式切换、检查更新、退出登录、应用设置。
 class MinePage extends StatefulWidget {
@@ -66,7 +67,7 @@ class _MinePageState extends State<MinePage> {
                   duration: const Duration(milliseconds: 320),
                   transitionBuilder: (w, a) =>
                       ScaleTransition(scale: a, child: w),
-                  child: IconButton(
+                  child: GlassIconButton(
                     key: ValueKey(st.darkMode),
                     icon: Icon(
                       st.darkMode ? Icons.light_mode : Icons.dark_mode,
@@ -98,7 +99,7 @@ class _MinePageState extends State<MinePage> {
                               fontSize: 15,
                               fontWeight: FontWeight.bold)),
                     ),
-                    TextButton(
+                    GlassTextButton(
                       onPressed: () async {
                         await widget.prefs.clearWatchRecords();
                         await widget.prefs.clearProgress();
@@ -143,7 +144,7 @@ class _MinePageState extends State<MinePage> {
                             subtitle: Text('观看至第 ${r.episode} 集',
                                 style: TextStyle(
                                     color: c.textSecondary, fontSize: 11)),
-                            trailing: IconButton(
+                            trailing: GlassIconButton(
                               icon: const Icon(Icons.delete_outline, size: 18),
                               onPressed: () async {
                                 await widget.prefs
@@ -224,7 +225,7 @@ class _MinePageState extends State<MinePage> {
           child: SizedBox(
             width: double.infinity,
             height: 46,
-            child: OutlinedButton(
+            child: GlassOutlinedButton(
               style: OutlinedButton.styleFrom(
                 side: const BorderSide(color: Colors.redAccent),
                 shape: RoundedRectangleBorder(

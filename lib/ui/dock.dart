@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import 'glass/glass_widgets.dart';
 
 class DockTab {
   final String route;
@@ -136,28 +137,15 @@ class _GlassDockState extends State<GlassDock> {
     return LayoutBuilder(builder: (context, box) {
       final w = box.maxWidth;
       final itemW = w / n;
-      return Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        height: 64,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Colors.white.withOpacity(0.16),
-              Colors.white.withOpacity(0.06),
-            ],
-          ),
-          border: Border.all(color: Colors.white.withOpacity(0.22), width: 1),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.32),
-              blurRadius: 22,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: SizedBox(
+          height: 64,
+          child: GlassSurface(
+            radius: 22,
+            frost: 0.52,
+            rimIntensity: 0.95,
+            tintAlpha: 0.10,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(22),
           child: Stack(
@@ -174,23 +162,18 @@ class _GlassDockState extends State<GlassDock> {
                   scale: _dragging ? 1.16 : 1.0,
                   duration: const Duration(milliseconds: 220),
                   curve: Curves.easeOutBack,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: widget.brand.withOpacity(_dragging ? 0.48 : 0.30),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: widget.brand.withOpacity(_dragging ? 0.95 : 0.65),
-                        width: _dragging ? 2 : 1,
+                  child: GlassSurface(
+                    radius: 16,
+                    frost: 0.58,
+                    rimIntensity: 1.0,
+                    tintAlpha: _dragging ? 0.30 : 0.18,
+                    child: SizedBox.expand(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: widget.brand.withOpacity(_dragging ? 0.26 : 0.14),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
                       ),
-                      boxShadow: _dragging
-                          ? [
-                              BoxShadow(
-                                color: widget.brand.withOpacity(0.45),
-                                blurRadius: 16,
-                                spreadRadius: 2,
-                              )
-                            ]
-                          : null,
                     ),
                   ),
                 ),
@@ -240,6 +223,8 @@ class _GlassDockState extends State<GlassDock> {
                 ),
               ),
             ],
+          ),
+        ),
           ),
         ),
       );

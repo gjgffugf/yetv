@@ -4,6 +4,7 @@ import '../core/download_service.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
+import 'glass/glass_widgets.dart';
 
 /// 下载页（Dock：搜索 与 我的 之间）：任务列表、实时进度/网速、暂停/继续/取消。
 class DownloadsPage extends StatelessWidget {

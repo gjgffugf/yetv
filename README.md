@@ -85,6 +85,92 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 液态玻璃 UI 复刻 + Rust 性能层（2026-12-05）
+
+### 来源与授权
+
+按 `younai666/luna` 的 MIT 实现复刻（仓库：
+https://github.com/younai666/luna）：
+
+- `shaders/liquid_glass.frag` — **逐字复制** Luna 的物理折射 shader：
+  C2 平滑最小值 SDF、Snell 折射、Cauchy RGB 色散、9-tap Vogel 盘微霜、
+  环境耦合 Fresnel 边缘光、双弧 studio 高光、手指按压液滴与毛细涟漪。
+- `shaders/soft_scroll_edge.frag` — 逐字复制的软滚动边 shader。
+- `shaders/LICENSE_LUNA` 保留 MIT 版权与许可声明。
+
+### UI 全量玻璃化
+
+| 位置 | 组件 |
+|---|---|
+| 全局背景 | `GlassRefractionBackdrop`：整屏薄晶体 + 3 颗简谐漂移的液滴，背景本身参与折射 |
+| 底部 Dock | `GlassSurface` 包整条栏 + 选中胶囊；350ms 长按放大、实时拖动切页逻辑不变 |
+| 卡片 | `glassCard()` 统一返回 `GlassCard`（我的 / 下载 / 设置 / 管理页全部生效） |
+| 设置卡片 | `GlassSettingCard`（分组标题 + 图标 + 玻璃岛） |
+| 按钮 | `GlassButton / GlassTextButton / GlassOutlinedButton / GlassIconButton` 全量替换原有 Material 按钮 |
+| 开关 / 滑块 | `GlassSwitch / GlassSlider`（液滴滑块 + 玻璃轨道） |
+| 输入框 | `inputDecorationTheme` 薄霜玻璃底 + 液态描边 |
+| 动效 | `GlassElasticPress`（spring 按压回弹）、`GlassReveal`、`GlassPageRoute`、`ElasticIn` |
+| 作用域 | `GlassScope` 提供品牌色 / 明暗 / 霜化强度，与个性化主题共存不冲突 |
+
+渲染路径复刻 Luna 的 `BackdropFilterLayer(ImageFilter.shader)`：
+`RenderLiquidGlass.paint` 用 `localToGlobal` 把 widget 全局物理坐标算准，
+填 44 个 uniform 后由 GPU 采样背景折射。若某台设备的引擎不支持
+`ImageFilter.shader`，自动降级为矢量玻璃卡片（半透明 + 上缘高光），不会白屏。
+
+### Rust 技术栈（优化液态玻璃性能）
+
+新增 `rust/` crate `yetv_glass`（纯 std、零第三方依赖）：
+
+- 把原本每帧在 Dart 里做的 `sin/cos/pow/exp2`、光照向量旋转、
+  Fresnel 曲线、touch ripple 衰减全部挪到 Rust；
+- 256 点指数曲线 LUT 查表代替 `powf`；
+- Dart 侧 `lib/core/rust_glass.dart` 用 `dart:ffi` 直连，**零拷贝**：
+  `calloc` 只在初始化申请一次结构体 + 44 个 double，`asTypedList(44)`
+  是同一块原生内存的视图，Rust 直接写入，Dart 只 `shader.setFloat`；
+- 没打进 `.so` 时自动回退纯 Dart 计算（桌面端 / 单元测试不会崩）。
+
+构建：`rust_builder/build_android.sh` 用 `cargo-ndk` 编译
+`arm64-v8a / armeabi-v7a / x86_64` 三 ABI 的 `libyetv_glass.so`
+到 `android/app/src/main/jniLibs/`，由 `flutter build apk --release` 打进包。
+选 FFI 直连而非 flutter_rust_bridge codegen：去掉生成物与 crates.io
+依赖解析，CI 更快（此前遇到 429 限流），性能收益完全一致。
+
+本地构建：
+```bash
+bash rust_builder/build_android.sh
+flutter pub get
+flutter build apk --release --no-pub
+```
+
+### 构建只出 release
+
+三份工作流（单仓 Flutter / 双目录合并 / Kotlin 原版）都删除了
+debug 编译与 debug 产物整理，只保留 `flutter build apk --release --no-pub`
+或 `./gradlew assembleRelease`。Flutter job 新增「配置 Rust 工具链」
+与「编译 Rust 液态玻璃引擎」两步，并保证 NDK 已安装。
+JDK 21（AGP 9.3.1 lint）、全局禁用 `lintVital*`、固定签名库等前几轮
+修复全部保留。
+
+### 自检新增规则（`tools/check_all.py`）
+
+- Rust 源码括号平衡、C ABI 导出符号与 Dart FFI 绑定一致性、
+  `GlassGeometry` 两侧字段数一致、44 uniform 常量；
+- 两个 shader 文件 / MIT 声明 / pubspec `shaders:` 与 `ffi:` 声明；
+- `lib/ui/*.dart` 不得残留 Material 原生按钮与 Slider；玻璃组件 import 齐全；
+- `main.dart` 必须有 `GlassScope` / 折射背景 / shader 预编译；
+- 所有工作流不得出现 `assembleDebug` / `--debug` / `app-debug.apk`，
+  Flutter 工作流必须包含 Rust 编译步骤。
+
+### 已知限制
+
+沙盒没有 Flutter / Android / Rust SDK，本轮为源码交付，未实机编译。
+shader 是 Luna 同款 `#version 460 core` + `#include <flutter/runtime_effect.glsl>`，
+依赖 Impeller 的 shader-backed backdrop filter；引擎不支持时走降级路径。
+若 CI 报 `ImageFilter.shader` 不可用，把 `glass_surface.dart` 的
+`try` 分支关掉即可（组件会自动用矢量玻璃卡片）。
+
+---
+
 ## CI 修复记录（2026-12-02 · 第五次：Release lintVital 崩溃）
 
 ### 现象（Debug 已成功，只有 Release 挂）

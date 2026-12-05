@@ -3,6 +3,7 @@ import '../core/api.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
+import 'glass/glass_widgets.dart';
 
 /// 启动加载页：依次完成「正在连接服务器」「加载注册配置」，
 /// 24 小时内不再显示；失败显示真实原因（Connection Reset / 超时…）+ 重试 / 跳过。
@@ -157,11 +158,11 @@ class _SplashPageState extends State<SplashPage> {
                           style: const TextStyle(color: Color(0xFFFF8A80), fontSize: 12),
                         ),
                         const SizedBox(height: 10),
-                        OutlinedButton(
+                        GlassOutlinedButton(
                           onPressed: _load,
                           child: const Text('重试'),
                         ),
-                        TextButton(
+                        GlassTextButton(
                           onPressed: widget.onDone,
                           child: const Text('跳过', style: TextStyle(color: Colors.white60)),
                         ),

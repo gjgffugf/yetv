@@ -6,6 +6,7 @@ import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
+import 'glass/glass_widgets.dart';
 
 /// 管理面板：仅 owner / admin 可见。栏目切换带横向滑入 + 淡入过渡。
 class AdminPage extends StatefulWidget {
@@ -206,7 +207,7 @@ class _AdminPageState extends State<AdminPage> {
           ),
           SizedBox(
             width: double.infinity,
-            child: ElevatedButton(
+            child: GlassButton(
               onPressed: _saveSite,
               child: const Text('保存站点配置'),
             ),
@@ -241,7 +242,7 @@ class _AdminPageState extends State<AdminPage> {
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
-            child: ElevatedButton(
+            child: GlassButton(
               onPressed: () async {
                 await widget.prefs.setOidcEnabled(_oidc);
                 await widget.prefs.setOidcButtonText(_oidcText);
@@ -276,17 +277,17 @@ class _AdminPageState extends State<AdminPage> {
                           ],
                         ),
                       ),
-                      TextButton(
+                      GlassTextButton(
                         onPressed: () =>
                             _sourceAction(s.disabled ? 'enable' : 'disable', s),
                         child: Text(s.disabled ? '启用' : '禁用'),
                       ),
                       if (s.isCustom) ...[
-                        TextButton(
+                        GlassTextButton(
                           onPressed: () => _editSource(st, s),
                           child: const Text('编辑'),
                         ),
-                        TextButton(
+                        GlassTextButton(
                           onPressed: () => _confirmDelete(st, s),
                           child: const Text('删除',
                               style: TextStyle(color: Colors.redAccent)),
@@ -312,10 +313,10 @@ class _AdminPageState extends State<AdminPage> {
           ],
         ),
         actions: [
-          TextButton(
+          GlassTextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('取消')),
-          TextButton(
+          GlassTextButton(
             onPressed: () {
               Navigator.pop(context);
               _sourceAction('add', s, name: name.text, api: api.text);
@@ -334,10 +335,10 @@ class _AdminPageState extends State<AdminPage> {
         title: const Text('真的要删除吗'),
         content: Text('将删除「${s.name}」，此操作不可撤销。'),
         actions: [
-          TextButton(
+          GlassTextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('取消')),
-          TextButton(
+          GlassTextButton(
             onPressed: () {
               Navigator.pop(context);
               _sourceAction('delete', s);
@@ -362,7 +363,7 @@ class _AdminPageState extends State<AdminPage> {
         const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
-          child: ElevatedButton(
+          child: GlassButton(
             onPressed: () async {
               final err = await widget.api.userAction('add', {
                 'targetUsername': addU.text.trim(),
@@ -392,18 +393,18 @@ class _AdminPageState extends State<AdminPage> {
                   ),
                 ),
                 if (u.role != 'owner') ...[
-                  TextButton(
+                  GlassTextButton(
                     onPressed: () => _userAction(u.banned ? 'unban' : 'ban', u.username),
                     child: Text(u.banned ? '解封' : '封禁'),
                   ),
-                  TextButton(
+                  GlassTextButton(
                     onPressed: () => _userAction(
                       u.role == 'admin' ? 'cancelAdmin' : 'setAdmin',
                       u.username,
                     ),
                     child: Text(u.role == 'admin' ? '取消管理' : '设为管理'),
                   ),
-                  TextButton(
+                  GlassTextButton(
                     onPressed: () => _confirmDeleteUser(u),
                     child: const Text('删除',
                         style: TextStyle(color: Colors.redAccent)),
@@ -422,10 +423,10 @@ class _AdminPageState extends State<AdminPage> {
         title: const Text('真的要删除吗'),
         content: Text('将删除用户「${u.username}」。'),
         actions: [
-          TextButton(
+          GlassTextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('取消')),
-          TextButton(
+          GlassTextButton(
             onPressed: () {
               Navigator.pop(context);
               _userAction('deleteUser', u.username);

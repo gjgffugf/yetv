@@ -7,6 +7,7 @@ import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
+import 'glass/glass_widgets.dart';
 
 /// 应用设置：个性化（默认色）、背景图、深浅、刷新率、播放（搜索整合）、观看记录。
 /// 背景图选完立即生效，暗化实时可见，无「启用」开关也无「保存」按钮。
@@ -115,7 +116,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         style: TextStyle(color: c.textSecondary, fontSize: 12),
                       ),
                     ),
-                    TextButton(
+                    GlassTextButton(
                       onPressed: _pickBg,
                       child: const Text('从相册选择'),
                     ),
@@ -128,7 +129,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         style: TextStyle(color: c.textSecondary, fontSize: 12)),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Slider(
+                      child: GlassSlider(
                         value: st.bgDim,
                         min: 0,
                         max: 0.9,
@@ -198,7 +199,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
-                Slider(
+                GlassSlider(
                   value: st.downloadThreads.toDouble(),
                   min: 1,
                   max: 32,
@@ -217,7 +218,7 @@ class _SettingsPageState extends State<SettingsPage> {
               _card(c, '观看记录', [
                 SizedBox(
                   width: double.infinity,
-                  child: OutlinedButton(
+                  child: GlassOutlinedButton(
                     onPressed: () async {
                       await widget.prefs.clearWatchRecords();
                       await widget.prefs.clearProgress();

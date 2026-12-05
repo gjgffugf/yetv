@@ -19,6 +19,8 @@ import 'ui/downloads.dart';
 import 'ui/mine.dart';
 import 'ui/admin.dart';
 import 'ui/floating_progress.dart';
+import 'ui/glass/glass_widgets.dart';
+import 'ui/glass/glass_shader.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -64,6 +66,8 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
+    // 预编译 Luna 液态玻璃 GPU program（主页面出来前完成）
+    await LiquidGlassShaderCache.preloadAll();
     final st = context.read<AppState>();
     final dl = context.read<DownloadService>();
     await st.init();
@@ -133,7 +137,10 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
-    return MaterialApp(
+    return GlassScope(
+      brand: st.brand,
+      dark: st.darkMode,
+      child: MaterialApp(
       title: 'YETV PLUS',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(brand: st.brand, dark: st.darkMode),
@@ -176,6 +183,7 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
                         prefs: prefs,
                         onLogout: () => setState(() => _loggedIn = false),
                       ),
+      ),
       ),
     );
   }
@@ -256,6 +264,8 @@ class _MainShellState extends State<MainShell> {
       body: Stack(
         children: [
           Positioned.fill(child: AppBackground(state: st)),
+          // 复刻 Luna 的折射背景：整屏薄晶体 + 漂浮液态玻璃滴
+          const Positioned.fill(child: IgnorePointer(child: GlassRefractionBackdrop())),
           SafeArea(
             bottom: false,
             child: SizedBox.expand(

@@ -19,6 +19,7 @@ dependencies:
   url_launcher: ^6.2.6
   connectivity_plus: ^6.0.5
   image_picker: ^1.0.7
+  ffi: ^2.1.3
   # 内置 ffmpeg（社区维护的 FFmpegKit 续版，构建时把 .so 打进 APK）
   ffmpeg_kit_flutter_new: 4.6.8
 
@@ -30,3 +31,7 @@ flutter:
   # 声明整个目录：往 assets/ 放 bg_1.jpg … bg_20.jpg 即自动参与随机，无需改代码
   assets:
     - assets/
+  # Luna 液态玻璃折射 shader（MIT，见 shaders/LICENSE_LUNA）
+  shaders:
+    - shaders/liquid_glass.frag
+    - shaders/soft_scroll_edge.frag

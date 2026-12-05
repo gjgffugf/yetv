@@ -7,6 +7,7 @@ import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
+import 'glass/glass_widgets.dart';
 
 /// 登录页：进入即渲染，不发任何网络请求；点「登录」才访问站点。
 class LoginPage extends StatefulWidget {
@@ -255,7 +256,7 @@ class _LoginPageState extends State<LoginPage> {
                               icon: Icons.lock_outline,
                               c: c,
                               obscure: !_showPwd,
-                              suffix: IconButton(
+                              suffix: GlassIconButton(
                                 icon: Icon(
                                   _showPwd ? Icons.visibility : Icons.visibility_off,
                                   size: 18,
@@ -294,7 +295,7 @@ class _LoginPageState extends State<LoginPage> {
                             const SizedBox(height: 6),
                             SizedBox(
                               height: 46,
-                              child: ElevatedButton(
+                              child: GlassButton(
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: widget.state.brand,
                                   shape: RoundedRectangleBorder(
@@ -318,7 +319,7 @@ class _LoginPageState extends State<LoginPage> {
                               ),
                             ),
                             if (widget.state.registerEnabled)
-                              TextButton(
+                              GlassTextButton(
                                 onPressed: () =>
                                     setState(() => _showRegister = !_showRegister),
                                 child: Text(
@@ -327,7 +328,7 @@ class _LoginPageState extends State<LoginPage> {
                                 ),
                               ),
                             if (widget.state.oidcEnabled)
-                              OutlinedButton(
+                              GlassOutlinedButton(
                                 onPressed: () async {
                                   final url = await widget.prefs.oidcAuthUrl;
                                   // 交给系统浏览器（对应原版 Intent.ACTION_VIEW）

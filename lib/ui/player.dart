@@ -12,6 +12,7 @@ import '../core/download_service.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
+import 'glass/glass_widgets.dart';
 
 /// 播放页：顶部 16:9 小窗 → 点全屏按钮才横屏；控制条完全自绘；
 /// 锁定后仅显示锁定按钮 + 底部 2px 进度条（含浅白缓存层）。
@@ -86,10 +87,10 @@ class _PlayerPageState extends State<PlayerPage> {
             title: const Text('移动数据提醒'),
             content: const Text('当前使用的是移动数据，播放会消耗流量，是否继续？'),
             actions: [
-              TextButton(
+              GlassTextButton(
                   onPressed: () => Navigator.pop(context, false),
                   child: const Text('取消')),
-              TextButton(
+              GlassTextButton(
                   onPressed: () => Navigator.pop(context, true),
                   child: const Text('继续播放')),
             ],
@@ -288,7 +289,7 @@ class _PlayerPageState extends State<PlayerPage> {
                               fontSize: 16,
                               fontWeight: FontWeight.bold)),
                     ),
-                    TextButton(
+                    GlassTextButton(
                       onPressed: () => setSheet(() {
                         if (selected.length == _episodes.length) {
                           selected.clear();
@@ -350,7 +351,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 child: SizedBox(
                   width: double.infinity,
                   height: 46,
-                  child: ElevatedButton(
+                  child: GlassButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: context.read<AppState>().brand,
                       shape: RoundedRectangleBorder(
@@ -710,7 +711,7 @@ class _PlayerSurface extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            IconButton(
+                            GlassIconButton(
                               icon: const Icon(Icons.arrow_back,
                                   color: Colors.white),
                               onPressed: onClose,
@@ -739,7 +740,7 @@ class _PlayerSurface extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            IconButton(
+                            GlassIconButton(
                               icon: Icon(
                                 (ctrl?.value.isPlaying ?? false)
                                     ? Icons.pause
@@ -763,7 +764,7 @@ class _PlayerSurface extends StatelessWidget {
                                 style: const TextStyle(
                                     color: Colors.white, fontSize: 11)),
                             // 正方形全屏按钮
-                            IconButton(
+                            GlassIconButton(
                               icon: Icon(
                                 fullscreen
                                     ? Icons.fullscreen_exit
@@ -773,7 +774,7 @@ class _PlayerSurface extends StatelessWidget {
                               onPressed: onToggleFullscreen,
                             ),
                             if (fullscreen)
-                              IconButton(
+                              GlassIconButton(
                                 icon: const Icon(Icons.lock_open,
                                     color: Colors.white),
                                 onPressed: onToggleLock,
@@ -790,7 +791,7 @@ class _PlayerSurface extends StatelessWidget {
                       top: 0,
                       bottom: 0,
                       child: Center(
-                        child: IconButton(
+                        child: GlassIconButton(
                           icon: const Icon(Icons.lock, color: Colors.white),
                           onPressed: onToggleLock,
                         ),
