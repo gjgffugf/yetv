@@ -19,9 +19,13 @@ class DownloadsPage extends StatelessWidget {
   final Prefs? prefs;
 
   /// 可离线播放的路径：优先转译输出的公共 Download mp4，其次私有目录成品。
+  /// 返回 null 时按钮仍显示（给用户明确反馈），不再因为路径缺失而整个隐藏。
   String? _playablePath(DownloadTask t) {
     for (final p in [t.outputPath, t.filePath]) {
-      if (p.isEmpty || !p.toLowerCase().endsWith('.mp4')) continue;
+      if (p.isEmpty) continue;
+      final low = p.toLowerCase();
+      if (!low.endsWith('.mp4') && !low.endsWith('.ts') &&
+          !low.endsWith('.mkv')) continue;
       try {
         if (File(p).existsSync()) return p;
       } catch (_) {}
@@ -29,8 +33,14 @@ class DownloadsPage extends StatelessWidget {
     return null;
   }
 
-  void _playOffline(BuildContext context, DownloadTask t, String path) {
+  void _playOffline(BuildContext context, DownloadTask t, String? path) {
     if (api == null || prefs == null) return;
+    if (path == null || !File(path).existsSync()) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('本地文件不存在或尚未转译完成，无法离线播放'),
+      ));
+      return;
+    }
     Navigator.of(context).push(elasticRoute(PlayerPage(
       api: api!,
       prefs: prefs!,
@@ -249,12 +259,11 @@ class DownloadsPage extends StatelessWidget {
                               t.status == DownloadStatus.queued)
                             _miniBtn(Icons.play_arrow, '继续', () => dl.resume(t.id)),
                           if (t.status == DownloadStatus.completed) ...[
-                            Builder(builder: (ctx) {
-                              final path = _playablePath(t);
-                              if (path == null) return const SizedBox.shrink();
-                              return _miniBtn(Icons.play_circle_outline,
-                                  '离线播放', () => _playOffline(ctx, t, path));
-                            }),
+                            Builder(builder: (ctx) => _miniBtn(
+                                  Icons.play_circle_outline,
+                                  '离线播放',
+                                  () => _playOffline(ctx, t, _playablePath(t)),
+                                )),
                             _miniBtn(Icons.delete_outline, '移除',
                                 () => dl.removeCompleted(t.id)),
                           ],

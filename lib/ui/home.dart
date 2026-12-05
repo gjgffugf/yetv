@@ -27,7 +27,8 @@ class _HomePageState extends State<HomePage> {
   final List<DoubanItem> _items = [];
   bool _loading = false;
   bool _loadingMore = false;
-  bool _noMore = false;   // 接口已返回空页，不再反复请求
+  int _emptyPages = 0;    // 连续空页计数，连续 3 页才判定「已加载全部」
+  bool _noMore = false;
   String _error = '';
   int _generation = 0; // 竞态保护：切栏目时丢弃旧请求的结果
   final _scroll = ScrollController();
@@ -68,6 +69,7 @@ class _HomePageState extends State<HomePage> {
         _loading = true;
         _loadingMore = false;
         _noMore = false;
+        _emptyPages = 0;
         _error = '';
       });
     } else {
@@ -111,8 +113,9 @@ class _HomePageState extends State<HomePage> {
         _items.addAll(added);
         _loading = false;
         _loadingMore = false;
-        // 接口没有更多数据了（或全部重复），别再一页页空转
-        if (added.isEmpty) _noMore = true;
+        // 单页空/全重复不代表没有更多（代理偶发返回旧页），连续 3 页才停
+        _emptyPages = added.isEmpty ? _emptyPages + 1 : 0;
+        if (_emptyPages >= 3) _noMore = true;
       });
       _maybeAutoFill();
       if (reset) {
@@ -152,7 +155,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || _error.isNotEmpty || _noMore) return;
     // 防止极端情况下无限补齐
-    if (_page >= 8) return;
+    if (_page >= 20) return;
     _page++;
     await _load(reset: false);
   }
@@ -161,7 +164,7 @@ class _HomePageState extends State<HomePage> {
   /// 列表根本滚不动 → scroll listener 永远不触发 → 看起来「没有续加载」。
   /// 这里在布局完成后主动补页，直到能滚动或接口返回空。
   void _maybeAutoFill() {
-    if (_noMore || _loading || _loadingMore || _error.isNotEmpty || _page >= 8) {
+    if (_noMore || _loading || _loadingMore || _error.isNotEmpty || _page >= 20) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -211,22 +214,16 @@ class _HomePageState extends State<HomePage> {
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (_, i) {
               final active = i == _section;
-              return GestureDetector(
-                onTap: () => _changeSection(i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 340),
-                  curve: Curves.easeOutBack,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: active ? state.brand.withOpacity(0.24) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: active ? state.brand : Colors.transparent,
-                    ),
-                  ),
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: GlassCard(
+                  radius: 14,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  color: active ? state.brand.withOpacity(0.22) : null,
+                  onTap: () => _changeSection(i),
                   child: Text(
                     kMainSections[i].name,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       color: active ? Colors.white : c.textSecondary,
                       fontSize: active ? 15 : 14,
@@ -248,19 +245,20 @@ class _HomePageState extends State<HomePage> {
             separatorBuilder: (_, __) => const SizedBox(width: 6),
             itemBuilder: (_, i) {
               final active = i == _tag;
-              return GestureDetector(
-                onTap: () => _changeTag(i),
-                child: AnimatedScale(
-                  scale: active ? 1.06 : 1.0,
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutBack,
-                  child: Chip(
-                    label: Text(_sec.tags[i], style: const TextStyle(fontSize: 11)),
-                    backgroundColor: active
-                        ? state.brand.withOpacity(0.30)
-                        : c.surface.withOpacity(0.6),
-                    side: BorderSide.none,
-                    padding: EdgeInsets.zero,
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: GlassCard(
+                  radius: 12,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  color: active ? state.brand.withOpacity(0.26) : null,
+                  onTap: () => _changeTag(i),
+                  child: Text(
+                    _sec.tags[i],
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: active ? Colors.white : c.textSecondary,
+                    ),
                   ),
                 ),
               );
@@ -290,10 +288,18 @@ class _HomePageState extends State<HomePage> {
                     : Stack(
                         children: [
                           Positioned.fill(
+                            child: NotificationListener<ScrollNotification>(
+                            onNotification: (n) {
+                              if (n.metrics.pixels >=
+                                  n.metrics.maxScrollExtent - 120) {
+                                _loadMore();
+                              }
+                              return false;
+                            },
                             child: GridView.builder(
                         key: ValueKey('$_section:$_tag'),
                         controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 34),
                         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
                           childAspectRatio: 0.62,
@@ -340,20 +346,42 @@ class _HomePageState extends State<HomePage> {
                         },
                             ),
                           ),
-                          // 「请求下一页」的加载动画占满整行、底部居中
-                          if (_loadingMore)
-                            const Positioned(
-                              bottom: 14,
-                              left: 0,
-                              right: 0,
-                              child: Center(
-                                child: SizedBox(
-                                  width: 26,
-                                  height: 26,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          // 底部状态：始终显示「加载更多 / 加载中 / 已加载全部」
+                          Positioned(
+                            bottom: 6,
+                            left: 0,
+                            right: 0,
+                            child: Center(
+                              child: GestureDetector(
+                                onTap: _noMore ? null : _loadMore,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (_loadingMore)
+                                      const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                            strokeWidth: 2),
+                                      ),
+                                    if (_loadingMore)
+                                      const SizedBox(width: 8),
+                                    Text(
+                                      _loadingMore
+                                          ? '正在拉取更多影视…'
+                                          : (_noMore
+                                              ? '已加载全部'
+                                              : '上拉或点击加载更多'),
+                                      style: TextStyle(
+                                          color: c.textSecondary,
+                                          fontSize: 11),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
+                          ),
                         ],
                       ),
           ),

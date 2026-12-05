@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import 'glass/glass_widgets.dart';
@@ -10,7 +11,7 @@ class DockTab {
   const DockTab(this.route, this.label, this.icon);
 }
 
-/// 底部顺序：首页 → 搜索 → 下载 → 我的（管理员额外在「我的」前显示「管理」）
+/// 底部顺序：首页 → 搜索 → 下载 → 管理 → 我的
 const List<DockTab> kAllTabs = [
   DockTab('home', '首页', Icons.home_rounded),
   DockTab('search', '搜索', Icons.search_rounded),
@@ -23,15 +24,11 @@ List<DockTab> visibleTabs(AppState state) => state.isManager
     ? kAllTabs
     : kAllTabs.where((t) => t.route != 'admin').toList();
 
-/// 液态玻璃 Dock。
+/// 液态玻璃 Dock（玻璃渲染完全由 Luna 的 LiquidGlassBackdrop 提供）。
 ///
-/// 手势完全自己管（不用 GestureDetector 的长按，避免系统 500ms 阈值 +
-/// 与点击抢事件导致「放大不出现 / 拖动不跟随」）：
-///  - 按下 → 起 350ms 计时
-///  - 350ms 到 → 滑块放大 1.16，进入拖动态
-///  - 拖动态每次 Move 都按手指 x 实时切页（胶囊弹性跟随）
-///  - 350ms 内抬起且没大位移 → 当作点击切页
-///  - 抬起 / 取消 → 收起放大
+/// - 内容超出屏幕时整条可左右滑动，不再被挤出屏幕
+/// - 选中叠层是椭圆形胶囊，随横向滚动实时跟随
+/// - 长按 350ms 放大并可拖动实时切页；短按即点击切页
 class GlassDock extends StatefulWidget {
   final List<DockTab> tabs;
   final String current;
@@ -52,6 +49,9 @@ class GlassDock extends StatefulWidget {
 
 class _GlassDockState extends State<GlassDock> {
   static const _longPress = Duration(milliseconds: 350);
+  static const _minItemW = 72.0;
+
+  final ScrollController _scrollCtrl = ScrollController();
   bool _dragging = false;
   bool _pressed = false;
   Timer? _timer;
@@ -64,9 +64,12 @@ class _GlassDockState extends State<GlassDock> {
     return i < 0 ? 0 : i;
   }
 
-  void _selectAt(double x, double width) {
+  double get _offset => _scrollCtrl.hasClients ? _scrollCtrl.offset : 0.0;
+
+  void _selectAt(double x, double itemW) {
     final n = widget.tabs.length;
-    final idx = (x / (width / n)).floor().clamp(0, n - 1);
+    final local = x + _offset;
+    final idx = (local / itemW).floor().clamp(0, n - 1);
     if (widget.tabs[idx].route != widget.current) {
       widget.onSelect(widget.tabs[idx].route);
     }
@@ -80,7 +83,7 @@ class _GlassDockState extends State<GlassDock> {
     if (_dragging && mounted) setState(() => _dragging = false);
   }
 
-  void _onDown(PointerDownEvent e, double width) {
+  void _onDown(PointerDownEvent e) {
     if (_pressed) return;
     _pointer = e.pointer;
     _pressed = true;
@@ -89,44 +92,39 @@ class _GlassDockState extends State<GlassDock> {
     _downY = e.localPosition.dy;
     _timer = Timer(_longPress, () {
       if (!mounted || !_pressed) return;
-      // 长按成立：放大提示「已选中，可拖动」
       setState(() => _dragging = true);
     });
   }
 
-  void _onMove(PointerMoveEvent e, double width) {
+  void _onMove(PointerMoveEvent e, double itemW) {
     if (!_pressed || e.pointer != _pointer) return;
     final dx = (e.localPosition.dx - _downX).abs();
     final dy = (e.localPosition.dy - _downY).abs();
     if (!_dragging) {
-      // 350ms 内明显移动：取消长按判定（不误触放大）
       if (dx > 12 || dy > 12) {
         _timer?.cancel();
         _timer = null;
       }
       return;
     }
-    // 拖动态：手指到哪，页就切到哪
-    if (e.localPosition.dx >= 0 && e.localPosition.dx <= width) {
-      _selectAt(e.localPosition.dx, width);
-    }
+    _selectAt(e.localPosition.dx.clamp(0.0, double.infinity), itemW);
   }
 
-  void _onUp(PointerUpEvent e, double width) {
+  void _onUp(PointerUpEvent e, double itemW) {
     if (e.pointer != _pointer) return;
     final wasDragging = _dragging;
     final dx = (e.localPosition.dx - _downX).abs();
     final dy = (e.localPosition.dy - _downY).abs();
     _reset();
-    // 短按（未进入拖动态、原地抬起）＝点击切页
     if (!wasDragging && dx < 12 && dy < 12) {
-      _selectAt(e.localPosition.dx, width);
+      _selectAt(e.localPosition.dx, itemW);
     }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
@@ -136,9 +134,10 @@ class _GlassDockState extends State<GlassDock> {
     final idx = _index;
     return LayoutBuilder(builder: (context, box) {
       final w = box.maxWidth;
-      final itemW = w / n;
+      final itemW = math.max(_minItemW, w / n);
+      final bottomPad = MediaQuery.paddingOf(context).bottom;
       return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        padding: EdgeInsets.fromLTRB(12, 0, 12, 12 + bottomPad),
         child: SizedBox(
           height: 64,
           child: GlassSurface(
@@ -146,85 +145,106 @@ class _GlassDockState extends State<GlassDock> {
             frost: 0.52,
             rimIntensity: 0.95,
             tintAlpha: 0.10,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(22),
-          child: Stack(
-            children: [
-              // 选中胶囊：弹性平移 + 长按放大
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 420),
-                curve: Curves.easeOutBack,
-                left: itemW * idx + 6,
-                top: 6,
-                width: itemW - 12,
-                height: 52,
-                child: AnimatedScale(
-                  scale: _dragging ? 1.16 : 1.0,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutBack,
-                  child: GlassSurface(
-                    radius: 16,
-                    frost: 0.58,
-                    rimIntensity: 1.0,
-                    tintAlpha: _dragging ? 0.30 : 0.18,
-                    child: SizedBox.expand(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: widget.brand.withOpacity(_dragging ? 0.26 : 0.14),
-                          borderRadius: BorderRadius.circular(16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: AnimatedBuilder(
+                animation: _scrollCtrl,
+                builder: (context, _) {
+                  final off = _offset;
+                  return Stack(
+                    children: [
+                      // 选中叠层：椭圆胶囊，跟着横向滚动走
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 420),
+                        curve: Curves.easeOutBack,
+                        left: itemW * idx + 6 - off,
+                        top: 6,
+                        width: itemW - 12,
+                        height: 52,
+                        child: AnimatedScale(
+                          scale: _dragging ? 1.16 : 1.0,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutBack,
+                          child: GlassSurface(
+                            radius: 26,
+                            frost: 0.58,
+                            rimIntensity: 1.0,
+                            tintAlpha: _dragging ? 0.30 : 0.18,
+                            child: SizedBox.expand(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: widget.brand.withOpacity(
+                                      _dragging ? 0.26 : 0.14),
+                                  borderRadius: BorderRadius.circular(26),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-              ),
 
-              // 原始指针层：自己判定 350ms 长按 / 点击 / 实时拖动
-              Positioned.fill(
-                child: Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (e) => _onDown(e, w),
-                  onPointerMove: (e) => _onMove(e, w),
-                  onPointerUp: (e) => _onUp(e, w),
-                  onPointerCancel: (_) => _reset(),
-                  child: Row(
-                    children: List.generate(n, (i) {
-                      final t = widget.tabs[i];
-                      final active = i == idx;
-                      return SizedBox(
-                        width: itemW,
-                        height: 64,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AnimatedScale(
-                              scale: active ? 1.12 : 1.0,
-                              duration: const Duration(milliseconds: 320),
-                              curve: Curves.easeOutBack,
-                              child: Icon(
-                                t.icon,
-                                size: 21,
-                                color: active ? widget.brand : Colors.white70,
+                      // 可左右滑动的内容层
+                      Positioned.fill(
+                        child: SingleChildScrollView(
+                          controller: _scrollCtrl,
+                          scrollDirection: Axis.horizontal,
+                          physics: const ClampingScrollPhysics(),
+                          child: SizedBox(
+                            width: itemW * n,
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: _onDown,
+                              onPointerMove: (e) => _onMove(e, itemW),
+                              onPointerUp: (e) => _onUp(e, itemW),
+                              onPointerCancel: (_) => _reset(),
+                              child: Row(
+                                children: List.generate(n, (i) {
+                                  final t = widget.tabs[i];
+                                  final active = i == idx;
+                                  return SizedBox(
+                                    width: itemW,
+                                    height: 64,
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        AnimatedScale(
+                                          scale: active ? 1.12 : 1.0,
+                                          duration:
+                                              const Duration(milliseconds: 320),
+                                          curve: Curves.easeOutBack,
+                                          child: Icon(
+                                            t.icon,
+                                            size: 21,
+                                            color: active
+                                                ? widget.brand
+                                                : Colors.white70,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          t.label,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: active
+                                                ? Colors.white
+                                                : Colors.white60,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              t.label,
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: active ? Colors.white : Colors.white60,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      );
-                    }),
-                  ),
-                ),
+                      ),
+                    ],
+                  );
+                },
               ),
-            ],
-          ),
-        ),
+            ),
           ),
         ),
       );

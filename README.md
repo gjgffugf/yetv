@@ -85,6 +85,81 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 完全改用 Luna 源码 UI（2026-12-05 · 第九轮）
+
+### 为什么滑动会变成第 1 张图那样
+
+之前自写的 `RenderLiquidGlass` 把**全局物理坐标**写进 shader uniform，
+但滚动时 Flutter 只平移 layer、不重新 paint，uniform 还是旧的 → 折射形状
+与背景错位；我上一轮加的「滚动降级矢量材质」又太淡（白色 0x10），
+叠上去整张卡片发白、文字看不清。两者叠加就是截图里滑一下就糊掉的效果。
+
+### 现在：直接用 Luna 仓库源码，不再自写
+
+从 `https://github.com/younai666/luna` 原样引入（仅改 `package:luna/...`
+导入路径为本地相对路径）到 `lib/luna/`：
+
+| 文件 | 作用 |
+|---|---|
+| `liquid_glass_surface.dart` | `LiquidGlassBackdrop` / `LiquidGlassCard` / `LiquidGlassCircleButton` / `LiquidGlassShaderCache` / `LiquidGlassTransformScope` / `LiquidGlassFastMotion` |
+| `luna_theme.dart` | `LunaBackdropStyle` 深浅适配 |
+| `luna_glass_motion.dart` | `LunaElasticPress` / `LunaSpringValue` 弹性 |
+| `luna_glass_switch.dart` | 玻璃开关 |
+| `luna_floating_navigation_dock.dart` | 玻璃 Dock 组件 |
+| `luna_soft_scroll_edges.dart` | 滚动边缘溶解 |
+| `luna_action_capsule.dart` / `luna_liquid_droplet_button.dart` | 玻璃胶囊 / 液滴按钮 |
+| `luna_cute_controls_shim.dart` | 从 Luna 原样摘出的 `LunaGlassCardDivider`（唯一外部依赖符号） |
+
+`shaders/liquid_glass.frag` 与 `shaders/soft_scroll_edge.frag` 与 Luna 仓库
+**MD5 完全一致**。`lib/ui/glass/glass_widgets.dart` 已退化为薄适配层，
+把旧的 `GlassCard/GlassButton/GlassIconButton/GlassSwitch/GlassSurface`
+映射到 Luna 原版组件；自写的 `glass_surface.dart`、`glass_shader.dart`
+已删除。
+
+**滚动不错位的正解来自 Luna 自己**：`RenderLiquidGlassBackdrop` 每帧用
+`getTransformTo(null)` 算物理坐标，并自动把
+`Scrollable.maybeOf(context).position` 加进 repaint 列表；滚动期间再通过
+`LiquidGlassFastMotion` 从 11-tap 霜化降到 1-tap，停下自动恢复。
+
+**深浅模式**：`GlassThemeHost` 挂 Luna 的 `LunaBackdropStyle`
+（深色 `solidColor=null` → ambient 暗晶体；浅色给暖白 → light 亮晶体 +
+深字），完全用 Luna 自带的适配逻辑。
+
+所有卡片、按钮、剧集按钮、分段按钮、下载按钮、Dock 选中叠层都由 Luna
+组件渲染，带真实 Snell 折射 + Cauchy 色散 + Fresnel 边缘光。
+**播放器控制条按钮按要求仍是纯图标，不带背景**（`_plainPlayerIcon`）。
+
+> Rust 技术栈（`rust/` crate、`lib/core/rust_glass.dart`、CI 里的
+> `cargo-ndk` 三 ABI 编译）保留在框架里。但 Luna 的 uniform 计算是 Dart
+> 内联，玻璃渲染按你的要求完全交给 Luna 源码，不再走自写 FFI 路径。
+
+### 本轮其余修复
+
+| 项 | 改动 |
+|---|---|
+| 右下角「已完成」点一下消失 | 点击清掉完成态任务，圆环因无任务自动隐藏 |
+| Dock 超出屏幕 | 内容 `SingleChildScrollView` 横向可滑；每项最小 72dp；补系统导航条内边距 |
+| 滑动叠层改椭圆 | 选中胶囊 `radius: 26`（椭圆胶囊），随横向滚动实时跟随 |
+| 登录页转圈被拉长 | busy 态 `Center + SizedBox(20×20) + AspectRatio(1)` |
+| 首页滑到底不加载 | `NotificationListener` 触底自动请求；连续 3 空页才判「已加载全部」；底部常驻状态条；上限 20 页 |
+| 顶部两排按钮 | 大栏目 / 子栏目改 Luna `LiquidGlassCard` |
+| 下载页无离线播放按钮 | 完成态**始终**显示按钮；文件缺失给 SnackBar 提示 |
+| 锁定后 2px 条无蓝色/缓冲 | `FractionallySizedBox` 补 `alignment: Alignment.centerLeft`（之前从中间展开） |
+| 双击暂停/播放 | `GestureDetector.onDoubleTap` |
+| 长按倍速 | 默认 **2.0x**（原 3.0），顶部显示「2.0倍播放」，松手恢复 |
+| 横屏按钮重排 | 锁按钮上移到屏幕宽度中间的顶部；横屏按钮移到最右（原锁位）；原横屏位改倍速按钮，向上弹 0.25~3.0x |
+| 横屏左上返回 | `_onWillPop` 恢复竖屏后 `return true`，直接回详情页 |
+| 选集右边缺一排 | `LayoutBuilder` 算列数 + 自适应宽度，最后一排补同款玻璃占位 |
+| 剧集按钮无折射 | 选集 / 分段 / 源切换全改 Luna 玻璃组件 |
+
+### 自检
+
+三根 0 错误；新增回归规则：Luna 源码文件齐全、适配层不得出现自写渲染、
+`GlassThemeHost`、Dock 横滑与椭圆、双击/倍速/2px alignment、选集补齐、
+登录 1:1、圆环 clearCompleted。
+
+---
+
 ## 实机反馈修复（2026-12-05 · 第八轮：卡顿 / 背景 / 续加载 / 下载）
 
 ### 1. 卡 + 背景遮罩 + 两个圆形暗斑 + 滑动错位（同一个根因）

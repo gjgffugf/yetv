@@ -305,11 +305,17 @@ class _LoginPageState extends State<LoginPage> {
                                     ? null
                                     : (_showRegister ? _register : _submit),
                                 child: _busy
-                                    ? const SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2, color: Colors.white),
+                                    ? const Center(
+                                        child: SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: AspectRatio(
+                                            aspectRatio: 1,
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Colors.white),
+                                          ),
+                                        ),
                                       )
                                     : Text(_showRegister ? '注 册' : '登 录',
                                         style: const TextStyle(

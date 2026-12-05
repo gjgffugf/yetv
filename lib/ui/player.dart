@@ -67,6 +67,15 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _saveTimer;
   StreamSubscription? _netSub;
   bool _seeking = false;
+  /// 当前播放倍速；长按临时切到 2.0 倍并在顶部显示
+  double _playbackSpeed = 1.0;
+  String _speedBanner = '';
+  bool _showSpeedMenu = false;
+  Timer? _bannerTimer;
+  static const double _longPressSpeed = 2.0;
+  static const List<double> _speedOptions = <double>[
+    0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0,
+  ];
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
 
   @override
@@ -203,6 +212,47 @@ class _PlayerPageState extends State<PlayerPage> {
     if (p > 0.95) widget.prefs.setFinished(widget.videoKey, _index, true);
   }
 
+  String _speedText(double v) =>
+      v.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '');
+
+  void _flashBanner(String text, {int ms = 1200}) {
+    _bannerTimer?.cancel();
+    setState(() => _speedBanner = text);
+    _bannerTimer = Timer(Duration(milliseconds: ms), () {
+      if (mounted) setState(() => _speedBanner = '');
+    });
+  }
+
+  Future<void> _setSpeed(double v) async {
+    _playbackSpeed = v;
+    await _ctrl?.setPlaybackSpeed(v);
+    if (mounted) setState(() => _showSpeedMenu = false);
+    _flashBanner('${_speedText(v)}倍播放');
+  }
+
+  Future<void> _onLongPressStart() async {
+    await _ctrl?.setPlaybackSpeed(_longPressSpeed);
+    _bannerTimer?.cancel();
+    if (mounted) setState(() => _speedBanner = '${_speedText(_longPressSpeed)}倍播放');
+  }
+
+  Future<void> _onLongPressEnd() async {
+    await _ctrl?.setPlaybackSpeed(_playbackSpeed);
+    if (mounted) setState(() => _speedBanner = '');
+  }
+
+  void _onDoubleTapPlayPause() {
+    final c = _ctrl;
+    if (c == null) return;
+    if (c.value.isPlaying) {
+      c.pause();
+    } else {
+      c.play();
+      _resetHideTimer();
+    }
+    setState(() {});
+  }
+
   void _resetHideTimer() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 4), () {
@@ -228,11 +278,9 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Future<bool> _onWillPop() async {
-    if (_fullscreen) {
-      // 全屏时返回键直接回详情（与原版一致）
-      await _setFullscreen(false);
-      return false;
-    }
+    // 全屏时点左上返回 / 系统返回键：恢复竖屏后直接回详情页，
+    // 不再停在竖屏播放预览页。
+    if (_fullscreen) await _setFullscreen(false);
     return true;
   }
 
@@ -425,12 +473,18 @@ class _PlayerPageState extends State<PlayerPage> {
       position: position,
       duration: duration,
       onToggle: _toggleControls,
-      onLongPressStart: () async {
-        await ctrl?.setPlaybackSpeed(3.0);
-      },
-      onLongPressEnd: () async {
-        await ctrl?.setPlaybackSpeed(1.0);
-      },
+      onDoubleTapPlayPause: _onDoubleTapPlayPause,
+      onLongPressStart: _onLongPressStart,
+      onLongPressEnd: _onLongPressEnd,
+      speedBanner: _speedBanner,
+      playbackSpeed: _playbackSpeed,
+      showSpeedMenu: _showSpeedMenu,
+      speedOptions: _speedOptions,
+      onSpeedSelected: _setSpeed,
+      onToggleSpeedMenu: () => setState(() {
+            _showSpeedMenu = !_showSpeedMenu;
+            if (_showSpeedMenu) _resetHideTimer();
+          }),
       onToggleFullscreen: () => _setFullscreen(!_fullscreen),
       onToggleLock: () => setState(() {
             _locked = !_locked;
@@ -528,11 +582,24 @@ class _PlayerPageState extends State<PlayerPage> {
                               Row(
                                 children: [
                                   Expanded(
-                                    child: OutlinedButton.icon(
+                                    child: GlassOutlinedButton(
                                       onPressed: _openDownloadSheet,
-                                      icon: const Icon(Icons.download_rounded,
-                                          size: 18),
-                                      label: const Text('下载剧集'),
+                                      radius: 14,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14, vertical: 11),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: const [
+                                          Icon(Icons.download_rounded,
+                                              size: 18, color: Colors.white),
+                                          SizedBox(width: 8),
+                                          Text('下载剧集',
+                                              style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w700)),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -549,13 +616,18 @@ class _PlayerPageState extends State<PlayerPage> {
                                   itemCount: widget.variants.length,
                                   separatorBuilder: (_, __) =>
                                       const SizedBox(width: 6),
-                                  itemBuilder: (_, i) => ChoiceChip(
-                                    label: Text(
+                                  itemBuilder: (_, i) => GlassCard(
+                                    radius: 12,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 8),
+                                    color: i == _variant
+                                        ? st.brand.withOpacity(0.26)
+                                        : null,
+                                    onTap: () => _switchVariant(i),
+                                    child: Text(
                                       '${widget.variants[i].source.isEmpty ? widget.variants[i].key : widget.variants[i].source} · ${widget.variants[i].episodes.length}集',
                                       style: const TextStyle(fontSize: 11),
                                     ),
-                                    selected: i == _variant,
-                                    onSelected: (_) => _switchVariant(i),
                                   ),
                                 ),
                               ),
@@ -630,8 +702,15 @@ class _PlayerSurface extends StatelessWidget {
   final Duration position;
   final Duration duration;
   final VoidCallback onToggle;
+  final VoidCallback onDoubleTapPlayPause;
   final VoidCallback onLongPressStart;
   final VoidCallback onLongPressEnd;
+  final String speedBanner;
+  final double playbackSpeed;
+  final bool showSpeedMenu;
+  final List<double> speedOptions;
+  final ValueChanged<double> onSpeedSelected;
+  final VoidCallback onToggleSpeedMenu;
   final VoidCallback onToggleFullscreen;
   final VoidCallback onToggleLock;
   final VoidCallback onPlayPause;
@@ -652,8 +731,15 @@ class _PlayerSurface extends StatelessWidget {
     required this.position,
     required this.duration,
     required this.onToggle,
+    required this.onDoubleTapPlayPause,
     required this.onLongPressStart,
     required this.onLongPressEnd,
+    required this.speedBanner,
+    required this.playbackSpeed,
+    required this.showSpeedMenu,
+    required this.speedOptions,
+    required this.onSpeedSelected,
+    required this.onToggleSpeedMenu,
     required this.onToggleFullscreen,
     required this.onToggleLock,
     required this.onPlayPause,
@@ -672,6 +758,7 @@ class _PlayerSurface extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onToggle,
+      onDoubleTap: onDoubleTapPlayPause,
       onLongPress: onLongPressStart,
       onLongPressUp: onLongPressEnd,
       child: Stack(
@@ -746,8 +833,28 @@ class _PlayerSurface extends StatelessWidget {
                           children: [
                             _plainPlayerIcon(Icons.arrow_back, onClose),
                             const Spacer(),
+                            if (speedBanner.isNotEmpty)
+                              Text(
+                                speedBanner,
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            const Spacer(),
                           ],
                         ),
+                      ),
+                    ),
+
+                  // 全屏时锁按钮：从右下角上移到「屏幕宽度中间」的顶部区域
+                  if (fullscreen && !locked)
+                    Positioned(
+                      top: 46,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: _plainPlayerIcon(Icons.lock_open, onToggleLock),
                       ),
                     ),
 
@@ -789,16 +896,70 @@ class _PlayerSurface extends StatelessWidget {
                             Text(_fmt(duration),
                                 style: const TextStyle(
                                     color: Colors.white, fontSize: 11)),
-                            // 正方形全屏按钮（与进度条同一层、无独立背景）
+                            // 原横屏按钮位置 → 倍速切换按钮（点击向上弹出菜单）
+                            GestureDetector(
+                              onTap: onToggleSpeedMenu,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 6),
+                                child: Text(
+                                  '${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}x',
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ),
+                            // 横屏按钮不再右移，取代原锁图标的位置（最右）
                             _plainPlayerIcon(
                               fullscreen
                                   ? Icons.fullscreen_exit
                                   : Icons.fullscreen,
                               onToggleFullscreen,
                             ),
-                            if (fullscreen)
-                              _plainPlayerIcon(Icons.lock_open, onToggleLock),
                           ],
+                        ),
+                      ),
+                    ),
+
+                  // 倍速菜单：从倍速按钮向上弹出
+                  if (showSpeedMenu && !locked)
+                    Positioned(
+                      bottom: 58,
+                      right: 54,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xE61A1A26),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: speedOptions.map((v) {
+                              final active = (v - playbackSpeed).abs() < 0.001;
+                              return InkWell(
+                                onTap: () => onSpeedSelected(v),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 18, vertical: 7),
+                                  child: Text(
+                                    '${v.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}x',
+                                    style: TextStyle(
+                                      color: active ? brand : Colors.white70,
+                                      fontSize: 12,
+                                      fontWeight: active
+                                          ? FontWeight.bold
+                                          : FontWeight.normal,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
                         ),
                       ),
                     ),
@@ -806,9 +967,9 @@ class _PlayerSurface extends StatelessWidget {
                   // 锁定态：只显示锁定按钮 + 2px 进度条
                   if (locked) ...[
                     Positioned(
-                      right: 8,
-                      top: 0,
-                      bottom: 0,
+                      top: 46,
+                      left: 0,
+                      right: 0,
                       child: Center(
                         child: _plainPlayerIcon(Icons.lock, onToggleLock),
                       ),
@@ -825,12 +986,14 @@ class _PlayerSurface extends StatelessWidget {
                                 child: ColoredBox(
                                     color: Colors.white.withOpacity(0.22))),
                             FractionallySizedBox(
-                              widthFactor: bufRatio,
+                              alignment: Alignment.centerLeft,
+                              widthFactor: bufRatio.clamp(0.0, 1.0),
                               child: ColoredBox(
                                   color: Colors.white.withOpacity(0.55)),
                             ),
                             FractionallySizedBox(
-                              widthFactor: playRatio,
+                              alignment: Alignment.centerLeft,
+                              widthFactor: playRatio.clamp(0.0, 1.0),
                               child: ColoredBox(color: brand),
                             ),
                           ],

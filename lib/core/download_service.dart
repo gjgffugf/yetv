@@ -297,6 +297,15 @@ class DownloadService extends ChangeNotifier {
     _notify();
   }
 
+  /// 圆环点击「已完成」时清空完成态记录，圆环随之自动消失。
+  Future<void> clearCompleted() async {
+    final before = tasks.length;
+    tasks.removeWhere((e) => e.status == DownloadStatus.completed);
+    if (tasks.length == before) return;
+    await _persist();
+    _notify();
+  }
+
   DownloadTask? _byId(String id) {
     for (final t in tasks) {
       if (t.id == id) return t;

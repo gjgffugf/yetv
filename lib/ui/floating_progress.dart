@@ -69,6 +69,8 @@ class _FloatingProgressState extends State<FloatingProgress> {
                 top: y,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
+                  // 「已完成」点一下清掉完成记录 → 圆环自动消失
+                  onTap: allDone ? () => dl.clearCompleted() : null,
                   onPanUpdate: (d) {
                     setState(() {
                       _pos = Offset(

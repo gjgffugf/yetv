@@ -303,28 +303,42 @@ class _DetailPageState extends State<DetailPage> {
                                         itemCount: segCount,
                                         separatorBuilder: (_, __) =>
                                             const SizedBox(width: 6),
-                                        itemBuilder: (_, s) => ChoiceChip(
-                                          label: Text(
+                                        itemBuilder: (_, s) => GlassCard(
+                                          radius: 12,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 7),
+                                          color: s == seg
+                                              ? st.brand.withOpacity(0.26)
+                                              : null,
+                                          onTap: () =>
+                                              setState(() => _segStart = s * segSize),
+                                          child: Text(
                                             '${s * segSize + 1}-${((s + 1) * segSize).clamp(0, eps.length)}集',
                                             style: const TextStyle(fontSize: 11),
                                           ),
-                                          selected: s == seg,
-                                          onSelected: (_) =>
-                                              setState(() => _segStart = s * segSize),
                                         ),
                                       ),
                                     )
                                   : const SizedBox.shrink(),
                             ),
-                            TextButton.icon(
+                            GlassTextButton(
                               onPressed: () => setState(() => _asc = !_asc),
-                              icon: Icon(
-                                _asc ? Icons.arrow_downward : Icons.arrow_upward,
-                                size: 14,
-                                color: st.brand,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _asc ? Icons.arrow_downward : Icons.arrow_upward,
+                                    size: 14,
+                                    color: st.brand,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(_asc ? '正序' : '倒序',
+                                      style: TextStyle(
+                                          color: st.brand, fontSize: 12)),
+                                ],
                               ),
-                              label: Text(_asc ? '正序' : '倒序',
-                                  style: TextStyle(color: st.brand, fontSize: 12)),
                             ),
                           ],
                         ),
@@ -346,65 +360,106 @@ class _DetailPageState extends State<DetailPage> {
                                       child: Text(_error,
                                           style: TextStyle(color: c.hint, fontSize: 13)),
                                     )
-                                  : Wrap(
-                                      key: ValueKey('$_variant:$seg:$_asc'),
-                                      spacing: 8,
-                                      runSpacing: 8,
-                                      children: indices.map((i) {
-                                        return FutureBuilder<double>(
-                                          future: widget.prefs.getProgress(
-                                              _base.videoKey, i),
-                                          builder: (_, snap) {
-                                            final p = snap.data ?? 0.0;
-                                            return GestureDetector(
-                                              onTap: () => _play(i),
-                                              child: Container(
-                                                width: 52,
-                                                height: 40,
-                                                alignment: Alignment.center,
-                                                decoration: BoxDecoration(
-                                                  color: c.surfaceLight.withOpacity(0.7),
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                  border: Border.all(
-                                                    color: p > 0
-                                                        ? st.brand.withOpacity(0.8)
-                                                        : Colors.white12,
-                                                  ),
-                                                ),
-                                                child: Stack(
-                                                  alignment: Alignment.center,
-                                                  children: [
-                                                    if (p > 0 && p < 1)
-                                                      Positioned.fill(
-                                                        child: Align(
-                                                          alignment:
-                                                              Alignment.centerLeft,
-                                                          child: FractionallySizedBox(
-                                                            widthFactor: p,
-                                                            child: Container(
-                                                              decoration: BoxDecoration(
-                                                                color: st.brand
-                                                                    .withOpacity(0.35),
-                                                                borderRadius:
-                                                                    BorderRadius.circular(7),
-                                                              ),
-                                                            ),
-                                                          ),
+                                  : LayoutBuilder(builder: (ctx, box) {
+                                      // 按可用宽度算列数与按钮宽度，右侧不再留一缺列；
+                                      // 最后一排补足同款玻璃占位，整排填满。
+                                      const spacing = 8.0;
+                                      final cols = ((box.maxWidth + spacing) /
+                                              (52 + spacing))
+                                          .floor()
+                                          .clamp(1, 12);
+                                      final itemW = (box.maxWidth -
+                                              (cols - 1) * spacing) /
+                                          cols;
+                                      final pad =
+                                          (cols - indices.length % cols) % cols;
+                                      return Wrap(
+                                        key: ValueKey('$_variant:$seg:$_asc'),
+                                        spacing: spacing,
+                                        runSpacing: 8,
+                                        children: [
+                                          ...indices.map((i) {
+                                            return SizedBox(
+                                              width: itemW,
+                                              child: FutureBuilder<double>(
+                                                future: widget.prefs.getProgress(
+                                                    _base.videoKey, i),
+                                                builder: (_, snap) {
+                                                  final p = snap.data ?? 0.0;
+                                                  return GestureDetector(
+                                                    onTap: () => _play(i),
+                                                    child: Container(
+                                                      width: itemW,
+                                                      height: 40,
+                                                      decoration: BoxDecoration(
+                                                        borderRadius:
+                                                            BorderRadius.circular(8),
+                                                        border: Border.all(
+                                                          color: p > 0
+                                                              ? const Color(0xFFFFD54F)
+                                                              : Colors.white12,
+                                                          width: p > 0 ? 1.6 : 1,
                                                         ),
                                                       ),
-                                                    Text('${i + 1}',
-                                                        style: TextStyle(
-                                                            color: c.textPrimary,
-                                                            fontSize: 12)),
-                                                  ],
-                                                ),
+                                                      child: GlassCard(
+                                                        radius: 8,
+                                                        padding: EdgeInsets.zero,
+                                                        color: c.surfaceLight
+                                                            .withOpacity(0.7),
+                                                        child: Stack(
+                                                          alignment: Alignment.center,
+                                                          children: [
+                                                            if (p > 0 && p < 1)
+                                                              Positioned.fill(
+                                                                child: Align(
+                                                                  alignment:
+                                                                      Alignment.centerLeft,
+                                                                  child:
+                                                                      FractionallySizedBox(
+                                                                    widthFactor: p,
+                                                                    child: Container(
+                                                                      decoration:
+                                                                          BoxDecoration(
+                                                                        color: st.brand
+                                                                            .withOpacity(
+                                                                                0.35),
+                                                                        borderRadius:
+                                                                            BorderRadius.circular(
+                                                                                7),
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            Text('${i + 1}',
+                                                                style: TextStyle(
+                                                                    color: c.textPrimary,
+                                                                    fontSize: 12)),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
                                               ),
                                             );
-                                          },
-                                        );
-                                      }).toList(),
-                                    ),
+                                          }),
+                                          // 补齐最后一排，视觉上不再「缺一排」
+                                          ...List.generate(
+                                            pad,
+                                            (_) => SizedBox(
+                                              width: itemW,
+                                              height: 40,
+                                              child: GlassCard(
+                                                radius: 8,
+                                                padding: EdgeInsets.zero,
+                                                child: const SizedBox.expand(),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    }),
                         ),
                         const SizedBox(height: 30),
                       ],

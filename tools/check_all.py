@@ -359,8 +359,12 @@ def check_liquid_glass():
             "rust/src/glass.rs": "Rust uniform 计算引擎",
             "rust_builder/build_android.sh": "cargo-ndk 构建脚本",
             "lib/core/rust_glass.dart": "Dart FFI 桥",
-            "lib/ui/glass/glass_shader.dart": "shader 缓存 + uniform",
-            "lib/ui/glass/glass_surface.dart": "折射 RenderObject",
+            "lib/luna/luna_theme.dart": "Luna 主题 / 深浅适配",
+            "lib/luna/liquid_glass_surface.dart": "Luna 折射 RenderObject",
+            "lib/luna/luna_glass_motion.dart": "Luna 弹性动效",
+            "lib/luna/luna_glass_switch.dart": "Luna 玻璃开关",
+            "lib/luna/luna_floating_navigation_dock.dart": "Luna 玻璃 Dock",
+            "lib/luna/luna_soft_scroll_edges.dart": "Luna 滚动边缘",
             "lib/ui/glass/glass_widgets.dart": "玻璃组件库",
             "lib/ui/glass/glass_motion.dart": "弹性动效",
         }
@@ -426,10 +430,10 @@ def check_liquid_glass():
                 add("E", f"{rel}: 用了玻璃组件但缺 import 'glass/glass_widgets.dart'")
 
         main_dart = open(os.path.join(fr, "lib/main.dart"), encoding="utf-8").read()
-        for kw in ("GlassScope", "GlassPerfScope",
-                   "LiquidGlassShaderCache.preloadAll"):
+        for kw in ("GlassScope", "GlassThemeHost", "GlassScrollScope",
+                   "LiquidGlassFastMotion", "LiquidGlassShaderCache.preloadAll"):
             if kw not in main_dart:
-                add("E", f"lib/main.dart 缺 {kw}（全局玻璃作用域/滚动降级/预编译）")
+                add("E", f"lib/main.dart 缺 {kw}（Luna 玻璃作用域/深浅适配/滚动/预编译）")
         # 整屏薄晶体 + 漂移液滴已按实机反馈移除（卡 / 圆形暗斑 / 遮罩 / 错位）
         if "Positioned.fill(child: IgnorePointer(child: GlassRefractionBackdrop()))" in main_dart:
             add("E", "lib/main.dart 又挂回了整屏折射背景（会卡顿并出现圆形暗斑）")
@@ -551,8 +555,15 @@ def check_ui_and_download_fixes():
             add("E", "液态玻璃折射背景未精简为无绘制实现（卡顿/圆形暗斑）")
         if "AnimationController" in gw or "for (int i = 0; i < 3; i++)" in gw:
             add("E", "液态玻璃背景又出现全屏动画或漂移液滴")
-        if "class GlassPerfScope" not in gw or "lightweight" not in gw:
-            add("E", "缺滚动降级 / 轻量玻璃控件（滑动错位与掉帧）")
+        for k in ("LiquidGlassBackdrop(", "LiquidGlassCard(",
+                  "LiquidGlassCircleButton(", "LunaGlassSwitch(",
+                  "GlassThemeHost", "GlassScrollScope"):
+            if k not in gw:
+                add("E", f"液态玻璃适配层未使用 Luna 原版组件 {k}")
+        # 只查真正的自写渲染代码（注释里提到 RenderLiquidGlassBackdrop 不算）
+        if "extends RenderProxyBox" in gw or "pushLayer(" in gw or \
+           "BackdropFilterLayer(" in gw:
+            add("E", "适配层又出现自写的玻璃渲染代码（要求完全使用 Luna 源码）")
     wd = _read(F("lib/ui/widgets.dart", "YETVPlusFlutter/lib/ui/widgets.dart"))
     if wd and "if (dim > 0.001)" not in wd:
         add("E", "AppBackground 默认仍在蒙整屏黑遮罩")
@@ -600,6 +611,35 @@ def check_ui_and_download_fixes():
     if kd and "离线播放" not in kd:
         add("E", "Kotlin 下载页缺离线播放按钮")
     info.append("实机反馈 9 项回归检查完成")
+    # ---- 第九轮：Luna 源码 UI + 交互 ----
+    mn = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn and "GlassThemeHost(" not in mn:
+        add("E", "未挂 Luna 的 LunaBackdropStyle 深浅适配（GlassThemeHost）")
+    dk = _read(F("lib/ui/dock.dart", "YETVPlusFlutter/lib/ui/dock.dart"))
+    if dk:
+        if "SingleChildScrollView" not in dk or "scrollDirection: Axis.horizontal" not in dk:
+            add("E", "Dock 不可左右滑动（会超出屏幕）")
+        if "radius: 26" not in dk:
+            add("E", "Dock 选中叠层不是椭圆胶囊")
+    pl = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl:
+        for k in ("onDoubleTap:", "_longPressSpeed", "showSpeedMenu",
+                  "alignment: Alignment.centerLeft", "倍播放"):
+            if k not in pl:
+                add("E", f"播放页缺 {k}（双击/倍速/2px 进度条）")
+        if "return false;" in pl and "_onWillPop" in pl:
+            pass
+    dt = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if dt and "final pad =" not in dt:
+        add("E", "详情页选集未补齐最后一排")
+    lg = _read(F("lib/ui/login.dart", "YETVPlusFlutter/lib/ui/login.dart"))
+    if lg and "aspectRatio: 1" not in lg:
+        add("E", "登录页加载动画未锁定 1:1（会被拉长）")
+    fp2 = _read(F("lib/ui/floating_progress.dart",
+                  "YETVPlusFlutter/lib/ui/floating_progress.dart"))
+    if fp2 and "clearCompleted" not in fp2:
+        add("E", "「已完成」圆环点击后不会自动消失")
+    info.append("Luna 源码 / 交互回归检查完成")
 
 
 check_liquid_glass()
