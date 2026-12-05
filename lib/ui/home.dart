@@ -27,7 +27,8 @@ class _HomePageState extends State<HomePage> {
   final List<DoubanItem> _items = [];
   bool _loading = false;
   bool _loadingMore = false;
-  int _emptyPages = 0;    // 连续空页计数，连续 3 页才判定「已加载全部」
+  int _emptyPages = 0;    // 连续「接口返回空列表」计数，2 次才判定到底
+  DateTime _lastLoadMoreAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _noMore = false;
   String _error = '';
   int _generation = 0; // 竞态保护：切栏目时丢弃旧请求的结果
@@ -109,13 +110,16 @@ class _HomePageState extends State<HomePage> {
       if (gen != _generation) return; // 旧结果作废
       final known = _items.map((e) => e.id).toSet();
       final added = list.where((e) => !known.contains(e.id)).toList();
+      // 关键：只有接口真的返回「空列表」才算到底。
+      // 返回了数据但全是重复（代理偶发回旧页）时必须继续翻页，
+      // 否则会像上一版一样「只有第 1 页就显示已加载全部」。
+      final apiEmpty = list.isEmpty;
       setState(() {
         _items.addAll(added);
         _loading = false;
         _loadingMore = false;
-        // 单页空/全重复不代表没有更多（代理偶发返回旧页），连续 3 页才停
-        _emptyPages = added.isEmpty ? _emptyPages + 1 : 0;
-        if (_emptyPages >= 3) _noMore = true;
+        _emptyPages = apiEmpty ? _emptyPages + 1 : 0;
+        if (_emptyPages >= 2) _noMore = true;
       });
       _maybeAutoFill();
       if (reset) {
@@ -154,8 +158,12 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || _error.isNotEmpty || _noMore) return;
-    // 防止极端情况下无限补齐
     if (_page >= 20) return;
+    final now = DateTime.now();
+    if (now.difference(_lastLoadMoreAt) < const Duration(milliseconds: 350)) {
+      return;
+    }
+    _lastLoadMoreAt = now;
     _page++;
     await _load(reset: false);
   }
@@ -225,7 +233,9 @@ class _HomePageState extends State<HomePage> {
                     kMainSections[i].name,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: active ? Colors.white : c.textSecondary,
+                      color: state.darkMode
+                          ? Colors.white
+                          : (active ? Colors.white : c.textSecondary),
                       fontSize: active ? 15 : 14,
                       fontWeight: active ? FontWeight.bold : FontWeight.normal,
                     ),
@@ -257,7 +267,9 @@ class _HomePageState extends State<HomePage> {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 11,
-                      color: active ? Colors.white : c.textSecondary,
+                      color: state.darkMode
+                              ? Colors.white
+                              : (active ? Colors.white : c.textSecondary),
                     ),
                   ),
                 ),
@@ -290,9 +302,16 @@ class _HomePageState extends State<HomePage> {
                           Positioned.fill(
                             child: NotificationListener<ScrollNotification>(
                             onNotification: (n) {
-                              if (n.metrics.pixels >=
-                                  n.metrics.maxScrollExtent - 120) {
-                                _loadMore();
+                              if (n is ScrollUpdateNotification ||
+                                  n is ScrollEndNotification) {
+                                final m = n.metrics;
+                                // 必须真的滚得动、且距底部 <=120 才续拉；
+                                // extentAfter 比 pixels 比较更准，maxScrollExtent>0
+                                // 避免首帧/内容不足一屏时无限误触发。
+                                if (m.maxScrollExtent > 0 &&
+                                    m.extentAfter <= 120) {
+                                  _loadMore();
+                                }
                               }
                               return false;
                             },

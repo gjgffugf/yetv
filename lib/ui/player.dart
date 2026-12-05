@@ -369,8 +369,13 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
               Expanded(
-                child: GridView.builder(
+                child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: GlassCard(
+                    radius: 14,
+                    padding: const EdgeInsets.all(8),
+                    child: GridView.builder(
+                      padding: EdgeInsets.zero,
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 4,
                     childAspectRatio: 2.0,
@@ -378,9 +383,10 @@ class _PlayerPageState extends State<PlayerPage> {
                     mainAxisSpacing: 8,
                   ),
                   itemCount: _episodes.length,
-                  itemBuilder: (_, i) {
-                    final on = selected.contains(i);
-                    return GestureDetector(
+                      itemBuilder: (_, i) {
+                        final on = selected.contains(i);
+                        final brand = context.read<AppState>().brand;
+                        return GestureDetector(
                       onTap: () => setSheet(() {
                         if (on) {
                           selected.remove(i);
@@ -392,15 +398,14 @@ class _PlayerPageState extends State<PlayerPage> {
                         duration: const Duration(milliseconds: 260),
                         curve: Curves.easeOutBack,
                         alignment: Alignment.center,
+                        // 轻量格子：折射由外层共享玻璃背板提供，每集不再挂 GPU 滤镜
                         decoration: BoxDecoration(
-                          color: on
-                              ? context.read<AppState>().brand.withOpacity(0.32)
-                              : Colors.white.withOpacity(0.07),
+                          color: Colors.white.withOpacity(on ? 0.16 : 0.07),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: on
-                                ? context.read<AppState>().brand
-                                : Colors.white12,
+                                ? brand
+                                : Colors.white.withOpacity(0.14),
                           ),
                         ),
                         child: Text('第 ${i + 1} 集',
@@ -409,7 +414,9 @@ class _PlayerPageState extends State<PlayerPage> {
                                 fontSize: 12)),
                       ),
                     );
-                  },
+                      },
+                    ),
+                  ),
                 ),
               ),
               Padding(
@@ -418,11 +425,6 @@ class _PlayerPageState extends State<PlayerPage> {
                   width: double.infinity,
                   height: 46,
                   child: GlassButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: context.read<AppState>().brand,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
                     onPressed: selected.isEmpty
                         ? null
                         : () {

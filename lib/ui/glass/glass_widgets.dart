@@ -1,19 +1,15 @@
 // 液态玻璃 UI：完全使用 Luna 仓库（https://github.com/younai666/luna）的源码。
-// 本文件只是薄适配层，把工程里旧组件名映射到 Luna 原版组件，
-// 不含任何自写的玻璃渲染 / shader / 物理动画。
-//
-// Luna 的 RenderLiquidGlassBackdrop 每帧用 getTransformTo(null) 计算物理坐标，
-// 并自动监听 Scrollable.position —— 滚动时折射层与背景像素级同步，
-// 不再需要（也不再有）我们之前自写的「滚动降级」层。
+// 本文件只是薄适配层，把工程里旧组件名映射到 Luna 原版组件。
+// 不含任何自写的玻璃渲染 / shader / 物理动画，也**不再叠加任何实色底**：
+// 之前把 color 映射成 LiquidGlassCard.fillOpacity 会在滚动时露出纯色块
+// （深色=黑、浅色=灰白），现在一律用 Luna 的原生折射，选中态只靠边缘光区分。
 import 'package:flutter/material.dart';
 
 import '../../luna/liquid_glass_surface.dart';
 import '../../luna/luna_theme.dart';
 import '../../luna/luna_glass_switch.dart';
-import '../../luna/luna_soft_scroll_edges.dart';
 
 /// 全局玻璃参数：品牌色 / 明暗 / 霜化强度 / 边缘光强度。
-/// 与个性化主题共存，不覆盖主题色本身。
 class GlassScope extends InheritedWidget {
   const GlassScope({
     super.key,
@@ -43,11 +39,7 @@ class GlassScope extends InheritedWidget {
       rimIntensity != oldWidget.rimIntensity;
 }
 
-/// 把 Luna 的 LunaBackdropStyle 接到我们的深浅模式上。
-///
-/// 深色模式：solidColor = null → glassTone = ambient（暗晶体 + 白字）；
-/// 浅色模式：给暖白 → glassTone = light（亮晶体 + 深字），
-/// 这是 Luna 自带的深浅适配逻辑，不是我们另写的一套。
+/// 把 Luna 的 LunaBackdropStyle 接到深浅模式（Luna 自带的明暗适配逻辑）。
 class GlassThemeHost extends StatelessWidget {
   const GlassThemeHost({super.key, required this.dark, required this.child});
 
@@ -62,27 +54,8 @@ class GlassThemeHost extends StatelessWidget {
       );
 }
 
-/// 滚动/布局位移传给 Luna 的 LiquidGlassTransformScope，
-/// 让所有玻璃卡片跟随滚动重算物理坐标（Luna 源码自带机制）。
-class GlassScrollScope extends StatelessWidget {
-  const GlassScrollScope({
-    super.key,
-    required this.repaint,
-    required this.child,
-  });
-
-  final Listenable repaint;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => LiquidGlassTransformScope(
-        repaint: repaint,
-        child: child,
-      );
-}
-
 /// 通用玻璃表面：直接用 Luna 的 LiquidGlassBackdrop + LiquidGlassGeometry。
-/// shader 实例由 Luna 的 LiquidGlassShaderState mixin 管理。
+/// 滚动时 Luna 会自己监听 Scrollable.position 重算物理坐标，无需任何额外层。
 class GlassSurface extends StatefulWidget {
   const GlassSurface({
     super.key,
@@ -96,8 +69,7 @@ class GlassSurface extends StatefulWidget {
     this.timeRad = 0,
     this.lightAngle = 0,
     this.touch,
-    this.tintAlpha = 0.10,
-    this.lightweight = false,
+    this.tintAlpha = 0,
   });
 
   final Widget child;
@@ -106,8 +78,9 @@ class GlassSurface extends StatefulWidget {
   final double? rimIntensity;
   final double press, ripple, focus, timeRad, lightAngle;
   final Offset? touch;
+
+  /// 兼容旧调用点；不再注入实色染色，避免玻璃变暗/变纯色。
   final double tintAlpha;
-  final bool lightweight;
 
   @override
   State<GlassSurface> createState() => _GlassSurfaceState();
@@ -119,8 +92,6 @@ class _GlassSurfaceState extends State<GlassSurface>
   Widget build(BuildContext context) {
     final scope = GlassScope.of(context);
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-    final frost = widget.frost ?? scope.frost;
-    final rim = widget.rimIntensity ?? scope.rimIntensity;
     return LiquidGlassBackdrop(
       shader: glassShader,
       dpr: dpr,
@@ -141,10 +112,9 @@ class _GlassSurfaceState extends State<GlassSurface>
           press: widget.press,
           focus: widget.focus,
           ripple: widget.ripple,
-          rimIntensity: rim,
-          frostStrength: frost,
+          rimIntensity: widget.rimIntensity ?? scope.rimIntensity,
+          frostStrength: widget.frost ?? scope.frost,
           rimAngleRad: widget.lightAngle,
-          accentTint: widget.tintAlpha,
         );
       },
       child: ClipRRect(
@@ -155,7 +125,8 @@ class _GlassSurfaceState extends State<GlassSurface>
   }
 }
 
-/// 液态玻璃卡片：Luna 原版 LiquidGlassCard。
+/// 液态玻璃卡片：Luna 原版 LiquidGlassCard，fillOpacity 恒为 0（纯折射）。
+/// color 参数只用于把选中态的边缘光调亮，不再盖实色。
 class GlassCard extends StatelessWidget {
   const GlassCard({
     super.key,
@@ -180,11 +151,14 @@ class GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final highlighted = color != null;
     Widget card = LiquidGlassCard(
       borderRadius: radius,
       frostStrength: frost ?? GlassScope.of(context).frost,
-      rimIntensity: GlassScope.of(context).rimIntensity,
-      fillOpacity: color == null ? 0.0 : 0.28,
+      rimIntensity: highlighted ? 0.95 : GlassScope.of(context).rimIntensity,
+      focus: highlighted ? 0.34 : 0.05,
+      // 关键：绝不再用 fillOpacity 叠实色，否则滚动时会露出纯色块
+      fillOpacity: 0.0,
       padding: padding ?? const EdgeInsets.all(14),
       interactive: onTap != null,
       onTap: onTap,
@@ -194,55 +168,7 @@ class GlassCard extends StatelessWidget {
   }
 }
 
-class GlassSettingCard extends StatelessWidget {
-  const GlassSettingCard({
-    super.key,
-    required this.title,
-    required this.child,
-    this.icon,
-    this.trailing,
-  });
-
-  final String title;
-  final Widget child;
-  final IconData? icon;
-  final Widget? trailing;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return GlassCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 17, color: GlassScope.of(context).brand),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: Text(
-                  title,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.4,
-                  ),
-                ),
-              ),
-              if (trailing != null) trailing!,
-            ],
-          ),
-          const SizedBox(height: 10),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-/// 主按钮：Luna 原版 LiquidGlassCard 的交互形态 + LunaElasticPress 弹性。
+/// 主按钮：Luna 原版 LiquidGlassCard 交互形态（无实色填充）。
 class GlassButton extends StatelessWidget {
   const GlassButton({
     super.key,
@@ -268,8 +194,9 @@ class GlassButton extends StatelessWidget {
     Widget body = LiquidGlassCard(
       borderRadius: radius,
       frostStrength: 0.48,
-      rimIntensity: 0.85,
-      fillOpacity: tint == null ? 0.16 : 0.30,
+      rimIntensity: 0.92,
+      focus: tint == null ? 0.12 : 0.38,
+      fillOpacity: 0.0,
       padding: padding,
       interactive: onPressed != null,
       onTap: onPressed,
@@ -311,8 +238,8 @@ class GlassTextButton extends StatelessWidget {
     return LiquidGlassCard(
       borderRadius: radius,
       frostStrength: 0.24,
-      rimIntensity: 0.55,
-      fillOpacity: 0.10,
+      rimIntensity: 0.72,
+      fillOpacity: 0.0,
       padding: padding,
       interactive: onPressed != null,
       onTap: onPressed,
@@ -350,7 +277,7 @@ class GlassOutlinedButton extends StatelessWidget {
       borderRadius: radius,
       frostStrength: 0.34,
       rimIntensity: 1.0,
-      fillOpacity: 0.08,
+      fillOpacity: 0.0,
       padding: padding,
       interactive: onPressed != null,
       onTap: onPressed,
@@ -434,7 +361,7 @@ class GlassSwitch extends StatelessWidget {
       );
 }
 
-/// 玻璃轨道滑块（Luna 没有滑块组件，保留 Material 轨道 + 品牌色）。
+/// 玻璃轨道滑块：轨道是半透明玻璃槽，thumb 为白色晶体，不新增 GPU 滤镜层。
 class GlassSlider extends StatelessWidget {
   const GlassSlider({
     super.key,
@@ -462,13 +389,15 @@ class GlassSlider extends StatelessWidget {
     final brand = activeColor ?? GlassScope.of(context).brand;
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
-        trackHeight: 6,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 11),
+        trackHeight: 5,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
         activeTrackColor: brand.withOpacity(0.85),
-        inactiveTrackColor: Colors.white.withOpacity(0.20),
+        inactiveTrackColor: Colors.white.withOpacity(0.22),
         thumbColor: Colors.white,
         overlayColor: brand.withOpacity(0.25),
+        valueIndicatorColor: brand.withOpacity(0.9),
+        valueIndicatorTextStyle: const TextStyle(color: Colors.white, fontSize: 11),
       ),
       child: Slider(
         value: value.clamp(min, max).toDouble(),
@@ -479,26 +408,6 @@ class GlassSlider extends StatelessWidget {
         divisions: divisions,
         label: label,
       ),
-    );
-  }
-}
-
-/// Luna 的滚动边缘柔和溶解（原版组件）。
-/// 用户要求「滑动叠加显示层改成椭圆」：这里把叠层做成椭圆胶囊形状。
-class GlassRefractionBackdrop extends StatelessWidget {
-  const GlassRefractionBackdrop({super.key, this.child});
-
-  final Widget? child;
-
-  @override
-  Widget build(BuildContext context) {
-    final body = child ?? const SizedBox.shrink();
-    return LunaSoftScrollEdges(
-      topCrispOffset: 86,
-      bottomBarHeight: 64,
-      bottomBarMargin: 12,
-      hasWallpaper: true,
-      child: body,
     );
   }
 }

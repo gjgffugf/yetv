@@ -101,19 +101,12 @@ class _AdminPageState extends State<AdminPage> {
             padding: const EdgeInsets.symmetric(horizontal: 14),
             itemCount: _tabs.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) => GestureDetector(
+            itemBuilder: (_, i) => GlassCard(
+              radius: 12,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              color: i == _tab ? st.brand.withOpacity(0.26) : null,
               onTap: () => setState(() => _tab = i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 340),
-                curve: Curves.easeOutBack,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: i == _tab ? st.brand.withOpacity(0.28) : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color: i == _tab ? st.brand : Colors.transparent),
-                ),
+              child: IntrinsicWidth(
                 child: Text(_tabs[i],
                     style: TextStyle(
                         color: i == _tab ? Colors.white : c.textSecondary,
@@ -164,20 +157,18 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
-  Widget _card(AppColors c, List<Widget> children) => Container(
-        width: double.infinity,
-        margin: const EdgeInsets.only(bottom: kGap),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: c.surface.withOpacity(0.85),
-          borderRadius: BorderRadius.circular(kCardRadius),
+  Widget _card(List<Widget> children) => Padding(
+        padding: const EdgeInsets.only(bottom: kGap),
+        child: GlassCard(
+          radius: kCardRadius,
+          padding: const EdgeInsets.all(14),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start, children: children),
         ),
-        child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start, children: children),
       );
 
   Widget _siteTab(AppState st, AppColors c) => Column(children: [
-        _card(c, [
+        _card([
           const Text('站点公告',
               style: TextStyle(
                   color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
@@ -197,13 +188,18 @@ class _AdminPageState extends State<AdminPage> {
             ),
           ),
           const SizedBox(height: 10),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('开启注册',
-                style: TextStyle(color: Colors.white, fontSize: 13)),
-            value: _register,
-            activeColor: st.brand,
-            onChanged: (v) => setState(() => _register = v),
+          Row(
+            children: [
+              Expanded(
+                child: Text('开启注册',
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+              ),
+              GlassSwitch(
+                value: _register,
+                onChanged: (v) => setState(() => _register = v),
+                activeColor: st.brand,
+              ),
+            ],
           ),
           SizedBox(
             width: double.infinity,
@@ -214,20 +210,25 @@ class _AdminPageState extends State<AdminPage> {
           ),
         ]),
         // OIDC 登录配置
-        _card(c, [
+        _card([
           const Text('OIDC 登录',
               style: TextStyle(
                   color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
           Text('开启后登录页显示对应按钮，点击跳转授权地址。',
               style: TextStyle(color: c.textSecondary, fontSize: 11)),
           const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('启用 OIDC 登录',
-                style: TextStyle(color: Colors.white, fontSize: 13)),
-            value: _oidc,
-            activeColor: st.brand,
-            onChanged: (v) => setState(() => _oidc = v),
+          Row(
+            children: [
+              Expanded(
+                child: Text('启用 OIDC 登录',
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+              ),
+              GlassSwitch(
+                value: _oidc,
+                onChanged: (v) => setState(() => _oidc = v),
+                activeColor: st.brand,
+              ),
+            ],
           ),
           TextField(
             controller: TextEditingController(text: _oidcText),
@@ -259,7 +260,7 @@ class _AdminPageState extends State<AdminPage> {
   Widget _sourcesTab(AppState st, AppColors c) => Column(
         children: _sources.isEmpty
             ? [Text('未读取到视频源', style: TextStyle(color: c.textSecondary))]
-            : _sources.map((s) => _card(c, [
+            : _sources.map((s) => _card([
                   Row(
                     children: [
                       Expanded(
@@ -354,7 +355,7 @@ class _AdminPageState extends State<AdminPage> {
     final addU = TextEditingController();
     final addP = TextEditingController();
     return Column(children: [
-      _card(c, [
+      _card([
         const Text('添加用户',
             style: TextStyle(
                 color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
@@ -376,7 +377,7 @@ class _AdminPageState extends State<AdminPage> {
           ),
         ),
       ]),
-      ..._users.map((u) => _card(c, [
+      ..._users.map((u) => _card([
             Row(
               children: [
                 Expanded(
@@ -438,7 +439,7 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
-  Widget _categoriesTab(AppState st, AppColors c) => _card(c, [
+  Widget _categoriesTab(AppState st, AppColors c) => _card([
         const Text('自定义分类',
             style: TextStyle(
                 color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
@@ -450,7 +451,12 @@ class _AdminPageState extends State<AdminPage> {
           Wrap(
             spacing: 8,
             children: _categories
-                .map((e) => Chip(label: Text(e, style: const TextStyle(fontSize: 11))))
+                .map((e) => GlassCard(
+                      radius: 10,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      child: Text(e, style: const TextStyle(fontSize: 11)),
+                    ))
                 .toList(),
           ),
       ]);

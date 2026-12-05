@@ -37,8 +37,7 @@ class _MinePageState extends State<MinePage> {
       children: [
         // 账号卡片 + 深浅模式切换（「我的」右边）
         ElasticIn(
-          child: glassCard(
-            color: c.surface.withOpacity(0.85),
+          child: GlassCard(
             child: Row(
               children: [
                 CircleAvatar(
@@ -85,8 +84,7 @@ class _MinePageState extends State<MinePage> {
         // 观看记录（本地）
         ElasticIn(
           delayMs: 60,
-          child: glassCard(
-            color: c.surface.withOpacity(0.85),
+          child: GlassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -178,8 +176,7 @@ class _MinePageState extends State<MinePage> {
         // 检查更新
         ElasticIn(
           delayMs: 120,
-          child: glassCard(
-            color: c.surface.withOpacity(0.85),
+          child: GlassCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
             child: InkWell(
               onTap: () => checkUpdate(context, widget.prefs, showNoUpdate: true),
@@ -202,8 +199,7 @@ class _MinePageState extends State<MinePage> {
         // 应用设置
         ElasticIn(
           delayMs: 180,
-          child: glassCard(
-            color: c.surface.withOpacity(0.85),
+          child: GlassCard(
             padding: EdgeInsets.zero,
             child: ListTile(
               leading: const Icon(Icons.settings, color: Colors.white70, size: 20),
@@ -226,11 +222,6 @@ class _MinePageState extends State<MinePage> {
             width: double.infinity,
             height: 46,
             child: GlassOutlinedButton(
-              style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Colors.redAccent),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
               onPressed: () async {
                 await widget.api.logout();
                 st.clearSession();

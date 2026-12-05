@@ -113,6 +113,20 @@ class Prefs {
   Future<void> setFinished(String videoKey, int index, bool v) async =>
       (await sp).setBool('wf_${videoKey}_$index', v);
 
+  /// 一次遍历读出某部片全部集数的观看进度，供选集网格批量使用
+  /// （避免每格一个 FutureBuilder / 一次 SharedPreferences 读取）。
+  Future<Map<int, double>> allProgress(String videoKey) async {
+    final p = await sp;
+    final prefix = 'wp_${videoKey}_';
+    final out = <int, double>{};
+    for (final k in p.getKeys()) {
+      if (!k.startsWith(prefix)) continue;
+      final idx = int.tryParse(k.substring(prefix.length));
+      if (idx != null) out[idx] = p.getDouble(k) ?? 0.0;
+    }
+    return out;
+  }
+
   Future<void> clearProgress() async {
     final p = await sp;
     for (final k in p.getKeys().toList()) {

@@ -144,7 +144,6 @@ class _GlassDockState extends State<GlassDock> {
             radius: 22,
             frost: 0.52,
             rimIntensity: 0.95,
-            tintAlpha: 0.10,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(22),
               child: AnimatedBuilder(
@@ -169,12 +168,11 @@ class _GlassDockState extends State<GlassDock> {
                             radius: 26,
                             frost: 0.58,
                             rimIntensity: 1.0,
-                            tintAlpha: _dragging ? 0.30 : 0.18,
                             child: SizedBox.expand(
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   color: widget.brand.withOpacity(
-                                      _dragging ? 0.26 : 0.14),
+                                      _dragging ? 0.12 : 0.06),
                                   borderRadius: BorderRadius.circular(26),
                                 ),
                               ),

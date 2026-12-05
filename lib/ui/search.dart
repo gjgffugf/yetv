@@ -104,7 +104,7 @@ class _SearchPageState extends State<SearchPage> {
                 onPressed: () => _submit(_ctrl.text),
               ),
               filled: true,
-              fillColor: c.surface.withOpacity(0.85),
+              fillColor: Colors.white.withOpacity(0.10),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
                 borderSide: BorderSide.none,
@@ -125,13 +125,16 @@ class _SearchPageState extends State<SearchPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 14),
                     itemCount: _history.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 6),
-                    itemBuilder: (_, i) => ActionChip(
-                      label: Text(_history[i], style: const TextStyle(fontSize: 11)),
-                      backgroundColor: c.surfaceLight.withOpacity(0.7),
-                      onPressed: () {
+                    itemBuilder: (_, i) => GlassCard(
+                      radius: 12,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 7),
+                      onTap: () {
                         _ctrl.text = _history[i];
                         _submit(_history[i]);
                       },
+                      child: Text(_history[i],
+                          style: const TextStyle(fontSize: 11)),
                     ),
                   ),
                 ),

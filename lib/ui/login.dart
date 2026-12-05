@@ -216,20 +216,9 @@ class _LoginPageState extends State<LoginPage> {
                     const SizedBox(height: 40),
 
                     ElasticIn(
-                      child: Container(
-                        width: double.infinity,
+                      child: GlassCard(
+                        radius: 20,
                         padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: c.surface.withOpacity(0.88),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: Colors.white.withOpacity(0.12)),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.35),
-                              blurRadius: 24,
-                            ),
-                          ],
-                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -296,11 +285,6 @@ class _LoginPageState extends State<LoginPage> {
                             SizedBox(
                               height: 46,
                               child: GlassButton(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: widget.state.brand,
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12)),
-                                ),
                                 onPressed: _busy
                                     ? null
                                     : (_showRegister ? _register : _submit),

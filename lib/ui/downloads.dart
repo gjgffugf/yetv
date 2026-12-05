@@ -7,6 +7,7 @@ import '../core/download_service.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
+import 'glass/glass_widgets.dart';
 import 'theme.dart';
 import 'player.dart';
 
@@ -106,8 +107,7 @@ class DownloadsPage extends StatelessWidget {
         final t = dl.tasks[i];
         return ElasticIn(
           delayMs: (i % 6) * 45,
-          child: glassCard(
-            color: c.surface.withOpacity(0.85),
+          child: GlassCard(
             padding: const EdgeInsets.all(12),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -242,17 +242,8 @@ class _MainShellState extends State<MainShell> {
   @override
   void dispose() {
     context.read<AppState>().removeListener(_applyRefresh);
-    _scrollStopTimer?.cancel();
-    if (_fastEntered) LiquidGlassFastMotion.exit();
-    _scrolling.dispose();
     super.dispose();
   }
-
-  /// 滚动状态：交给 Luna 的 LiquidGlassFastMotion（滚动时降到 1-tap 采样，
-  /// 停下自动恢复完整霜化），不做任何自写的降级/错位补偿。
-  final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
-  Timer? _scrollStopTimer;
-  bool _fastEntered = false;
 
   int _indexOf(String route) =>
       kAllTabs.indexWhere((t) => t.route == route).clamp(0, kAllTabs.length - 1);
@@ -268,33 +259,12 @@ class _MainShellState extends State<MainShell> {
       });
     }
 
+    // 滚动时 Luna 的 RenderLiquidGlassBackdrop 会自己监听
+    // Scrollable.position 逐帧重算物理坐标；不再有自写的降级/叠加层，
+    // 也不调用 LiquidGlassFastMotion（它会在滚动期间把 frost 强制归零，
+    // 玻璃就退化成纯色块，正是截图里滑到顶部闪出的旧样式）。
     return GlassThemeHost(
       dark: st.darkMode,
-      child: GlassScrollScope(
-        repaint: _scrolling,
-        child: NotificationListener<ScrollNotification>(
-      onNotification: (n) {
-        if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
-          _scrollStopTimer?.cancel();
-          if (!_scrolling.value) {
-            _scrolling.value = true;
-            if (!_fastEntered) {
-              LiquidGlassFastMotion.enter();
-              _fastEntered = true;
-            }
-          }
-        } else if (n is ScrollEndNotification) {
-          _scrollStopTimer?.cancel();
-          _scrollStopTimer = Timer(const Duration(milliseconds: 180), () {
-            _scrolling.value = false;
-            if (_fastEntered) {
-              LiquidGlassFastMotion.exit();
-              _fastEntered = false;
-            }
-          });
-        }
-        return false; // 不拦截，列表照常滚动
-      },
       child: Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
@@ -332,9 +302,7 @@ class _MainShellState extends State<MainShell> {
         brand: st.brand,
         onSelect: (r) => setState(() => _current = r),
       ),
-        ),
       ),
-    ),
-  );
+    );
   }
 }

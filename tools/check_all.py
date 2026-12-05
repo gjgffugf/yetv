@@ -430,15 +430,22 @@ def check_liquid_glass():
                 add("E", f"{rel}: 用了玻璃组件但缺 import 'glass/glass_widgets.dart'")
 
         main_dart = open(os.path.join(fr, "lib/main.dart"), encoding="utf-8").read()
-        for kw in ("GlassScope", "GlassThemeHost", "GlassScrollScope",
-                   "LiquidGlassFastMotion", "LiquidGlassShaderCache.preloadAll"):
+        for kw in ("GlassScope", "GlassThemeHost",
+                   "LiquidGlassShaderCache.preloadAll"):
             if kw not in main_dart:
-                add("E", f"lib/main.dart 缺 {kw}（Luna 玻璃作用域/深浅适配/滚动/预编译）")
+                add("E", f"lib/main.dart 缺 {kw}（Luna 玻璃作用域/深浅适配/预编译）")
+        # 滚动期间 Luna 会把 frost 强制归零 → 玻璃退化成纯色块，禁止再用
+        if "LiquidGlassFastMotion.enter" in main_dart or \
+           "GlassScrollScope" in main_dart or \
+           "fillOpacity" in main_dart:
+            add("E", "lib/main.dart 仍有旧版滚动降级/实色层（滑动会露纯色）")
         # 整屏薄晶体 + 漂移液滴已按实机反馈移除（卡 / 圆形暗斑 / 遮罩 / 错位）
         if "Positioned.fill(child: IgnorePointer(child: GlassRefractionBackdrop()))" in main_dart:
             add("E", "lib/main.dart 又挂回了整屏折射背景（会卡顿并出现圆形暗斑）")
-        if "ScrollNotification" not in main_dart:
-            add("E", "lib/main.dart 缺滚动感知（玻璃卡片滑动会错位）")
+        # 滚动坐标同步由 Luna 的 RenderLiquidGlassBackdrop 自动监听
+        # Scrollable.position 完成，不再需要自写的 NotificationListener。
+        if "ScrollNotification" in main_dart:
+            add("E", "lib/main.dart 又挂回自写滚动监听（Luna 已自动处理）")
         # BackdropFilterLayer 是 framework(rendering.dart) 层类，不在 dart:ui。
         # 且 Flutter 3.50 把构造参数从 {filter:, blendMode:} 改成私有名，
         # 必须统一用「无参构造 + 公开 setter」才跨版本可编译。
@@ -457,8 +464,9 @@ def check_liquid_glass():
         if "GlassSurface(" not in dock:
             add("E", "lib/ui/dock.dart: 底部栏未使用液态玻璃 Surface")
         widgets = open(os.path.join(fr, "lib/ui/widgets.dart"), encoding="utf-8").read()
-        if "GlassCard(color: color" not in widgets:
-            add("E", "lib/ui/widgets.dart: glassCard() 未升级为 GlassCard")
+        # 旧版小写 glassCard() 已完全删除，调用点直接用 Luna 的 GlassCard
+        if "glassCard(" in widgets:
+            add("E", "lib/ui/widgets.dart: 仍残留旧版 glassCard() 实色卡片")
         info.append("液态玻璃 / Rust 结构检查完成")
 
     for wf in ymls:
@@ -551,13 +559,14 @@ def check_ui_and_download_fixes():
     gw = _read(F("lib/ui/glass/glass_widgets.dart",
                  "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
     if gw:
-        if "class GlassRefractionBackdrop extends StatelessWidget" not in gw:
-            add("E", "液态玻璃折射背景未精简为无绘制实现（卡顿/圆形暗斑）")
+        # 旧版全屏折射背景已完全删除（Luna 自己按滚动坐标逐帧同步）
+        if "class GlassRefractionBackdrop" in gw:
+            add("E", "适配层又挂回旧版全屏折射背景（卡顿/圆形暗斑）")
         if "AnimationController" in gw or "for (int i = 0; i < 3; i++)" in gw:
             add("E", "液态玻璃背景又出现全屏动画或漂移液滴")
         for k in ("LiquidGlassBackdrop(", "LiquidGlassCard(",
                   "LiquidGlassCircleButton(", "LunaGlassSwitch(",
-                  "GlassThemeHost", "GlassScrollScope"):
+                  "GlassThemeHost"):
             if k not in gw:
                 add("E", f"液态玻璃适配层未使用 Luna 原版组件 {k}")
         # 只查真正的自写渲染代码（注释里提到 RenderLiquidGlassBackdrop 不算）
@@ -640,6 +649,49 @@ def check_ui_and_download_fixes():
     if fp2 and "clearCompleted" not in fp2:
         add("E", "「已完成」圆环点击后不会自动消失")
     info.append("Luna 源码 / 交互回归检查完成")
+    # ---- 第十轮：完全移除旧版实色 UI / 选集性能 / 续加载 ----
+    gw2 = _read(F("lib/ui/glass/glass_widgets.dart",
+                  "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
+    if gw2:
+        if "fillOpacity: 0.0" not in gw2:
+            add("E", "适配层未锁定 fillOpacity=0（会重新露出实色块）")
+        if "LunaSoftScrollEdges" in gw2 or "GlassRefractionBackdrop" in gw2:
+            add("E", "适配层仍保留旧版滚动叠加层")
+    st2 = _read(F("lib/ui/settings.dart",
+                  "YETVPlusFlutter/lib/ui/settings.dart"))
+    if st2:
+        for k in ("AppBar(", "ChoiceChip", "SwitchListTile",
+                  "c.surface.withOpacity(0.85)"):
+            if k in st2:
+                add("E", f"应用设置仍有旧版实色/普通控件：{k}")
+        if "GlassCard(" not in st2 or "GlassSwitch(" not in st2:
+            add("E", "应用设置卡片/开关未换成 Luna 液态玻璃")
+    for rel in ("lib/ui/mine.dart", "lib/ui/downloads.dart",
+                "lib/ui/login.dart", "lib/ui/admin.dart"):
+        t = _read(F(rel, "YETVPlusFlutter/" + rel))
+        if t and "glassCard(" in t:
+            add("E", f"{rel} 仍在用旧版 glassCard 实色卡片")
+    dt2 = _read(F("lib/ui/detail.dart",
+                  "YETVPlusFlutter/lib/ui/detail.dart"))
+    if dt2:
+        for k in ("_progressFor(", "FutureBuilder<Map<int, double>>",
+                  "RepaintBoundary", "IntrinsicWidth", "right: 0"):
+            if k not in dt2:
+                add("E", f"详情页缺 {k}（批量进度/共享背板/贴合文字/进度横轨）")
+        if dt2.count("GlassCard(") > 3:
+            add("E", "选集区仍有多个独立玻璃层（集数多会卡顿）")
+    pf2 = _read(F("lib/core/prefs.dart",
+                  "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf2 and "allProgress(" not in pf2:
+        add("E", "Prefs 缺批量进度读取（选集每格一次读取会卡）")
+    hm2 = _read(F("lib/ui/home.dart",
+                  "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm2:
+        for k in ("extentAfter", "apiEmpty", "maxScrollExtent > 0",
+                  "state.darkMode"):
+            if k not in hm2:
+                add("E", f"首页缺 {k}（触底误触发/空页误判/深色白字）")
+    info.append("旧版 UI 清除 / 选集性能 / 续加载回归检查完成")
 
 
 check_liquid_glass()

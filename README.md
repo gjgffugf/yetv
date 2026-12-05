@@ -85,6 +85,60 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 完全清除旧版实色 UI（2026-12-05 · 第十轮）
+
+### 为什么滑到顶部会闪出黑块 / 灰白块
+
+两张截图其实是**深色 / 浅色模式**下同一批旧版实色容器：
+
+- `settings.dart` 的 `_card`、`admin.dart` 的 `_card`、`login.dart` 登录卡片，
+  都是自写的 `Container(color: c.surface.withOpacity(0.85~0.88))`；
+- `mine.dart` / `downloads.dart` 调用的旧 `glassCard(color: ...)`，被适配层映射成
+  Luna 的 `LiquidGlassCard.fillOpacity=0.28`，等于又盖了一层实色；
+- 深色模式 `AppColors.surface` 近黑 → 图里的**纯黑块**；浅色模式偏白 → **灰白块**。
+- 加上 `main.dart` 每次滚动调 `LiquidGlassFastMotion.enter()`，Luna 在
+  `_isFastTransitionActive` 时把 `frostStrength` **强制归零**，玻璃退化成均匀半透明
+  色块 → 这就是「滑动时短暂显示之前的那个纯色」。
+- 设置页顶部的黑块来自 Material `AppBar`；Dock 的黑块来自选中胶囊与
+  `accentTint` 的实色染色。
+
+### 本轮做法：只留 Luna 现在的 UI
+
+- **删除** `glassCard()` 旧函数、`GlassRefractionBackdrop`、`GlassScrollScope`、
+  `GlassSettingCard`、自写的 `GlassElasticPress/GlassReveal/GlassPageRoute`，
+  `glass_motion.dart` 变成纯 `export` Luna 源码。
+- **适配层 `glass_widgets.dart` 重写**：所有 `LiquidGlassCard` 的 `fillOpacity`
+  恒为 `0.0`（纯折射）；`color` 参数只用于把选中态的 `focus` / `rimIntensity`
+  调亮，绝不盖实色。
+- **main.dart 移除** `NotificationListener` / `_scrolling` /
+  `LiquidGlassFastMotion.enter-exit`，只保留 `GlassThemeHost` +
+  `LiquidGlassShaderCache.preloadAll()`。滚动坐标同步完全交给 Luna 自带的
+  `Scrollable.maybeOf(context).position` 逐帧 repaint。
+- **所有页面**换成 Luna 玻璃：设置页卡片 / 顶栏 / 刷新率按钮 / 开关、
+  管理页 tab / 开关、登录卡片、搜索历史、我的页、下载页、详情页源切换，
+  以及播放页下载弹层。全项目已无 `ChoiceChip` / `ActionChip` / `AppBar` /
+  `SwitchListTile` / `c.surface.withOpacity(0.8x)` / `glassCard(`。
+- Dock 去掉 `accentTint` 染色，选中胶囊实色降到 0.06。
+
+### 其余修复
+
+| 项 | 改动 |
+|---|---|
+| 向下拉只显示第 1 页就「已加载全部」 | 触底条件原为 `pixels >= maxScrollExtent-120`，内容不足一屏时 `maxScrollExtent=0` 恒成立 → 一次滚动连发 3 次请求、3 次重复页判成到底。改 `maxScrollExtent>0 && extentAfter<=120` + 350ms 节流；且**只有接口返回空列表**才累加空页计数（连续 2 次才到底），返回重复页继续翻（上限 20 页） |
+| 选集页卡顿 | 原来 169 集 = 169 个 `LiquidGlassCard`（169 个 GPU backdrop 层）+ 169 个 FutureBuilder。改成**整块共享 1 个 Luna 玻璃背板** + 轻量格子 + `RepaintBoundary`；`Prefs.allProgress()` 一次遍历批量读进度，整个网格只有 1 个 FutureBuilder。播放页下载弹层同样改共享背板 |
+| 分段行按钮「固定、不跟文字」 | 横向 `ListView` 改 `SingleChildScrollView + Row`，每个按钮 `IntrinsicWidth` + `mainAxisSize.min`，宽度严格贴合文字，整行随页面滚动 |
+| 剧集按钮观看进度 | 顶部横向进度轨 `left:0,right:0`（**宽度填满按钮**），已看部分按 p 着色；按钮内部另按 p 从左填充高度 |
+| 深色模式首页顶部按钮文字 | 深色一律白色，浅色保持原样 |
+| 应用设置顶部黑块 / Dock 黑块 | 见上 |
+
+### 自检
+
+三根 0 错误；新增第十轮回归规则：禁止 `fillOpacity != 0` / 滚动降级层 /
+`glassCard(` / 普通 Chip·AppBar·SwitchListTile，要求 `allProgress`、
+共享背板（`GlassCard(` 出现次数 ≤3）、`extentAfter` + `apiEmpty`、深色白字。
+
+---
+
 ## 完全改用 Luna 源码 UI（2026-12-05 · 第九轮）
 
 ### 为什么滑动会变成第 1 张图那样

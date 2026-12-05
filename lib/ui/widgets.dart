@@ -217,6 +217,3 @@ class CircleLoading extends StatelessWidget {
       );
 }
 
-/// 通用卡片（Luna 液态玻璃晶体）
-Widget glassCard({required Widget child, required Color color, EdgeInsets? padding}) =>
-    GlassCard(color: color, padding: padding, child: child);
