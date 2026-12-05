@@ -66,7 +66,6 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _hideTimer;
   Timer? _saveTimer;
   StreamSubscription? _netSub;
-  bool _seeking = false;
   /// 当前播放倍速；长按临时切到 2.0 倍并在顶部显示
   double _playbackSpeed = 1.0;
   String _speedBanner = '';

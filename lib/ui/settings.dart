@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../core/api.dart';
+import '../core/models.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
@@ -23,9 +24,10 @@ class _SettingsPageState extends State<SettingsPage> {
   final _picker = ImagePicker();
 
   Future<void> _pickBg() async {
+    final st = context.read<AppState>(); // await 前取，避免跨异步用 BuildContext
     final x = await _picker.pickImage(source: ImageSource.gallery);
     if (x != null) {
-      await context.read<AppState>().setBg(x.path, context.read<AppState>().bgDim);
+      await st.setBg(x.path, st.bgDim);
       if (mounted) setState(() {});
     }
   }
@@ -272,7 +274,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             onPressed: () async {
                               await widget.prefs.clearWatchRecords();
                               await widget.prefs.clearProgress();
-                              if (mounted) {
+                              if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
                                       content: Text('已清除全部观看记录')),

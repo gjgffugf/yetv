@@ -692,6 +692,23 @@ def check_ui_and_download_fixes():
             if k not in hm2:
                 add("E", f"首页缺 {k}（触底误触发/空页误判/深色白字）")
     info.append("旧版 UI 清除 / 选集性能 / 续加载回归检查完成")
+    # ---- 第十一轮：CI dart analyze 致命错误防回归 ----
+    for rel, name in (("lib/ui/settings.dart", "应用设置"),):
+        t = _read(F(rel, "YETVPlusFlutter/" + rel))
+        if t and "kThemePresets" in t and "core/models.dart" not in t:
+            add("E", f"{name} 用了 kThemePresets 但缺 import core/models.dart（CI analyze 会 Undefined name）")
+    # 已清理的 5 个 unused import 不许回流
+    for rel, bad_imp in (("lib/core/update.dart", "import 'dart:io';"),
+                         ("lib/ui/splash.dart", "import 'widgets.dart';"),
+                         ("lib/ui/widgets.dart", "import 'theme.dart';"),
+                         ("lib/ui/widgets.dart", "import 'glass/glass_widgets.dart';")):
+        t = _read(F(rel, "YETVPlusFlutter/" + rel))
+        if t and bad_imp in t:
+            add("E", f"{rel} 又出现未使用的 {bad_imp}（analyze warning）")
+    pl3 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl3 and "_seeking" in pl3:
+        add("E", "player.dart 仍有未使用的 _seeking 字段（analyze warning）")
+    info.append("CI analyze 致命错误防回归检查完成")
 
 
 check_liquid_glass()

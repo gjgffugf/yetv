@@ -4,8 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../core/api.dart';
 import '../state/app_state.dart';
-import 'theme.dart';
-import 'glass/glass_widgets.dart';
 
 /// 内置背景：动态扫 assets/bg_1.jpg … bg_20.jpg，一张没有就回退 bg_default.jpg。
 /// pubspec 里声明了整个 assets/ 目录，所以往里丢图即可，不用改代码。

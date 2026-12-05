@@ -85,6 +85,40 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## CI 构建失败修复（2026-12-05 · 第十一轮）
+
+GitHub Actions `Dart 静态分析` 步骤报 `195 issues found` 并失败。
+其中**只有 2 个 error 是致命的**：
+
+```
+error - ui/settings.dart:88:40 - Undefined name 'kThemePresets'
+error - ui/settings.dart:92:41 - Undefined name 'kThemePresets'
+```
+
+根因：第十轮全量重写 `settings.dart` 时漏掉了 `import '../core/models.dart';`
+（`kThemePresets` 定义在那里）。CI 用 `dart analyze lib/ --no-fatal-warnings`，
+warning 与 info 都不致命，所以这两个 `undefined_identifier` 直接让流水线退出。
+
+修复：
+
+| 类别 | 处理 |
+|---|---|
+| 2 个 error | `settings.dart` 补 `import '../core/models.dart';` |
+| 5 个 warning | 删 `core/update.dart` 的 `dart:io`、`ui/player.dart` 未用字段 `_seeking`、`ui/splash.dart` 的 `widgets.dart`、`ui/widgets.dart` 的 `theme.dart` 与 `glass/glass_widgets.dart` |
+| 2 个 info | `_pickBg` 在 await 前取 `AppState`；清除记录后改用 `context.mounted` |
+
+**其余 ~188 条 info 无需处理**：Flutter 3.50 把
+`package:flutter/material.dart` 标为 deprecated（建议 `material_ui`）、
+`withOpacity` 建议 `withValues`、`onHttpClientCreate` 建议 `createHttpClient`、
+`WillPopScope` 等；Luna 源码本身也带同样的 info。它们既不影响
+`dart analyze`（不带 `--fatal-infos`），也不影响 `flutter build apk`，
+且为保持「完全使用 Luna 仓库源码」不改其 import。
+
+自检新增防回归规则：`kThemePresets` 必须有 `core/models.dart`、
+5 个已清理的 unused import 不许回流、`_seeking` 不许回归。
+
+---
+
 ## 完全清除旧版实色 UI（2026-12-05 · 第十轮）
 
 ### 为什么滑到顶部会闪出黑块 / 灰白块

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
-import 'widgets.dart';
 import 'glass/glass_widgets.dart';
 
 /// 启动加载页：依次完成「正在连接服务器」「加载注册配置」，
