@@ -126,7 +126,7 @@ class _SearchPageState extends State<SearchPage> {
                     itemCount: _history.length,
                     separatorBuilder: (_, __) => const SizedBox(width: 6),
                     itemBuilder: (_, i) => GlassCard(
-                      radius: 12,
+                      radius: 16,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 7),
                       onTap: () {

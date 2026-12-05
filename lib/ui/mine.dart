@@ -61,12 +61,9 @@ class _MinePageState extends State<MinePage> {
                     ],
                   ),
                 ),
-                // 深浅模式：只切非彩色，不影响个性化主色
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 320),
-                  transitionBuilder: (w, a) =>
-                      ScaleTransition(scale: a, child: w),
-                  child: GlassIconButton(
+                // 深浅模式：旧版 AnimatedSwitcher 的 TransformLayer 会
+                // 让这颗玻璃按钮的背景留在旧坐标，直接渲染。
+                GlassIconButton(
                     key: ValueKey(st.darkMode),
                     icon: Icon(
                       st.darkMode ? Icons.light_mode : Icons.dark_mode,
@@ -74,7 +71,6 @@ class _MinePageState extends State<MinePage> {
                     ),
                     onPressed: () => st.setDarkMode(!st.darkMode),
                   ),
-                ),
               ],
             ),
           ),

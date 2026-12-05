@@ -16,8 +16,8 @@ class GlassScope extends InheritedWidget {
     required super.child,
     this.brand = const Color(0xFF7C6BFF),
     this.dark = true,
-    this.frost = 0.42,
-    this.rimIntensity = 0.72,
+    this.frost = 0.50,
+    this.rimIntensity = 0.88,
   });
 
   final Color brand;
@@ -155,8 +155,8 @@ class GlassCard extends StatelessWidget {
     Widget card = LiquidGlassCard(
       borderRadius: radius,
       frostStrength: frost ?? GlassScope.of(context).frost,
-      rimIntensity: highlighted ? 0.95 : GlassScope.of(context).rimIntensity,
-      focus: highlighted ? 0.34 : 0.05,
+      rimIntensity: highlighted ? 1.0 : GlassScope.of(context).rimIntensity,
+      focus: highlighted ? 0.42 : 0.16,
       // 关键：绝不再用 fillOpacity 叠实色，否则滚动时会露出纯色块
       fillOpacity: 0.0,
       padding: padding ?? const EdgeInsets.all(14),
@@ -238,7 +238,7 @@ class GlassTextButton extends StatelessWidget {
     return LiquidGlassCard(
       borderRadius: radius,
       frostStrength: 0.24,
-      rimIntensity: 0.72,
+      rimIntensity: 0.90,
       fillOpacity: 0.0,
       padding: padding,
       interactive: onPressed != null,
@@ -277,6 +277,7 @@ class GlassOutlinedButton extends StatelessWidget {
       borderRadius: radius,
       frostStrength: 0.34,
       rimIntensity: 1.0,
+      focus: 0.16,
       fillOpacity: 0.0,
       padding: padding,
       interactive: onPressed != null,

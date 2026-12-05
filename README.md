@@ -85,6 +85,40 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 彻底清除旧图层 + 修复滚动坐标（2026-12-05 · 第十二轮）
+
+### 三个真正的根因
+
+第十轮把实色容器清掉后，玻璃仍然变成**方正色块 / 黑条 / 背景不跟随滚动**，
+原因不在旧 UI，而在**渲染树里还有一堆非 Luna 图层**：
+
+| # | 根因 | 表现 |
+|---|---|---|
+| 1 | `ElasticIn` 用 `Opacity + Transform.scale/translate` 包住几乎每张卡片；且 `TweenAnimationBuilder` 每次 rebuild 都会**重播动画**（tween 每次新建），滚动时图层一直插在树里。`main.dart` 的两处 `AnimatedSwitcher`、`elasticRoute`、`admin/home/detail` 的 `AnimatedSwitcher` 同理 | `OpacityLayer` / `TransformLayer` 把玻璃卡片与 `AppBackground` 隔开，`BackdropFilterLayer` 采不到壁纸 → **纯色方块 / 黑条**（设置页横条、详情页选集黑块） |
+| 2 | Luna 原版 `RenderLiquidGlassBackdrop._resolveShaderFilter` 用 `getTransformTo(null)` 算全局物理坐标。但 Flutter 的 viewport 滚动是**用 paint offset 平移列表项**，不进 transform 链 | 滚动时 shader 里的坐标不变 → **只有文字上滑，按钮背景固定在之前的位置**（数据源 / 1-100 集按钮） |
+| 3 | 选集 `LayoutBuilder` 用 `box.maxWidth` 算列宽，但 `GlassCard` 内部还有 8+8 内边距 | `Wrap` 溢出、每行少一格 → **集数排版错乱** |
+
+### 本轮改动（完全移除旧代码，只剩 Luna 液态玻璃）
+
+- **`ElasticIn` 变为空壳**（`build => child`），移除 `Opacity` / 三个 `Transform` / `TweenAnimationBuilder`。
+- **移除全部旧图层包裹**：`main.dart` 的启动切换与整页 `AnimatedSwitcher`、`elasticRoute` 的 `FadeTransition+ScaleTransition`、`home/admin/mine/detail` 的 `AnimatedSwitcher`（含详情页海报与选集两处）。路由与页面切换直接渲染，渲染树里只剩 Luna 自己的层。
+- **修 Luna 渲染层坐标来源**：`paint` 取 `context.canvas.getTransform()` 并显式叠加本次 `offset`（canvas 变换不含 paint offset，滚动位移只走 offset 参数），得到完整的 local→picture 矩阵后传给 `_resolveShaderFilter`，替换 `getTransformTo(null)`；其余乘 `_dpr` 的换算完全不变。滚动时 `barCenterPx` 随之变化 → filter 与新 `BackdropFilterLayer` 重建 → 玻璃严格贴合文字。
+- **坐标变化时连 `ClipRectLayer` 一起重建**（置 `_clipLayerHandle.layer = null`），避免旧 transform 留在合成树里形成滚动后的黑条。
+- **列宽扣除 16px 内边距**（`cardInset`），`Wrap` 不再溢出。
+- **按钮恢复圆润**：首页栏目 20/18、设置刷新率/搜索历史/管理 tab/详情分段与源切换 16、选集背板 18、格子 12；`GlassScope` 霜化 0.42→0.50、边缘光 0.72→0.88，`GlassCard` 静止 `focus` 0.05→0.16。纯折射（`fillOpacity=0`）不变。
+
+> 注：`shaders/liquid_glass.frag` 与 Luna 仓库的 MD5 仍一致，本轮只改了
+> Dart 渲染层的**坐标来源**，未改 shader，也未改任何自绘玻璃材质。
+
+### 自检
+
+三根 0 错误；新增规则：6 个页面禁止 `AnimatedSwitcher` / `FadeTransition` /
+`ScaleTransition` / `TweenAnimationBuilder` / 裸 `Opacity`；Luna 渲染层必须含
+`canvas.getTransform()`、禁止 `getTransformTo(null)`、必须重建 `ClipRectLayer`；
+选集必须含 `cardInset`。
+
+---
+
 ## CI 构建失败修复（2026-12-05 · 第十一轮）
 
 GitHub Actions `Dart 静态分析` 步骤报 `195 issues found` 并失败。

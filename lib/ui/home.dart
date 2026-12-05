@@ -225,7 +225,7 @@ class _HomePageState extends State<HomePage> {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 5),
                 child: GlassCard(
-                  radius: 14,
+                  radius: 20,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   color: active ? state.brand.withOpacity(0.22) : null,
                   onTap: () => _changeSection(i),
@@ -258,7 +258,7 @@ class _HomePageState extends State<HomePage> {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: GlassCard(
-                  radius: 12,
+                  radius: 18,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   color: active ? state.brand.withOpacity(0.26) : null,
                   onTap: () => _changeTag(i),
@@ -277,11 +277,10 @@ class _HomePageState extends State<HomePage> {
             },
           ),
         ),
-        // 网格（带淡入过渡）
+        // 网格：旧版 AnimatedSwitcher 的 OpacityLayer 会切断玻璃采样，
+        // 直接条件渲染，渲染树里只留 Luna 的层。
         Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
-            child: _loading
+          child: _loading
                 ? Center(child: CircleLoading(text: '正在加载…', color: state.brand))
                 : _error.isNotEmpty && _items.isEmpty
                     ? Center(
@@ -403,7 +402,6 @@ class _HomePageState extends State<HomePage> {
                           ),
                         ],
                       ),
-          ),
         ),
       ],
     );

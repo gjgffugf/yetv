@@ -186,7 +186,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           children: [0, 60, 90, 120, 144].map((hz) {
                             final on = st.refreshRate == hz;
                             return GlassCard(
-                              radius: 12,
+                              radius: 16,
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 7),
                               color: on ? st.brand.withOpacity(0.26) : null,
@@ -299,7 +299,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 统一卡片：Luna 原版 LiquidGlassCard，纯折射无实色底。
   Widget _card(AppColors c, String title, List<Widget> children) => ElasticIn(
         child: GlassCard(
-          radius: kCardRadius,
+          radius: 18,
           padding: const EdgeInsets.all(14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

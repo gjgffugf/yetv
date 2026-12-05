@@ -144,18 +144,9 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
       title: 'YETV PLUS',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(brand: st.brand, dark: st.darkMode),
-      home: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 480),
-        transitionBuilder: (w, a) => FadeTransition(
-          opacity: a,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.95, end: 1.0).animate(
-              CurvedAnimation(parent: a, curve: Curves.easeOutBack),
-            ),
-            child: w,
-          ),
-        ),
-        child: !_ready
+      // 旧版启动/登录切换的 AnimatedSwitcher 会把整个 app 放进
+      // OpacityLayer + TransformLayer，玻璃从此采不到壁纸。直接条件渲染。
+      home: !_ready
             ? const Scaffold(
                 key: ValueKey('boot'),
                 backgroundColor: Color(0xFF0B0B12),
@@ -183,7 +174,6 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
                         prefs: prefs,
                         onLogout: () => setState(() => _loggedIn = false),
                       ),
-      ),
       ),
     );
   }
@@ -272,24 +262,14 @@ class _MainShellState extends State<MainShell> {
           Positioned.fill(child: AppBackground(state: st)),
           SafeArea(
             bottom: false,
-            child: SizedBox.expand(
-              child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 340),
-              transitionBuilder: (w, a) => FadeTransition(
-                opacity: a,
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.97, end: 1.0).animate(
-                    CurvedAnimation(parent: a, curve: Curves.easeOutBack),
-                  ),
-                  child: w,
-                ),
-              ),
-              child: IndexedStack(
-                key: ValueKey(_current),
-                index: _indexOf(_current),
-                children: _pages,
-              ),
-            ),
+            // 旧版整页 AnimatedSwitcher 的 FadeTransition/ScaleTransition 会
+            // push OpacityLayer + TransformLayer，把玻璃卡片与 AppBackground
+            // 隔开，BackdropFilterLayer 采不到壁纸 → 黑块 / 纯色方块。
+            // 直接用 IndexedStack，渲染树里只有 Luna 自己的层。
+            child: IndexedStack(
+              key: ValueKey(_current),
+              index: _indexOf(_current),
+              children: _pages,
             ),
           ),
           // 全局下载圆环：跨页面常驻，全屏播放时自动隐藏

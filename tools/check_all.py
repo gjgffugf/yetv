@@ -709,6 +709,38 @@ def check_ui_and_download_fixes():
     if pl3 and "_seeking" in pl3:
         add("E", "player.dart 仍有未使用的 _seeking 字段（analyze warning）")
     info.append("CI analyze 致命错误防回归检查完成")
+    # ---- 第十二轮：非 Luna 图层 / 滚动坐标 / 选集排版 ----
+    import re as _re
+    def _code(t):
+        return "\n".join(
+            l for l in t.splitlines() if not l.strip().startswith("//"))
+    for rel in ("lib/main.dart", "lib/ui/theme.dart", "lib/ui/home.dart",
+                "lib/ui/mine.dart", "lib/ui/admin.dart",
+                "lib/ui/detail.dart"):
+        t = _read(F(rel, "YETVPlusFlutter/" + rel))
+        if not t:
+            continue
+        code = _code(t)
+        for k in ("AnimatedSwitcher(", "FadeTransition(",
+                  "ScaleTransition(", "TweenAnimationBuilder("):
+            if k in code:
+                add("E", f"{rel} 仍有旧版图层 {k}（切断 Luna BackdropFilter 采样）")
+        if _re.search(r"(?<![.\w])Opacity\(", code):
+            add("E", f"{rel} 仍有裸 Opacity 图层（玻璃会退化成纯色/黑块）")
+    lgs = _read(F("lib/luna/liquid_glass_surface.dart",
+                  "YETVPlusFlutter/lib/luna/liquid_glass_surface.dart"))
+    if lgs:
+        if "context.canvas.getTransform()" not in lgs:
+            add("E", "Luna 渲染层未改用 canvas 变换（滚动时玻璃背景会固定在旧坐标）")
+        if "getTransformTo(null)" in _code(lgs):
+            add("E", "Luna 渲染层仍在用 getTransformTo(null)（不含滚动偏移）")
+        if "_clipLayerHandle.layer = null;" not in lgs:
+            add("E", "坐标变化未重建 ClipRectLayer（滚动后会残留黑条）")
+    dt3 = _read(F("lib/ui/detail.dart",
+                  "YETVPlusFlutter/lib/ui/detail.dart"))
+    if dt3 and "cardInset" not in dt3:
+        add("E", "选集列宽未扣除 GlassCard 内边距（集数排版会错乱）")
+    info.append("非 Luna 图层 / 滚动坐标 / 选集排版回归检查完成")
 
 
 check_liquid_glass()

@@ -102,7 +102,7 @@ class _AdminPageState extends State<AdminPage> {
             itemCount: _tabs.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (_, i) => GlassCard(
-              radius: 12,
+              radius: 16,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               color: i == _tab ? st.brand.withOpacity(0.26) : null,
               onTap: () => setState(() => _tab = i),
@@ -118,20 +118,10 @@ class _AdminPageState extends State<AdminPage> {
         Expanded(
           child: _loading
               ? Center(child: CircleLoading(text: '正在读取配置…', color: st.brand))
-              : AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 280),
-                  transitionBuilder: (w, a) => SlideTransition(
-                    position: Tween<Offset>(
-                            begin: const Offset(0.12, 0), end: Offset.zero)
-                        .animate(CurvedAnimation(
-                            parent: a, curve: Curves.easeOutBack)),
-                    child: FadeTransition(opacity: a, child: w),
-                  ),
-                  child: SingleChildScrollView(
-                    key: ValueKey(_tab),
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-                    child: _buildTab(st, c),
-                  ),
+              : SingleChildScrollView(
+                  key: ValueKey(_tab),
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+                  child: _buildTab(st, c),
                 ),
         ),
         if (_tip.isNotEmpty)

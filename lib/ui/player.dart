@@ -371,7 +371,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: GlassCard(
-                    radius: 14,
+                    radius: 18,
                     padding: const EdgeInsets.all(8),
                     child: GridView.builder(
                       padding: EdgeInsets.zero,

@@ -58,25 +58,21 @@ PageRouteBuilder<T> elasticRoute<T>(Widget page, {Duration duration = const Dura
     transitionDuration: duration,
     reverseTransitionDuration: const Duration(milliseconds: 260),
     pageBuilder: (_, __, ___) => page,
-    transitionsBuilder: (_, anim, __, child) {
-      final curved = CurvedAnimation(
-        parent: anim,
-        curve: Curves.easeOutBack, // 轻微过冲 = 弹性
-        reverseCurve: Curves.easeIn,
-      );
-      return FadeTransition(
-        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          alignment: Alignment.center,
-          child: child,
-        ),
-      );
-    },
+    // 旧版 FadeTransition + ScaleTransition 会 push OpacityLayer /
+    // TransformLayer，把整页玻璃卡片与 AppBackground 隔开，详情页的
+    // BackdropFilterLayer 采不到壁纸 → 黑块 / 纯色方块，且按钮背景错位。
+    // 现在直接返回 child，路由树里不引入任何非 Luna 图层。
+    transitionsBuilder: (_, __, ___, child) => child,
   );
 }
 
-/// 弹性出现的小组件包装：列表项、弹窗、按钮都可用
+/// 旧版入场动画已完全移除。
+///
+/// 原因：ElasticIn 内部的 Opacity + Transform.scale/translate 会给整棵子树
+/// push OpacityLayer 与 TransformLayer。Luna 的 BackdropFilterLayer 因此
+/// 采不到 AppBackground，玻璃卡片退化成纯色/黑块；且 TweenAnimationBuilder
+/// 每次 rebuild 都会重播动画，滚动时持续插在渲染树里，玻璃背景还会固定在
+/// 旧坐标（只有文字跟着滚）。现在直接返回 child，渲染树里只剩 Luna 自己的层。
 class ElasticIn extends StatelessWidget {
   final Widget child;
   final int delayMs;
@@ -89,24 +85,7 @@ class ElasticIn extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: 520 + delayMs),
-      curve: Curves.elasticOut,
-      builder: (_, v, child) => Opacity(
-        opacity: v.clamp(0.0, 1.0),
-        child: Transform.scale(
-          scale: beginScale + (1 - beginScale) * v.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(0, (1 - v.clamp(0.0, 1.0)) * 18),
-            child: child,
-          ),
-        ),
-      ),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => child;
 }
 
 /// 统一的圆角与间距

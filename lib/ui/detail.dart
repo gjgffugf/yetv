@@ -157,7 +157,7 @@ class _DetailPageState extends State<DetailPage> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: Colors.white.withOpacity(seen ? 0.13 : 0.09),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: seen
                   ? st.brand.withOpacity(0.85)
@@ -166,7 +166,7 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(12),
             child: Stack(children: [
               // 已看比例：从左侧填满按钮高度
               if (seen && p < 1)
@@ -214,7 +214,7 @@ class _DetailPageState extends State<DetailPage> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: Colors.white.withOpacity(0.05),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(12),
             border:
                 Border.all(color: Colors.white.withOpacity(0.08)),
           ),
@@ -291,10 +291,8 @@ class _DetailPageState extends State<DetailPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // 海报 + 简介（切源有过渡）
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          child: Row(
+                        // 海报 + 简介：不加淡入图层，避免切断玻璃采样
+                        Row(
                             key: ValueKey('poster:$_variant'),
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -340,7 +338,6 @@ class _DetailPageState extends State<DetailPage> {
                               ),
                             ],
                           ),
-                        ),
                         const SizedBox(height: 14),
 
                         // 源切换条
@@ -355,7 +352,7 @@ class _DetailPageState extends State<DetailPage> {
                                 final v = _variants[i];
                                 final active = i == _variant;
                                 return GlassCard(
-                                  radius: 10,
+                                  radius: 16,
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 12, vertical: 8),
                                   color: active
@@ -397,7 +394,7 @@ class _DetailPageState extends State<DetailPage> {
                                               padding: const EdgeInsets.only(
                                                   right: 6),
                                               child: GlassCard(
-                                                radius: 12,
+                                                radius: 16,
                                                 padding: const EdgeInsets
                                                     .symmetric(
                                                         horizontal: 12,
@@ -449,9 +446,7 @@ class _DetailPageState extends State<DetailPage> {
                         // 选集网格：整块只用一个 Luna 玻璃背板（1 个 GPU 滤镜层），
                         // 格子是轻量绘制；进度一次性批量读取，不再每格一个
                         // FutureBuilder。集数再多也不会堆上百个液态玻璃效果。
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 200),
-                          child: _loading || _switching
+                        _loading || _switching
                               ? SizedBox(
                                   height: 180,
                                   child: Center(
@@ -477,20 +472,27 @@ class _DetailPageState extends State<DetailPage> {
                                             builder: (ctx, box) {
                                           // 按可用宽度算列数，最后一排补齐，
                                           // 右侧不再留一缺列。
+                                          // GlassCard 内部还有 8+8 内边距，
+                                          // 必须扣除后再算列宽，否则 Wrap 会
+                                          // 溢出、每行少一格（集数排版错乱）。
                                           const spacing = 8.0;
-                                          final cols = ((box.maxWidth +
-                                                      spacing) /
+                                          const cardInset = 16.0;
+                                          final usable = (box.maxWidth -
+                                                  cardInset)
+                                              .clamp(1.0, double.infinity)
+                                              .toDouble();
+                                          final cols = ((usable + spacing) /
                                                   (52 + spacing))
                                               .floor()
                                               .clamp(1, 12);
-                                          final itemW = (box.maxWidth -
+                                          final itemW = (usable -
                                                   (cols - 1) * spacing) /
                                               cols;
                                           final pad = (cols -
                                                   indices.length % cols) %
                                               cols;
                                           return GlassCard(
-                                            radius: 14,
+                                            radius: 18,
                                             padding: const EdgeInsets.all(8),
                                             child: RepaintBoundary(
                                               child: Wrap(
@@ -514,7 +516,6 @@ class _DetailPageState extends State<DetailPage> {
                                         });
                                       },
                                     ),
-                        ),
                         const SizedBox(height: 30),
                       ],
                     ),
