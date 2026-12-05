@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import 'glass/glass_widgets.dart';
+import 'glass/gradient_frost.dart';
 
 class DockTab {
   final String route;
@@ -140,10 +141,10 @@ class _GlassDockState extends State<GlassDock> {
         padding: EdgeInsets.fromLTRB(12, 0, 12, 12 + bottomPad),
         child: SizedBox(
           height: 64,
-          child: GlassSurface(
+          // Dock 背景：透出壁纸与影视网格，越往下越模糊（不是黑底）。
+          child: GradientFrost(
             radius: 22,
-            frost: 0.52,
-            rimIntensity: 0.95,
+            dark: GlassScope.of(context).dark,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(22),
               child: AnimatedBuilder(

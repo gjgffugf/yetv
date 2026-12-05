@@ -4,6 +4,31 @@ import 'package:dio/io.dart';
 import 'prefs.dart';
 import 'models.dart';
 
+/// 数据源自检结果（一条 = 一次请求）。UI 按 label+start 归并展示。
+class DoubanProbe {
+  final String label;
+  final String base;
+  final int start;
+  final int code;
+  final int count;
+  final String firstId;
+  final int ms;
+  final String error;
+
+  const DoubanProbe({
+    required this.label,
+    required this.base,
+    required this.start,
+    required this.code,
+    required this.count,
+    required this.firstId,
+    required this.ms,
+    this.error = '',
+  });
+
+  bool get ok => code >= 200 && code < 300 && count > 0;
+}
+
 /// 对应 Kotlin 版 ApiClient + Repo。
 /// 只请求站点 /api/*，不加载任何网页。
 class Api {
@@ -16,6 +41,9 @@ class Api {
 
   static const _ua =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
+  // 豆瓣 rexxar 移动端接口要求 Referer 来自 douban.com，否则 400
+  static const _doubanUa =
+      'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
 
   Api(this.prefs) {
     _dio = Dio(BaseOptions(
@@ -282,17 +310,281 @@ class Api {
     return DetailInfo(item: v);
   }
 
+  /// 网页端同款豆瓣 CDN 直连：`recent_hot` 榜单，start/limit 真分页。
+  ///
+  /// 上游响应结构与站点 /api/douban 不同：
+  ///   { total, items: [ {id, title, card_subtitle, pic:{large,normal},
+  ///                       rating:{value}} ] }
+  /// 这里统一转成 App 内部的 DoubanItem。
+  Future<List<DoubanItem>> _doubanViaProxy(String type, String tag,
+      {required int limit, required int start}) async {
+    final String base = (await prefs.doubanProxyBase).replaceAll(
+        RegExp(r'/+$'), '');
+    final String kind = type == 'tv' ? 'tv' : 'movie';
+    final (String category, String region) = _proxyParams(kind, tag);
+    final String url = '$base/rexxar/api/v2/subject/recent_hot/$kind'
+        '?start=$start&limit=$limit'
+        '&category=${Uri.encodeComponent(category)}'
+        '&type=${Uri.encodeComponent(region)}';
+    final resp = await _dio.get(
+      url,
+      options: Options(headers: <String, String>{
+        'User-Agent': _doubanUa,
+        'Accept': 'application/json, text/plain, */*',
+        'Referer': 'https://m.douban.com/',
+      }),
+    );
+    if (resp.statusCode == null ||
+        resp.statusCode! < 200 ||
+        resp.statusCode! >= 300) {
+      return <DoubanItem>[];
+    }
+    final dynamic j = jsonDecode('${resp.data}');
+    if (j is! Map) return <DoubanItem>[];
+    final dynamic rawItems = j['items'];
+    if (rawItems is! List) return <DoubanItem>[];
+    final List<DoubanItem> out = <DoubanItem>[];
+    for (final dynamic e in rawItems) {
+      if (e is! Map) continue;
+      final Map<String, dynamic> m = Map<String, dynamic>.from(e);
+      final dynamic picRaw = m['pic'];
+      final Map<String, dynamic> pic = picRaw is Map
+          ? Map<String, dynamic>.from(picRaw)
+          : <String, dynamic>{};
+      final dynamic ratingRaw = m['rating'];
+      final Map<String, dynamic> rating = ratingRaw is Map
+          ? Map<String, dynamic>.from(ratingRaw)
+          : <String, dynamic>{};
+      final dynamic v = rating['value'];
+      final String rate = v is num
+          ? v.toDouble().toStringAsFixed(1)
+          : (v == null ? '' : '$v');
+      final String sub = '${m['card_subtitle'] ?? ''}';
+      final String year = RegExp(r'(\d{4})').firstMatch(sub)?.group(1) ?? '';
+      final String id = '${m['id'] ?? ''}';
+      if (id.isEmpty) continue;
+      out.add(DoubanItem(
+        id: id,
+        title: '${m['title'] ?? ''}',
+        poster: '${pic['normal'] ?? pic['large'] ?? ''}',
+        rate: rate,
+        year: year,
+      ));
+    }
+    return out;
+  }
+
+  /// App 的中文子栏目 → rexxar 的 (category, type)。
+  ///
+  /// 电影：category 是榜单名（热门/最新/豆瓣高分/冷门佳片），
+  ///       type 是地区（全部/华语/欧美/韩国/日本）—— 与用户抓包一致。
+  /// 剧集：category=tv/show，type 是细分类型（tv / tv_domestic /
+  ///       tv_animation / tv_documentary / show 等）。
+  /// 不认识的组合返回基准值；上游若返回空会自动回退 /api/douban，
+  /// 所以不会把错榜单塞给用户。
+  (String, String) _proxyParams(String kind, String tag) {
+    if (kind == 'movie') {
+      const Set<String> cats = <String>{
+        '热门', '最新', '豆瓣高分', '冷门佳片',
+      };
+      const Map<String, String> alias = <String, String>{
+        '经典': '豆瓣高分',
+        '高分': '豆瓣高分',
+        '豆瓣高分': '豆瓣高分',
+      };
+      if (cats.contains(tag)) return (tag, '全部');
+      if (alias.containsKey(tag)) return (alias[tag]!, '全部');
+      const Set<String> regions = <String>{'华语', '欧美', '韩国', '日本'};
+      if (regions.contains(tag)) return ('热门', tag);
+      return ('热门', '全部');
+    }
+    if (tag == '综艺' || tag == '脱口秀') {
+      return ('show', tag == '脱口秀' ? 'show_domestic' : 'show');
+    }
+    const Map<String, String> tvRegions = <String, String>{
+      '美剧': 'tv_american',
+      '英剧': 'tv_english',
+      '日剧': 'tv_japanese',
+      '韩剧': 'tv_korean',
+      '国产剧': 'tv_domestic',
+      '日本动画': 'tv_animation',
+      '国产动画': 'tv_animation',
+      '动画': 'tv_animation',
+      '纪录片': 'tv_documentary',
+      '人文': 'tv_documentary',
+    };
+    final String? r = tvRegions[tag];
+    if (r != null) return ('tv', r);
+    return ('tv', 'tv');
+  }
+
+  /// 数据源自检：不再靠用户抓包，App 自己把结果吐出来。
+  ///
+  /// 对每个候选分别请求 start=0 / start=25，比较首条 id：
+  ///   ✅ 分页生效 = 两次都 200、都有数据、首条 id 不同
+  ///   ⚠️ 可达但不分页 = 两次都 200 但首条 id 相同（服务端忽略 start）
+  ///   ❌ 不可达 = 403 / 超时 / 解析失败
+  ///
+  /// 最后一项固定测站点 /api/douban（page_start=0 vs 25），用来向用户
+  /// 证明「服务端忽略所有分页参数」是服务端行为，不是 App 猜错参数名。
+  Future<List<DoubanProbe>> probeDouban() async {
+    final String custom =
+        (await prefs.doubanProxyBase).replaceAll(RegExp(r'/+$'), '');
+    final List<String> hosts = <String>{
+      Prefs.defaultDoubanProxy,
+      'https://m.douban.cmliussss.com',
+      'https://m.douban.com',
+      if (custom.isNotEmpty) custom,
+    }.toList();
+    final List<DoubanProbe> out = <DoubanProbe>[];
+    for (final String base in hosts) {
+      out.add(await _probeOne(base, 0));
+      out.add(await _probeOne(base, 25));
+      // 合并成一行展示由 UI 层按 label 归并；这里保留两条便于复制
+    }
+    // 站点 /api/douban 对照
+    for (final int start in <int>[0, 25]) {
+      final Stopwatch sw = Stopwatch()..start();
+      int code = 0;
+      int count = 0;
+      String first = '';
+      try {
+        final resp = await _dio.get(
+          await _url('/api/douban'),
+          queryParameters: <String, String>{
+            'type': 'movie',
+            'tag': '热门',
+            'page_start': '$start',
+            'page_limit': '25',
+            'start': '$start',
+            'page_size': '25',
+          },
+          options: Options(
+            headers: await _headers(),
+            receiveTimeout: const Duration(seconds: 8),
+            sendTimeout: const Duration(seconds: 8),
+          ),
+        );
+        code = resp.statusCode ?? 0;
+        final dynamic j = jsonDecode('${resp.data}');
+        if (j is Map) {
+          final dynamic arr = j['list'] ?? j['List'] ?? j['results'];
+          if (arr is List) {
+            count = arr.length;
+            if (arr.isNotEmpty && arr.first is Map) {
+              first = '${arr.first['id'] ?? arr.first['Id'] ?? ''}';
+            }
+          }
+        }
+      } catch (_) {}
+      sw.stop();
+      out.add(DoubanProbe(
+        label: '站点 /api/douban',
+        base: await prefs.baseUrl,
+        start: start,
+        code: code,
+        count: count,
+        firstId: first,
+        ms: sw.elapsedMilliseconds,
+      ));
+    }
+    return out;
+  }
+
+  Future<DoubanProbe> _probeOne(String base, int start) async {
+    final String url = '$base/rexxar/api/v2/subject/recent_hot/movie'
+        '?start=$start&limit=25'
+        '&category=${Uri.encodeComponent('热门')}'
+        '&type=${Uri.encodeComponent('全部')}';
+    final Stopwatch sw = Stopwatch()..start();
+    int code = 0;
+    int count = 0;
+    String first = '';
+    String err = '';
+    try {
+      final resp = await _dio.get(
+        url,
+        options: Options(
+          headers: <String, String>{
+            'User-Agent': _doubanUa,
+            'Accept': 'application/json, text/plain, */*',
+            'Referer': 'https://m.douban.com/',
+          },
+          receiveTimeout: const Duration(seconds: 8),
+          sendTimeout: const Duration(seconds: 8),
+        ),
+      );
+      code = resp.statusCode ?? 0;
+      if (code >= 200 && code < 300) {
+        final dynamic j = jsonDecode('${resp.data}');
+        if (j is Map && j['items'] is List) {
+          final List<dynamic> arr = j['items'] as List<dynamic>;
+          count = arr.length;
+          if (arr.isNotEmpty && arr.first is Map) {
+            first = '${(arr.first as Map)['id'] ?? ''}';
+          }
+        }
+      } else {
+        err = '${resp.data}'.replaceAll('\n', ' ');
+        if (err.length > 90) err = err.substring(0, 90);
+      }
+    } catch (e) {
+      err = '$e'.replaceAll('\n', ' ');
+      if (err.length > 90) err = err.substring(0, 90);
+    }
+    sw.stop();
+    return DoubanProbe(
+      label: Uri.tryParse(base)?.host ?? base,
+      base: base,
+      start: start,
+      code: code,
+      count: count,
+      firstId: first,
+      ms: sw.elapsedMilliseconds,
+      error: err,
+    );
+  }
+
   Future<List<DoubanItem>> douban(String type, String tag,
       {int limit = 24, int start = 0}) async {
+    // 实测结论：站点 /api/douban 忽略 start 与 page，永远回同一页；
+    // 而网页端分页正常，是因为它根本没走这个接口 —— MoonTVPlus 在配置了
+    // NEXT_PUBLIC_DOUBAN_PROXY_TYPE=cmliussss-cdn-* 时，浏览器直接请求
+    //   m.douban.cmliussss.net/rexxar/api/v2/subject/recent_hot/{movie|tv}
+    //   ?start=N&limit=N&category=热门&type=全部
+    // start/limit 天然生效。App 默认也直连这个代理；返回空或失败时自动
+    // 回退站点 /api/douban，不会白屏。
+    if (await prefs.doubanProxyEnabled) {
+      try {
+        final direct = await _doubanViaProxy(type, tag,
+            limit: limit, start: start);
+        if (direct.isNotEmpty) return direct;
+      } catch (_) {
+        // 代理不可用 → 回退站点接口
+      }
+    }
+
+    // 回退路径：把常见分页参数名全带上。
+    // MoonTV 原版 route.ts 构造上游 URL 时用的是
+    //   movie.douban.com/j/search_subjects?...&page_limit=N&page_start=N
+    // 所以服务端很可能只读 `page_start` / `page_limit`，用户实测的
+    // `start` / `page` 自然被忽略。多带几组不改变语义，命中哪组由
+    // 服务端决定。
     final j = await get('/api/douban', params: {
       'type': type,
       'tag': tag,
       'page_size': '$limit',
+      'page_limit': '$limit',
+      'limit': '$limit',
       'start': '$start',
+      'page_start': '$start',
+      'page': '${start ~/ (limit <= 0 ? 1 : limit) + 1}',
     });
     if (j is! Map) return [];
     final m = Map<String, dynamic>.from(j);
-    // code 非 0 且 message 含失败字样视为空
+    // 站点实测返回 {"code":200,"message":"获取成功","list":[...]}：
+    // 200 是它自己的成功码（不是 HTTP 状态码），别误判成失败。
+    // 只有 code 非 0 且 message 明确含失败字样时才当作空。
     final code = _i(m, ['code', 'Code']);
     final msg = _s(m, ['message', 'Message']);
     if (code != 0 && (msg.contains('失败') || msg.toLowerCase().contains('fail'))) {

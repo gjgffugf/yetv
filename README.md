@@ -85,6 +85,392 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 服务端分页最终实测 / 免抓包自检（2026-12-05 · 第十七轮）
+
+### 一、用户实测结论：服务端忽略**全部**分页参数
+
+```
+/api/douban?type=movie&tag=热门&page_start=25&page_limit=25
+```
+返回的仍是 `36847425 / 37168181 / 37296243 …` 那一批，与 `start=24`、
+`page=2`、不带参数**完全一致**。至此四组参数（start / page /
+page_start / page_limit）全部实测无效 —— 不是参数名猜错，是
+`/api/douban` 路由压根没把分页透传上游，或者直接回了一份缓存快照。
+
+**结论：别再在这个接口上试参数了**，App 侧该做的已经做完，剩下只能
+改服务端或换数据源。
+
+### 二、"只抓到上一版的链接、没有新的" 怎么理解
+
+你之前抓到的那两条 **就是两页**：
+
+```
+start=0  → 第 1 页
+start=25 → 第 2 页
+```
+
+`start` 从 0 变 25 就是翻页动作，不需要出现"第三条新链接"。
+网页端继续滚却没再发请求，常见三个原因（都属正常）：
+
+1. 客户端有内存 TTL 缓存（MoonTVPlus `douban.client.ts` 榜单缓存
+   30 分钟 + 合并相同并发请求），滚回已取过的页不会重复请求
+2. 只滚了两屏，还没到触发下一次 `start=50` 的阈值
+3. DevTools 的 Preserve log / Fetch 过滤没开，XHR 被刷掉了
+
+所以「没有新链接」不等于「网页端也不分页」——两条不同 start 的 URL
+已经是分页生效的直接证据。
+
+### 三、我这边的验证受限（如实说明）
+
+沙盒尝试直连 4 个域名（`.net` / `.com` / `m.douban.com` 官方 /
+`movie.douban.cmliussss.net`），**全部返回同一个 JSON**：
+
+```json
+{"title":"Request denied","status":403,
+ "detail":"No policy rule matched the request",
+ "reason":"policy_default_denied"}
+```
+
+连豆瓣官方域名都是同样格式 ⇒ 这是**沙盒出口的统一策略拦截**，不是
+源站/CDN 拒绝，也不能推断你手机网络下代理不可达。所以我无法替你
+确认代理可用性，改为让 App 自己把结果吐出来。
+
+### 四、新增「一键检测数据源」——不用再抓包
+
+设置 → **豆瓣数据源** → 「一键检测数据源（不用抓包）」：
+
+- 逐个测 4 个候选（腾讯 CDN / 阿里 CDN / 豆瓣源站 / 你自定义的代理），
+  每个分别请求 `start=0` 和 `start=25`
+- 再加一组**站点 /api/douban 对照**（`page_start=0` vs `25`），用来
+  再次确认服务端行为
+- 每条显示：HTTP 码、返回条数、**首条 id**、耗时
+- 自动判定：
+  - ✅ 分页生效（两次都 200、都有数据、首条 id 不同）
+  - ⚠️ 可达但两页相同（服务端忽略 start）
+  - ❌ 不可达（403 / 超时 / 解析失败）
+- 「复制结果」直接粘贴发我；「套用 xxx」把分页生效的代理一键写入
+
+**请装新包后做这一件事**：设置 → 豆瓣数据源 → 一键检测 → 复制结果发我。
+这就替代了抓包，我能据此把代理地址、category/type 映射写死。
+
+### 五、代理全不可达时也不会白屏
+
+`Api.douban()` 直连返回空/异常会自动回退站点 `/api/douban`；此时
+`_pagingUnsupported` 置位，上拉改走**跨全部大栏目的补量池**（本轮从
+"仅当前栏目其余 tag"扩展到所有大栏目的几十个子标签），每次拉一个
+不同榜单合并去重。不是假分页，都是真实的另一批影视；池轮完才显示
+「已加载全部」。
+
+诊断信息（首页底部「复制诊断信息」）本轮补上：
+「服务端分页: 不支持（四组参数均返回同一页，已实测）」、
+「数据源: 直连豆瓣 CDN 代理 / 站点 /api/douban」、
+「补量: 已尝试 N 个来源 / 池 N 项」。
+
+### 六、如果只想改服务端
+
+`/api/douban` 的 handler 里读取 `page_start`（或 `start`）并透传上游；
+若上游结果整体缓存，至少对缓存数组做
+`slice(pageStart, pageStart + pageSize)` 再返回。当前实现直接回整份
+快照，任何参数都不起作用。
+
+### 七、自检
+
+三根 0 错误。新增规则：`probeDouban` / `DoubanProbe` /
+设置页「一键检测数据源」/ 站点对照组 / `_poolItems` / `_SourceItem`
+必须存在。
+
+沙盒无 Flutter SDK，未实机编译；Kotlin 原版本轮未动。
+
+---
+
+## 网页端抓包结论 / 豆瓣直连代理 / Cloudflare 部署报错（2026-12-05 · 第十六轮）
+
+### 一、先拍板：用代理，别改 `/api/douban` 的参数
+
+用户抓到网页端两条真实请求：
+
+```
+https://m.douban.cmliussss.net/rexxar/api/v2/subject/recent_hot/movie
+  ?start=0&limit=25&category=%E7%83%AD%E9%97%A8&type=%E5%85%A8%E9%83%A8
+https://m.douban.cmliussss.net/rexxar/api/v2/subject/recent_hot/movie
+  ?start=25&limit=25&category=%E7%83%AD%E9%97%A8&type=%E5%85%A8%E9%83%A8
+```
+
+**这说明网页端根本没走 `/api/douban`。** MoonTVPlus 有环境变量
+`NEXT_PUBLIC_DOUBAN_PROXY_TYPE`（`direct` / `cors-proxy-zwei` /
+`cmliussss-cdn-tencent` / `cmliussss-cdn-ali` / `custom`）。设为
+`cmliussss-cdn-*` 时，`douban.client.ts` 的 `shouldUseDoubanClient()`
+返回 true，浏览器**直连豆瓣 CDN 代理**，URL 自带 `start` + `limit`，
+分页天然生效；只有没配代理时才走服务端 `/api/douban/categories`。
+
+所以「首页只有第一版」是服务端路由丢参数，**改 App 请求 `/api/douban`
+的 `start`/`page` 没用**。用户的直觉「用代理的好」是对的。
+
+### 二、还有一个更省事的可能：参数名不对
+
+MoonTV 原版 `src/app/api/douban/route.ts` 构造上游 URL 用的是：
+
+```
+https://movie.douban.com/j/search_subjects
+  ?type={type}&tag={tag}&sort=recommend&page_limit={pageSize}&page_start={pageStart}
+```
+
+服务端很可能只读 **`page_start` / `page_limit`**。用户实测的
+`start=24` 与 `page=2` 都无效，未必是「完全忽略分页」，也可能只是
+**参数名压根对不上**。请优先验证这一条：
+
+```
+{服务器}/api/douban?type=movie&tag=热门&page_start=25&page_limit=25
+```
+对比 `page_start=0`。若两次不同 → 服务端本来就能分页，只需改参数名，
+连第三方代理都不用。
+
+App 回退路径已同时带上 `start` / `page_start` / `page` /
+`page_size` / `page_limit` / `limit` 六组参数，命中哪组由服务端决定。
+
+### 三、App 已改为默认直连豆瓣 CDN 代理
+
+`Api.douban()` 现在：
+
+1. 默认请求 `https://m.douban.cmliussss.net/rexxar/api/v2/subject/`
+   `recent_hot/{movie|tv}?start=N&limit=N&category=…&type=…`
+   - 头带 `Referer: https://m.douban.com/` + 移动端 UA（rexxar 要求）
+   - 响应 `{total, items:[{id,title,card_subtitle,pic:{normal,large},rating:{value}}]}`
+     → 转成 App 的 `DoubanItem`（`rate` 取 `rating.value`，`year` 从
+     `card_subtitle` 正则取 4 位年份）
+2. 返回空 / 异常 → **自动回退站点 `/api/douban`**，不会白屏
+3. 设置页「豆瓣数据源」可关闭直连、也可换代理地址
+4. `_pageSize` 24 → **25**，与抓包的 `limit=25` 对齐，start 步进一致
+
+中文子栏目映射（不确定项上游返回空会自动回退，不会塞错榜单）：
+
+| App 子栏目 | category | type |
+|---|---|---|
+| 热门 / 最新 / 豆瓣高分 / 冷门佳片 | 同名 | 全部 |
+| 经典 / 高分 | 豆瓣高分 | 全部 |
+| 华语 / 欧美 / 韩国 / 日本 | 热门 | 同名 |
+| 综艺 / 脱口秀 | show | show / show_domestic |
+| 美剧 / 英剧 / 日剧 / 韩剧 / 动画 / 纪录片 | tv | tv_american / tv_english / tv_japanese / tv_korean / tv_animation / tv_documentary |
+
+### 四、请帮忙抓这 5 条信息（发我即可把映射表写死）
+
+1. **最关键**：`/api/douban?type=movie&tag=热门&page_start=0&page_limit=25`
+   与 `page_start=25` 的返回是否不同（判断参数名问题）
+2. 网页端切到「电视剧」大栏目时 Network 里的完整 rexxar URL
+3. 切到「动漫」「综艺」「纪录片」大栏目时的完整 URL
+4. 切到「最新」「豆瓣高分」子栏目时的完整 URL（确认 category 值）
+5. 站点环境变量 `NEXT_PUBLIC_DOUBAN_PROXY_TYPE` 的值
+
+### 五、Cloudflare 部署报错（截图）
+
+日志末段：
+
+```
+19:13:11.261 Success: Build command completed
+19:13:11.801 Executing user deploy command: npx wrangler deploy
+19:13:16.952 sh: 1: wrangler: not found
+19:13:16.981 Failed: error occurred while running deploy command
+```
+
+**构建本身是成功的**，挂在 deploy 阶段，两个原因叠加：
+
+1. `wrangler` 没装进项目依赖。Cloudflare 官方要求把 Wrangler 装到
+   项目本地（`npm i -D wrangler@latest`），`npx` 在 CI 容器里临时拉取
+   常因缓存/网络失败，就报 `sh: 1: wrangler: not found`。
+2. 更根本：日志里出现 `deploy command` 字段 ⇒ 这是 **Workers 项目**
+   （新版「Import a repository」默认建 Workers，不是 Pages）。而构建输出
+   是标准 `next build`（First Load JS、Middleware、`(Dynamic)
+   server-rendered on demand`），**不是 Worker bundle**。就算装上
+   wrangler，`wrangler deploy` 也会因为找不到 `main` 入口继续失败。
+
+**只装 wrangler 只能过第一关**，必须二选一：
+
+**方案 A：改用 Pages（推荐，MoonTVPlus 最省事）**
+- 删掉当前 Workers 项目，新建 **Pages** 项目连同一仓库
+  （Pages 没有 deploy command 字段，Cloudflare 自己上传产物）
+- Build command：`npx @cloudflare/next-on-pages@1`
+- Build output directory：`.vercel/output/static`
+- 环境变量 `NODE_VERSION=20`；兼容性标志加 `nodejs_compat`
+- `wrangler.toml`（可选）：
+  ```toml
+  name = "moontv-plus"
+  compatibility_date = "2025-07-01"
+  pages_build_output_dir = ".vercel/output/static"
+  ```
+- **不要填 deploy command**
+
+**方案 B：保持 Workers + OpenNext**
+```bash
+npm i -D @opennextjs/cloudflare wrangler@latest
+```
+```toml
+name = "moontv-plus"
+main = ".open-next/worker.js"
+compatibility_date = "2025-07-01"
+compatibility_flags = ["nodejs_compat"]
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+```
+- Build command：`npx opennextjs-cloudflare`
+- Deploy command：`npx wrangler deploy`
+- 提交 `package.json` + `package-lock.json`，确保 wrangler 被安装
+
+**不要**把 `npx wrangler pages deploy` 写进 Workers 项目的 deploy command
+（会对 `/pages/projects/...` 报 code 10000 认证错误）。
+
+另：`postbuild` 里那句 `echo 'Build completed - sitemap generation disabled'`
+是绕开 sitemap 生成的，与本次失败无关，可保留。
+
+### 六、自检
+
+三根 0 错误。新增规则：直连代理默认开启、`_doubanViaProxy` /
+`_proxyParams` / `Referer` / `items` 解析 / 自动回退 / 设置页开关 /
+`page_start`+`page_limit` 兼容参数必须存在。
+
+沙盒无 Flutter SDK，未实机编译。Kotlin 原版本轮未动。
+
+---
+
+## 分页实测结论与兜底（2026-12-05 · 第十五轮补）
+
+### 用户实测
+
+浏览器直接请求 `/api/douban`，分别改 `start=24` 与 `page=2`，**两次返回
+完全相同的约 20 条**（`36847425` / `37168181` / `37296243` … `37446297`）。
+响应为：
+
+```json
+{"code":200,"message":"获取成功","list":[...]}
+```
+
+`code: 200` 是站点自己的成功码，**不是 HTTP 错误码**，App 的解析逻辑
+（`code != 0 && message 含失败字样` 才返回空）能正常读出 `list`，所以
+「首页只有第一版」**不是 App 解析或分页代码的 bug**。
+
+**根因**：服务端 `/api/douban` 没有把 `start` / `page` 透传给上游，或者把
+结果缓存成了一份写死的榜单快照。App 无论怎么翻页都拿到同一批，去重后
+`added.isEmpty`，旧逻辑累计 3 次就判「已加载全部」。
+
+### App 侧能做的兜底（本轮已实现）
+
+不依赖改服务端，让「加载更多」仍能出内容：
+
+1. **首屏自动试探 `page_size=100`**：不少代理认 `page_size` 但不认分页，
+   一次请求就能把 20 条变成几十上百条。进首页即异步执行，不阻塞首屏渲染。
+2. **自动判定忽略全部参数**：若 `page_size=100` 也只回同一批 ⇒ 判定
+   `_pagingUnsupported = true`，省掉之后必然重复的翻页请求（CF 链路慢，
+   少一个请求很值）。
+3. **分类轮转补量**：上拉时不再傻翻页，依次请求同栏目其余 tag 的
+   `start=0`（不同 tag 返回不同片单），合并去重后追加。全部轮完才显示
+   「已加载全部（该接口不支持分页，已合并 N 个分类）」。
+4. **诊断信息升级**：新增「服务端分页: 不支持（start/page 均返回同一
+   页，已实测）」「补量: 已尝试 N 个来源 / page_size=100 已试」。
+5. **状态条文案**：`服务端不支持分页 · 上拉继续补充其他分类` /
+   `正在从其他分类补充影视…`，不再误报「已加载全部」。
+
+### 用户还能帮忙验证的 4 个 URL
+
+依次打开并对比返回条数/首条 id：
+
+| URL 后缀 | 想验证什么 |
+|---|---|
+| `?type=movie&tag=热门` | 不带任何分页参数的基线 |
+| `?type=movie&tag=热门&page_size=100` | `page_size` 是否生效（生效则 App 首屏自动拿全量） |
+| `?type=movie&tag=热门&start=24&page=2&_t=1733400000` | 加时间戳破 CDN 缓存，排除「缓存了第一页」 |
+| `?type=movie&tag=最新` | `tag` 是否生效（生效则分类补量能持续出新内容） |
+
+判读：
+
+- `page_size=100` 返回更多 → App 首屏自动命中，无需改服务端
+- `tag=最新` 返回不同 → 分类补量有效，上拉能一直出内容
+- **四个全一样** → 服务端写死快照，App 侧已到极限，只能改服务端
+
+### 服务端修法（站点是自己的话）
+
+在 `/api/douban` 的处理里读取 `start`（或 `page`）并透传给上游豆瓣榜单
+接口的偏移参数；若上游结果已整体缓存，至少按 `start` 对缓存数组做
+`skip(start).take(page_size)` 再返回，而不是无视参数直接回整份快照。
+具体参数名以所用代理端代码为准。
+
+### 自检
+
+三根 0 错误。新增规则：`_pagingUnsupported` / `_supplement()` /
+`_fetchSupplement` / `page_size=100` / `_supplementCursor` /
+诊断含「服务端分页:」必须存在，且 `page_size` 试探必须与忽略判定联动。
+
+---
+
+## 恢复 Luna 真折射 + 本轮 7 项实机反馈（2026-12-05 · 第十五轮）
+
+### 先纠正方向：不是「废弃 Luna」，是「不照抄其渲染层」
+
+第十三轮为了避免 UI 错乱，把 shader 全换成 `ImageFilter.blur` —— 稳定但
+只是**磨砂**，没有折射。用户明确要的是「和 Luna 一样的折射、有液态玻璃
+效果就行」，不是废弃。
+
+本轮做法：
+
+| 层 | 方案 |
+|---|---|
+| shader | **保留 Luna 原版 `liquid_glass.frag`**（MD5 与仓库一致）：Snell 折射、Cauchy 色散、Fresnel 边缘光、凸透镜放大 |
+| filter | `ui.ImageFilter.shader(program.fragmentShader())`，44 个 uniform 布局与 Luna `_resolveShaderFilter` 完全一致 |
+| 承载 | **官方 `BackdropFilter` widget**（不是手动 pushLayer），Layer 生命周期交给 engine → 不错位、不裁切、不黑块 |
+| 坐标 | `RenderBox.localToGlobal` 的全局屏幕物理像素 + 监听 `ScrollPosition` 逐帧同步 → 滚动时折射跟着走 |
+| 磨砂 | `frost = 0.008`（shader 在 `<=0.01` 走 1-tap 清晰采样）；`glassTintAlpha` 压到 0.10，去掉发灰塑料感 |
+| Luna 核心 | `lib/luna/liquid_glass_surface.dart` **恢复仓库原版，一行不改**（弹簧物理/配色/开关继续复用） |
+
+`LunaRefraction` 复用同一个 FragmentShader 实例、亚像素抖动不重建 filter、
+`ValueListenableBuilder` 缓存 child，滚动时只重建 filter 层，不重排内容。
+shader 不支持/加载失败时降级为 0.6 sigma 的透明极轻模糊 + 自绘边缘光，
+不会白屏也不会退回磨砂板。
+
+### 其余 6 项
+
+| 问题 | 根因 / 修复 |
+|---|---|
+| 搜索按钮占满搜索框 | `InputDecorator` 给 suffixIcon 松弛约束，未定宽的 `GlassIconButton` 被撑满。锁死 40×40，search.dart 再包一层固定尺寸 |
+| 首页加载更多失败 | ① 代理可能只认 `page` 不认 `start` → `api.douban` 同时传两套；② 分页失败后 `_page` 没回退、`_error` 永久阻塞 → 回退页码 + 显式「重试」；③ 服务端一直回第 1 页 → 连续 3 个重复页给明确提示而非静默停；④ 底部加「复制诊断信息」 |
+| Dock 背后是黑的 | `bottomNavigationBar` 是 Scaffold 独立区域，`AppBackground` 覆盖不到。Dock 移到 body Stack 的 `Positioned(bottom:0)`，内容留 76dp 底距 |
+| Dock 渐变模糊 | 新增 `GradientFrost`：8 条**互不重叠**的水平带，各自独立 `BackdropFilter`，sigma 0.35→18 递增；叠极轻暗化（深色 0.10 / 浅色 0.045），不是黑底 |
+| 观看记录记录失败 | **`putWatchRecord` 全项目从未被调用**（播放器只写了进度）。进播放页/切集时写入；`Prefs.watchRecordsVersion` + `ValueListenableBuilder` 让「我的」页立即刷新 |
+| 全屏锁按钮不见 | 锁按钮原本放在 `if (controls) AnimatedOpacity` 里，控件自动收起就没了。移到根 `Stack` 常驻（48×48），锁定态 2px 进度条同样常驻 |
+| 倍速按钮难按 | 原点击区约 30×24。改固定 56×44 + `HitTestBehavior.opaque`，菜单项 padding 18×7 → 22×11 |
+
+### 加载更多：你可以这样帮上忙
+
+App 底部已加「复制诊断信息」，点一下粘贴发来即可，内容含：服务器、
+`type/tag`、`page/page_size/start/page参数`、已加载条数、最近一次是
+「返回 N 条 / 新增 M 条」还是异常、连续重复页数、时间。
+
+若想更进一步，用浏览器直接开一次：
+```
+{服务器}/api/douban?type=movie&tag=热门&page_size=24&start=24&page=2
+```
+把返回内容前几百字发我，并对比 `start=0` 那次是否相同。这能一步判定：
+
+- 两次完全一样 → 服务端/代理忽略分页参数或缓存了结果，App 侧无法修，
+  需要改服务端分页或换代理
+- 第 2 页返回空 → 该 tag 确实只有一页，属正常
+- 直接 500/超时 → Cloudflare 链路问题，与分页逻辑无关
+
+另外告知站点是 MoonTV / LibreTV 的哪个版本，我可以直接按它的分页约定
+（`page` / `start` / `pg`）写死，不用再双参数试探。
+
+### 自检
+
+三根 0 错误。新增规则：必须有 `luna_refraction.dart`（shader filter、
+44 uniform、ScrollPosition 同步、frost 0.008）、适配层禁止 `ImageFilter.blur`、
+禁止再改 Luna 核心坐标、Dock 禁止回 `bottomNavigationBar`、搜索按钮必须
+40×40、播放器必须调 `putWatchRecord`、锁按钮常驻、倍速 56×44、
+首页必须有诊断/重试、`api.dart` 必须传 `page`。
+
+沙盒无 Flutter SDK，未实机编译；`ImageFilter.shader` /
+`isShaderFilterSupported` / `FragmentShader.setFloat` / `dispose` 均按
+Flutter 3.50 官方文档与 Luna 自身用法逐项核对。
+
+---
+
 ## CI 修复：ScrollBehavior 覆写签名（2026-12-05 · 第十四轮）
 
 ### 报错

@@ -104,7 +104,9 @@ class _MinePageState extends State<MinePage> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                FutureBuilder(
+                ValueListenableBuilder<int>(
+                  valueListenable: widget.prefs.watchRecordsVersion,
+                  builder: (_, __, ___) => FutureBuilder<List<WatchRecord>>(
                   future: widget.prefs.watchRecords,
                   builder: (_, snap) {
                     final list = snap.data ?? [];
@@ -163,6 +165,7 @@ class _MinePageState extends State<MinePage> {
                     );
                   },
                 ),
+              ), // ValueListenableBuilder
               ],
             ),
           ),

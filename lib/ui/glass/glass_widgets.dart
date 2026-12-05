@@ -1,27 +1,24 @@
-// 液态玻璃「适配层」（YETV PLUS 专用，不照搬 Luna 的 shader 渲染层）。
+// 液态玻璃「适配层」（YETV PLUS 专用，仿 Luna 折射、不照搬其渲染层）。
 //
-// 设计取舍：Luna 的 RenderLiquidGlassBackdrop 用自定义 FragmentShader +
-// BackdropFilterLayer + getTransformTo(null) 算全局物理坐标，在「滚动列表 +
-// 深浅模式 + overscroll」下会出现：卡片框架丢失、按钮被裁、坐标错位、
-// 边界采样失败输出黑块。Luna 原版文件放在 lib/luna/ 保持不动（弹簧物理、
-// 配色、开关仍复用），本文件提供一套**稳定优先**的适配实现：
+// 迭代结论：
+//   * 第十二轮直接改 Luna 核心渲染层 → Layer 复用被破坏，UI 全乱。已恢复原版。
+//   * 第十三轮换成官方 ImageFilter.blur → 稳定但只是「磨砂」，没有折射，
+//     用户明确不要。
+//   * 本轮：用 Luna 的 `liquid_glass.frag` 生成 `ui.ImageFilter.shader`，
+//     交给官方 `BackdropFilter` widget 承载。Layer 生命周期由 engine 管理，
+//     不会错位/裁切/黑块；frost 设到 0.008 走 1-tap 清晰采样，保留 Snell
+//     折射 / Cauchy 色散 / Fresnel 边缘光，去掉磨砂。坐标由
+//     `LunaRefraction` 用全局屏幕物理像素 + ScrollPosition 逐帧同步。
 //
-//   * 底层用 Flutter 官方 BackdropFilter(ImageFilter.blur) —— 由 engine 按
-//     layer 当前位置自动采样，滚动/缩放/深浅切换永远同步，采样为空时返回
-//     透明而非黑色，从根上消除「滑到底变回黑色主题」；
-//   * 视觉层用自绘 _GlassHighlightPainter 模拟 Luna 的 Fresnel 边缘光、
-//     顶部高光、斜向折射带、底部暗边（适配而非复制）；
-//   * 按压用 spring AnimationController 驱动高光强度，不 push 任何
-//     TransformLayer / OpacityLayer，不会把玻璃与壁纸隔开；
-//   * 小按钮 blur=0（纯装饰玻璃，零 GPU layer、不会被裁切），大卡片才
-//     开 blur，兼顾观感与帧率。
-import 'dart:ui' as ui;
-
+//   * 大卡片 / Dock 胶囊：真折射 + 极淡描边（不填充，不挡折射）。
+//   * 小按钮 blur=0：纯装饰玻璃（自绘边缘光，零 GPU 层、不会被裁切）。
+//   * 按压用 spring 驱动高光强度，不 push 任何 TransformLayer / OpacityLayer。
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../luna/luna_glass_switch.dart';
 import '../../luna/luna_theme.dart';
+import 'luna_refraction.dart';
 
 /// 全局玻璃参数：品牌色 / 明暗 / 模糊强度 / 边缘光强度。
 class GlassScope extends InheritedWidget {
@@ -296,56 +293,59 @@ class _GlassShellState extends State<_GlassShell>
     if (widget.centerContent) inner = Center(child: inner);
 
     // 按压只重建装饰与高光，child 被缓存，不重排、不重播动画
+    // 大表面：Luna shader 真折射主导，只加一圈极淡描边（不填充）。
+    // 小按钮（blur==0）：无折射，用自绘高光勾出形状，零 GPU 层。
     Widget body = AnimatedBuilder(
       animation: _press,
       builder: (BuildContext context, Widget? cached) {
         final double p = _press.value.clamp(0.0, 1.0).toDouble();
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: r,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[pal.top, pal.bottom],
-            ),
-            border: Border.all(color: pal.border, width: 1.0),
-            boxShadow: widget.dark
-                ? null
-                : <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.10),
-                      blurRadius: 14,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-          ),
-          child: CustomPaint(
-            foregroundPainter: _GlassHighlightPainter(
-              radius: widget.radius,
-              dark: widget.dark,
-              rim: pal.rim,
-              strength: widget.strength,
-              press: p,
-            ),
-            child: cached,
-          ),
-        );
+        return widget.blur > 0
+            ? RefractionEdge(
+                radius: widget.radius,
+                dark: widget.dark,
+                strength: widget.strength * (0.9 + 0.2 * p),
+                highlighted: widget.highlighted,
+                tint: pal.rim,
+                child: cached,
+              )
+            : CustomPaint(
+                foregroundPainter: _GlassHighlightPainter(
+                  radius: widget.radius,
+                  dark: widget.dark,
+                  rim: pal.rim,
+                  strength: widget.strength * 0.72,
+                  press: p,
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: r,
+                    // 小按钮保留极轻薄霜，避免完全「透明看不见」；
+                    // 这是唯一残留的填充，不含 blur。
+                    color: pal.top.withValues(alpha: 0.055),
+                    border: Border.all(
+                        color: pal.border.withValues(alpha: 0.55),
+                        width: 0.9),
+                  ),
+                  child: cached,
+                ),
+              );
       },
       child: inner,
     );
 
-    // blur>0 才用官方 BackdropFilter：由 engine 按 layer 位置采样，
-    // 滚动/overscroll/深浅切换都不会错位，也不会输出黑块。
-    Widget visual = ClipRRect(
-      borderRadius: r,
-      child: widget.blur > 0
-          ? BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                  sigmaX: widget.blur, sigmaY: widget.blur),
-              child: body,
-            )
-          : body,
-    );
+    // blur>0 ⇒ 启用 Luna 折射（blur 仅作为降级时的 sigma 参考）。
+    // 官方 BackdropFilter 承载 shader filter：采样为空返回透明，不黑块。
+    Widget visual = widget.blur > 0
+        ? LunaRefraction(
+            radius: widget.radius,
+            // 0.008 ⇒ shader 走 1-tap 清晰路径，无 9-tap 微霜磨砂
+            frost: 0.008,
+            rimIntensity: widget.strength,
+            dark: widget.dark,
+            focus: widget.highlighted ? 0.22 : 0.05,
+            child: body,
+          )
+        : ClipRRect(borderRadius: r, child: body);
 
     if (widget.constraints != null) {
       visual = ConstrainedBox(constraints: widget.constraints!, child: visual);
@@ -651,9 +651,17 @@ class GlassIconButton extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
       onTap: onPressed,
     );
-    if (constraints != null) {
-      inner = ConstrainedBox(constraints: constraints!, child: inner);
-    }
+    // 关键：InputDecorator 给 suffixIcon 的是「尽可能宽」的松弛约束，
+    // 若不锁死宽高，这颗按钮会被撑成整个搜索框（截图里那个大白块）。
+    inner = SizedBox(
+      width: constraints?.maxWidth.isFinite == true
+          ? constraints!.maxWidth
+          : 40,
+      height: constraints?.maxHeight.isFinite == true
+          ? constraints!.maxHeight
+          : 40,
+      child: inner,
+    );
     return tooltip == null ? inner : Tooltip(message: tooltip!, child: inner);
   }
 }

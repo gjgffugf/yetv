@@ -434,8 +434,8 @@ def check_liquid_glass():
                    "scrollBehavior: const _NoOverscrollBehavior()"):
             if kw not in main_dart:
                 add("E", f"lib/main.dart 缺 {kw}（玻璃作用域/深浅适配/边界不露黑）")
-        if "LiquidGlassShaderCache.preloadAll" in main_dart:
-            add("E", "lib/main.dart 又预编译 Luna shader（适配层已不用 FragmentShader）")
+        if "LiquidGlassShaderCache.preloadAll" not in main_dart:
+            add("E", "lib/main.dart 缺 shader 预编译（折射 filter 取不到 FragmentProgram）")
         # 滚动期间 Luna 会把 frost 强制归零 → 玻璃退化成纯色块，禁止再用
         if "LiquidGlassFastMotion.enter" in main_dart or \
            "GlassScrollScope" in main_dart or \
@@ -566,16 +566,32 @@ def check_ui_and_download_fixes():
             add("E", "适配层又挂回旧版全屏折射背景（卡顿/圆形暗斑）")
         if "for (int i = 0; i < 3; i++)" in gw:
             add("E", "液态玻璃背景又出现全屏漂移液滴")
-        # 稳定适配层：官方 BackdropFilter + 自绘高光，复用 Luna 的开关/主题
-        for k in ("BackdropFilter(", "_GlassHighlightPainter",
+        # 本轮：仿 Luna 真折射（shader filter），不是磨砂、也不废弃。
+        for k in ("LunaRefraction(", "RefractionEdge(", "_GlassHighlightPainter",
                   "LunaGlassSwitch(", "GlassThemeHost", "_GlassShell"):
             if k not in gw:
                 add("E", f"液态玻璃适配层缺 {k}")
-        # 禁止再直接用 Luna 的 shader backdrop（滚动会错位/黑块/裁切）
+        # 禁止直接把 Luna 的 RenderObject 组件挂到业务界面（滚动会错位/裁切）
         for k in ("LiquidGlassBackdrop(", "LiquidGlassCard(",
                   "LiquidGlassCircleButton("):
             if k in gw:
                 add("E", f"适配层又直接使用 Luna shader 组件 {k}（会错位/黑块）")
+        gw_code = "\n".join(
+            l for l in gw.splitlines() if not l.strip().startswith("//"))
+        if "ImageFilter.blur(" in gw_code:
+            add("E", "适配层又退回磨砂 blur（用户明确要 Luna 折射）")
+    lr = _read(F("lib/ui/glass/luna_refraction.dart",
+                 "YETVPlusFlutter/lib/ui/glass/luna_refraction.dart"))
+    if lr:
+        for k in ("BackdropFilter(", "ui.ImageFilter.shader(",
+                  "LiquidGlassShaderCache.cached", "ScrollPosition",
+                  "localToGlobal", "_uniformCount = 44"):
+            if k not in lr:
+                add("E", f"Luna 折射适配层缺 {k}")
+        if "frost = 0.008" not in lr and "frost: 0.008" not in gw:
+            add("E", "折射 frost 未压到 0.008（会变回磨砂）")
+        if "getTransformTo(null)" in lr or "canvas.getTransform()" in lr:
+            add("E", "折射适配层又去改 Luna 核心的坐标来源（会破坏 Layer 复用）")
         # 只查真正的自写渲染代码（注释里提到 RenderLiquidGlassBackdrop 不算）
         if "extends RenderProxyBox" in gw or "pushLayer(" in gw or \
            "BackdropFilterLayer(" in gw:
@@ -660,9 +676,9 @@ def check_ui_and_download_fixes():
     gw2 = _read(F("lib/ui/glass/glass_widgets.dart",
                   "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
     if gw2:
-        if "BackdropFilter(" not in gw2:
-            add("E", "适配层未使用官方 BackdropFilter（玻璃会错位/黑块）")
-        if "fillOpacity" in gw2 and "fillOpacity: 0.0" not in gw2:
+        if "LunaRefraction(" not in gw2:
+            add("E", "适配层未使用 Luna 折射（会退化成磨砂/纯色）")
+        if "fillOpacity" in gw2:
             add("E", "适配层又叠实色填充（会露出纯色块）")
         if "LunaSoftScrollEdges" in gw2 or "GlassRefractionBackdrop" in gw2:
             add("E", "适配层仍保留旧版滚动叠加层")
@@ -773,6 +789,102 @@ def check_ui_and_download_fixes():
         add("E", "选集列宽未扣除 GlassCard 内边距（集数排版会错乱）")
     info.append("非 Luna 图层 / 稳定适配层 / 选集排版回归检查完成")
     info.append("第十三轮：Luna 核心保持原版、适配层稳定玻璃、边界不露黑 检查完成")
+    # ---- 第十五轮：真折射 / 搜索按钮 / Dock / 观看记录 / 加载诊断 / 播放器 ----
+    gf = _read(F("lib/ui/glass/gradient_frost.dart",
+                 "YETVPlusFlutter/lib/ui/glass/gradient_frost.dart"))
+    if gf:
+        if "_FrostBands" not in gf or "BackdropFilter(" not in gf:
+            add("E", "Dock 渐变模糊缺分层 BackdropFilter")
+        if "Colors.black.withValues(alpha: dark ? 0.10" not in gf:
+            add("E", "Dock 渐变模糊又叠了过重的黑底")
+    mn4 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn4:
+        if "bottomNavigationBar: GlassDock(" in mn4:
+            add("E", "Dock 又放回 bottomNavigationBar（背后会露出黑条）")
+        if "Positioned(\n            bottom: 0," not in mn4:
+            add("E", "Dock 未叠在 body Stack 上（采不到壁纸/影视）")
+    sc = _read(F("lib/ui/search.dart", "YETVPlusFlutter/lib/ui/search.dart"))
+    if sc and ("width: 40,\n                height: 40," not in sc):
+        add("E", "搜索按钮未锁死 40×40（会被 suffixIcon 拉满搜索框）")
+    pf4 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf4 and "watchRecordsVersion" not in pf4:
+        add("E", "Prefs 缺 watchRecordsVersion（我的页不会刷新）")
+    pl4 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl4:
+        if "putWatchRecord(WatchRecord(" not in pl4:
+            add("E", "播放器未写观看记录（记录永远为空）")
+        if "if (fullscreen)\n              Positioned(" not in pl4:
+            add("E", "全屏锁按钮未常驻（控件一收起就不见了）")
+        if "width: 56,\n                              height: 44," not in pl4:
+            add("E", "倍速按钮点击区未加大")
+    hm4 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm4:
+        for k in ("_copyDiag", "_retry()", "_dupPages", "复制诊断信息"):
+            if k not in hm4:
+                add("E", f"首页缺 {k}（加载更多失败无法定位/重试）")
+    ap4 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap4 and "'page': '" not in ap4:
+        add("E", "douban 未同时传 page 参数（部分代理只认页码）")
+    info.append("第十五轮：Luna 真折射 / 搜索按钮 / Dock 渐变模糊 / 观看记录 / 诊断 / 播放器 检查完成")
+    # ---- 第十五轮补：服务端 /api/douban 忽略分页的实测兜底 ----
+    hm5 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm5:
+        for k in ("_pagingUnsupported", "_supplement()", "_fetchSupplement(",
+                  "page_size=100", "_supplementCursor", "服务端分页:"):
+            if k not in hm5:
+                add("E", f"首页缺 {k}（服务端忽略 start/page 时无法补量/诊断）")
+        if "added.isEmpty) {\n        _pagingUnsupported = true;" not in hm5:
+            add("E", "page_size 试探未联动判定「服务端忽略全部参数」")
+    info.append("第十五轮补：分页实测结论 / bigPage 试探 / 分类轮转补量 检查完成")
+    # ---- 第十六轮：豆瓣直连代理（网页端同款 rexxar） ----
+    ap6 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap6:
+        for k in ("_doubanViaProxy", "_proxyParams", "doubanProxyEnabled",
+                  "recent_hot/", "Uri.encodeComponent(category)",
+                  "'items'", "rating['value']", "card_subtitle",
+                  "'Referer': 'https://m.douban.com/'",
+                  "'page_start': '$start'", "'page_limit': '$limit'"):
+            if k not in ap6:
+                add("E", f"api.dart 缺 {k}（豆瓣直连代理/分页兼容不完整）")
+        if "return direct;" not in ap6 and "if (direct.isNotEmpty) return direct;" not in ap6:
+            add("E", "直连代理未做空结果回退（会白屏）")
+    pf6 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf6 and "defaultDoubanProxy" not in pf6:
+        add("E", "Prefs 缺豆瓣代理配置")
+    st6 = _read(F("lib/state/app_state.dart",
+                  "YETVPlusFlutter/lib/state/app_state.dart"))
+    if st6 and "doubanProxyEnabled" not in st6:
+        add("E", "AppState 缺豆瓣代理状态")
+    se6 = _read(F("lib/ui/settings.dart",
+                  "YETVPlusFlutter/lib/ui/settings.dart"))
+    if se6 and "直连豆瓣 CDN 代理" not in se6:
+        add("E", "设置页缺豆瓣数据源开关")
+    hm6 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm6 and "_pageSize = 25" not in hm6:
+        add("E", "首页 pageSize 未与网页端 limit=25 对齐")
+    info.append("第十六轮：豆瓣直连 rexxar 代理 / 分页参数兼容 / 设置开关 检查完成")
+    # ---- 第十七轮：免抓包数据源自检 ----
+    ap7 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap7:
+        for k in ("probeDouban()", "class DoubanProbe", "_probeOne(",
+                  "站点 /api/douban", "page_start': '$start'"):
+            if k not in ap7:
+                add("E", f"api.dart 缺 {k}（数据源自检不完整）")
+    se7 = _read(F("lib/ui/settings.dart",
+                  "YETVPlusFlutter/lib/ui/settings.dart"))
+    if se7:
+        for k in ("一键检测数据源", "_runProbe()", "_probeRows()",
+                  "_ProbeRow", "分页生效", "复制结果"):
+            if k not in se7:
+                add("E", f"settings.dart 缺 {k}（自检 UI 不完整）")
+    hm7 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm7:
+        for k in ("_poolItems", "class _SourceItem", "kMainSections"):
+            if k not in hm7:
+                add("E", f"home.dart 缺 {k}（跨栏目补量池不完整）")
+        if "四组均返回同一页" not in hm7:
+            add("E", "诊断文本未记录四组参数实测结论")
+    info.append("第十七轮：免抓包数据源自检 / 跨栏目补量池 / 实测结论 检查完成")
 
 
 check_liquid_glass()

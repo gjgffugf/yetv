@@ -20,6 +20,7 @@ import 'ui/mine.dart';
 import 'ui/admin.dart';
 import 'ui/floating_progress.dart';
 import 'ui/glass/glass_widgets.dart';
+import 'luna/liquid_glass_surface.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -88,8 +89,10 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
-    // 适配层不再使用 Luna 的 FragmentShader（改用官方 BackdropFilter），
-    // 无需预编译 GPU program，启动更快也不会因 shader 采样失败输出黑块。
+    // 预编译 Luna 折射 shader：本轮恢复 shader filter（不是磨砂），
+    // 适配层从 LiquidGlassShaderCache.cached 取 program。加载失败时
+    // LunaRefraction 自动降级为透明极轻模糊，不会白屏/黑块。
+    await LiquidGlassShaderCache.preloadAll();
     final st = context.read<AppState>();
     final dl = context.read<DownloadService>();
     await st.init();
@@ -288,25 +291,37 @@ class _MainShellState extends State<MainShell> {
           Positioned.fill(child: AppBackground(state: st)),
           SafeArea(
             bottom: false,
-            // 旧版整页 AnimatedSwitcher 的 FadeTransition/ScaleTransition 会
-            // push OpacityLayer + TransformLayer，把玻璃卡片与 AppBackground
-            // 隔开，BackdropFilterLayer 采不到壁纸 → 黑块 / 纯色方块。
-            // 直接用 IndexedStack，渲染树里只有 Luna 自己的层。
-            child: IndexedStack(
-              key: ValueKey(_current),
-              index: _indexOf(_current),
-              children: _pages,
+            // Dock 现在叠在 body 上（不再用 bottomNavigationBar），
+            // 这里给内容留出它的高度，避免最后一行被盖住。
+            child: Padding(
+              padding: EdgeInsets.only(
+                  bottom: 76 + MediaQuery.paddingOf(context).bottom),
+              // 旧版整页 AnimatedSwitcher 的 FadeTransition/ScaleTransition 会
+              // push OpacityLayer + TransformLayer，把玻璃卡片与 AppBackground
+              // 隔开。直接用 IndexedStack，渲染树里只有 Luna 自己的层。
+              child: IndexedStack(
+                key: ValueKey(_current),
+                index: _indexOf(_current),
+                children: _pages,
+              ),
             ),
           ),
           // 全局下载圆环：跨页面常驻，全屏播放时自动隐藏
           const FloatingProgress(),
+          // Dock 直接叠在 body 上：AppBackground 与影视网格都在它背后，
+          // 渐变模糊能采到壁纸，而不是露出一截黑色 bottomNavigationBar。
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: GlassDock(
+              tabs: tabs,
+              current: _current,
+              brand: st.brand,
+              onSelect: (r) => setState(() => _current = r),
+            ),
+          ),
         ],
-      ),
-      bottomNavigationBar: GlassDock(
-        tabs: tabs,
-        current: _current,
-        brand: st.brand,
-        onSelect: (r) => setState(() => _current = r),
       ),
       ),
     );

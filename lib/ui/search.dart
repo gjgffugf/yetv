@@ -99,9 +99,16 @@ class _SearchPageState extends State<SearchPage> {
               hintText: '搜索影视名称…',
               hintStyle: TextStyle(color: c.textSecondary, fontSize: 13),
               prefixIcon: Icon(Icons.search, color: c.textSecondary, size: 20),
-              suffixIcon: GlassIconButton(
-                icon: Icon(Icons.arrow_forward_rounded, color: st.brand),
-                onPressed: () => _submit(_ctrl.text),
+              // 必须固定尺寸：suffixIcon 的松弛约束会把任意自适应按钮拉满
+              suffixIcon: SizedBox(
+                width: 40,
+                height: 40,
+                child: GlassIconButton(
+                  icon: Icon(Icons.arrow_forward_rounded,
+                      color: st.brand, size: 20),
+                  onPressed: () => _submit(_ctrl.text),
+                  padding: const EdgeInsets.all(6),
+                ),
               ),
               filled: true,
               fillColor: Colors.white.withOpacity(0.10),

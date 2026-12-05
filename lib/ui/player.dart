@@ -76,6 +76,8 @@ class _PlayerPageState extends State<PlayerPage> {
     0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0,
   ];
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
+  /// 观看记录去重：同一片同一集只写一次，避免 5 秒定时器反复写磁盘
+  int _lastWrittenEpisode = -1;
 
   @override
   void initState() {
@@ -92,6 +94,9 @@ class _PlayerPageState extends State<PlayerPage> {
       _start();
     } else {
       _checkNetworkThenStart();
+      // 根因修复：此前 putWatchRecord 从未被调用，观看记录永远是空的。
+      // 进播放页立刻记一条，切集时再更新，返回「我的」页即可见。
+      _writeWatchRecord();
       _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
     }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -203,12 +208,26 @@ class _PlayerPageState extends State<PlayerPage> {
     setState(() {});
   }
 
+  /// 写入/更新本地观看记录（离线播放不写，避免把本地文件混进历史）。
+  void _writeWatchRecord() {
+    if (widget.offline || widget.title.trim().isEmpty) return;
+    if (_lastWrittenEpisode == _index) return;
+    _lastWrittenEpisode = _index;
+    widget.prefs.putWatchRecord(WatchRecord(
+      videoKey: widget.videoKey,
+      title: widget.title,
+      poster: widget.poster,
+      episode: _index + 1,
+    ));
+  }
+
   void _saveProgress() {
     final c = _ctrl;
     if (c == null || !c.value.isInitialized || c.value.duration.inMilliseconds <= 0) return;
     final p = c.value.position.inMilliseconds / c.value.duration.inMilliseconds;
     widget.prefs.setProgress(widget.videoKey, _index, p);
     if (p > 0.95) widget.prefs.setFinished(widget.videoKey, _index, true);
+    _writeWatchRecord();
   }
 
   String _speedText(double v) =>
@@ -290,6 +309,7 @@ class _PlayerPageState extends State<PlayerPage> {
       _index = i;
       _playUrl = url;
     });
+    _writeWatchRecord(); // 换集立刻更新「观看至第 N 集」
     _start(); // 实际播放地址变了才重新加载
   }
 
@@ -848,17 +868,6 @@ class _PlayerSurface extends StatelessWidget {
                       ),
                     ),
 
-                  // 全屏时锁按钮：从右下角上移到「屏幕宽度中间」的顶部区域
-                  if (fullscreen && !locked)
-                    Positioned(
-                      top: 46,
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: _plainPlayerIcon(Icons.lock_open, onToggleLock),
-                      ),
-                    ),
-
                   // 底部控制条（与进度条同一层、同一显隐）
                   if (!locked)
                     Positioned(
@@ -897,18 +906,22 @@ class _PlayerSurface extends StatelessWidget {
                             Text(_fmt(duration),
                                 style: const TextStyle(
                                     color: Colors.white, fontSize: 11)),
-                            // 原横屏按钮位置 → 倍速切换按钮（点击向上弹出菜单）
-                            GestureDetector(
-                              onTap: onToggleSpeedMenu,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 6),
-                                child: Text(
-                                  '${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}x',
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.bold),
+                            // 倍速按钮：固定 56×44 点击区（之前只有
+                            // 约 30×24 的文字区域，实机反馈「难按」）。
+                            SizedBox(
+                              width: 56,
+                              height: 44,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: onToggleSpeedMenu,
+                                child: Center(
+                                  child: Text(
+                                    '${playbackSpeed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}x',
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold),
+                                  ),
                                 ),
                               ),
                             ),
@@ -946,7 +959,7 @@ class _PlayerSurface extends StatelessWidget {
                                 onTap: () => onSpeedSelected(v),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 18, vertical: 7),
+                                      horizontal: 22, vertical: 11),
                                   child: Text(
                                     '${v.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}x',
                                     style: TextStyle(
@@ -965,46 +978,55 @@ class _PlayerSurface extends StatelessWidget {
                       ),
                     ),
 
-                  // 锁定态：只显示锁定按钮 + 2px 进度条
-                  if (locked) ...[
-                    Positioned(
-                      top: 46,
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: _plainPlayerIcon(Icons.lock, onToggleLock),
-                      ),
-                    ),
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      child: SizedBox(
-                        height: 2,
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                                child: ColoredBox(
-                                    color: Colors.white.withOpacity(0.22))),
-                            FractionallySizedBox(
-                              alignment: Alignment.centerLeft,
-                              widthFactor: bufRatio.clamp(0.0, 1.0),
-                              child: ColoredBox(
-                                  color: Colors.white.withOpacity(0.55)),
-                            ),
-                            FractionallySizedBox(
-                              alignment: Alignment.centerLeft,
-                              widthFactor: playRatio.clamp(0.0, 1.0),
-                              child: ColoredBox(color: brand),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
+            // 全屏时锁按钮常驻在根 Stack：不受 controls 自动隐藏影响，
+            // 之前放在 AnimatedOpacity 里，控件一收起就「不见了」。
+            if (fullscreen)
+              Positioned(
+                top: 44,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: _plainPlayerIcon(
+                      locked ? Icons.lock : Icons.lock_open,
+                      onToggleLock,
+                    ),
+                  ),
+                ),
+              ),
+            // 锁定态 2px 进度条也常驻：浅白缓存层 + 主题色已播层
+            if (locked)
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: SizedBox(
+                  height: 2,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                          child: ColoredBox(
+                              color: Colors.white.withOpacity(0.22))),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: bufRatio.clamp(0.0, 1.0),
+                        child: ColoredBox(
+                            color: Colors.white.withOpacity(0.55)),
+                      ),
+                      FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: playRatio.clamp(0.0, 1.0),
+                        child: ColoredBox(color: brand),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
         ],
       ),
     );

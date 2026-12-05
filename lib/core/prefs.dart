@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
 
@@ -75,6 +76,23 @@ class Prefs {
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
   Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
 
+  // ---- 豆瓣数据源：直连网页端同款 CDN 代理 ----
+  // 站点 /api/douban 忽略 start/page（实测永远回同一页），但网页端走的是
+  // 浏览器直连 m.douban.cmliussss.net 代理，start/limit 天然生效。
+  // App 默认也直连；关掉则回退站点 /api/douban。
+  static const defaultDoubanProxy = 'https://m.douban.cmliussss.net';
+  Future<bool> get doubanProxyEnabled async =>
+      (await sp).getBool('douban_proxy') ?? true;
+  Future<void> setDoubanProxyEnabled(bool v) async =>
+      (await sp).setBool('douban_proxy', v);
+  Future<String> get doubanProxyBase async =>
+      (await sp).getString('douban_proxy_base') ?? defaultDoubanProxy;
+  Future<void> setDoubanProxyBase(String v) async {
+    final t = v.trim().replaceAll(RegExp(r'/+$'), '');
+    await (await sp).setString(
+        'douban_proxy_base', t.isEmpty ? defaultDoubanProxy : t);
+  }
+
   // ---- 启动加载缓存（24 小时）----
   Future<int> get splashLoadedAt async => (await sp).getInt('splash_loaded_at') ?? 0;
   Future<void> setSplashLoadedAt(int v) async => (await sp).setInt('splash_loaded_at', v);
@@ -135,6 +153,9 @@ class Prefs {
   }
 
   // ---- 观看记录：按片名去重，一部片只留最新一条 ----
+  // 版本通知：我的页用 ValueListenableBuilder 监听，播放器写入后立刻刷新。
+  final ValueNotifier<int> watchRecordsVersion = ValueNotifier<int>(0);
+
   Future<List<WatchRecord>> get watchRecords async =>
       WatchRecord.decode((await sp).getString('watch_records') ?? '[]');
   Future<void> putWatchRecord(WatchRecord r) async {
@@ -142,14 +163,18 @@ class Prefs {
     list.removeWhere((e) => e.title == r.title || e.videoKey == r.videoKey);
     list.insert(0, r);
     await (await sp).setString('watch_records', WatchRecord.encode(list));
+    watchRecordsVersion.value++;
   }
   Future<void> removeWatchRecord(String key) async {
     final list = await watchRecords;
     list.removeWhere((e) => e.videoKey == key);
     await (await sp).setString('watch_records', WatchRecord.encode(list));
+    watchRecordsVersion.value++;
   }
-  Future<void> clearWatchRecords() async =>
-      (await sp).setString('watch_records', '[]');
+  Future<void> clearWatchRecords() async {
+    await (await sp).setString('watch_records', '[]');
+    watchRecordsVersion.value++;
+  }
 
   // ---- 首页榜单 24h 缓存 ----
   Future<String?> getCache(String key) async {

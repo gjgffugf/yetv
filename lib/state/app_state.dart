@@ -15,6 +15,8 @@ class AppState extends ChangeNotifier {
   int refreshRate = 60;
   bool mergeSearch = true;
   int downloadThreads = 4;
+  bool doubanProxyEnabled = true;
+  String doubanProxyBase = Prefs.defaultDoubanProxy;
   /// 全屏播放时为 true：全局下载圆环此时隐藏
   bool fullscreenActive = false;
   String bgPath = '';
@@ -48,12 +50,28 @@ class AppState extends ChangeNotifier {
     refreshRate = await prefs.refreshRate;
     mergeSearch = await prefs.mergeSearch;
     downloadThreads = await prefs.downloadThreads;
+    doubanProxyEnabled = await prefs.doubanProxyEnabled;
+    doubanProxyBase = await prefs.doubanProxyBase;
     bgPath = await prefs.bgPath;
     bgDim = await prefs.bgDim;
     siteName = await prefs.siteName;
     announcement = await prefs.announcement;
     registerEnabled = await prefs.registerEnabled;
     oidcEnabled = await prefs.oidcEnabled;
+    notifyListeners();
+  }
+
+  Future<void> setDoubanProxyEnabled(bool v) async {
+    doubanProxyEnabled = v;
+    await prefs.setDoubanProxyEnabled(v);
+    notifyListeners();
+  }
+
+  Future<void> setDoubanProxyBase(String v) async {
+    doubanProxyBase = v.trim().replaceAll(RegExp(r'/+$'), '').isEmpty
+        ? Prefs.defaultDoubanProxy
+        : v.trim().replaceAll(RegExp(r'/+$'), '');
+    await prefs.setDoubanProxyBase(doubanProxyBase);
     notifyListeners();
   }
 
