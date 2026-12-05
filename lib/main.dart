@@ -32,12 +32,16 @@ void main() {
 /// Scaffold 下方的深色 canvas；同时 backdrop 采样区被移出屏幕，玻璃
 /// 短暂输出黑块 —— 两者叠加就是「滑到底变回原来的黑色主题一小段时间」。
 /// 这里只用官方 API：统一 Clamping（禁止拉伸）+ 去掉边界发光指示器。
+///
+/// 注意签名：Flutter 3.50.x 把 `ScrollBehavior.buildOverscrollIndicator`
+/// 的第三个参数由 `AxisDirection` 改成了 `ScrollableDetails`。写成旧签名
+/// 会触发 `invalid_override`（analyzer error），CI 直接失败。
 class _NoOverscrollBehavior extends ScrollBehavior {
   const _NoOverscrollBehavior();
 
   @override
   Widget buildOverscrollIndicator(
-          BuildContext context, Widget child, AxisDirection axisDirection) =>
+          BuildContext context, Widget child, ScrollableDetails details) =>
       child;
 
   @override

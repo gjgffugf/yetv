@@ -752,6 +752,17 @@ def check_ui_and_download_fixes():
            "buildOverscrollIndicator" not in mn or \
            "ClampingScrollPhysics()" not in mn:
             add("E", "缺全局禁 overscroll（滑到顶/底会露出黑色 canvas）")
+        # Flutter 3.50.x 把第三参数由 AxisDirection 改成 ScrollableDetails；
+        # 用旧签名会触发 analyzer 的 invalid_override（构建直接失败）。
+        if "ScrollableDetails details" not in mn:
+            add("E", "buildOverscrollIndicator 未用 ScrollableDetails 签名（Flutter 3.50 invalid_override）")
+        if "AxisDirection axisDirection" in mn or \
+           "AxisDirection direction" in mn:
+            add("E", "buildOverscrollIndicator 又用回旧 AxisDirection 签名")
+        # material.dart 已 export widgets.dart（3.50.2 第 204 行），
+        # 再加 widgets.dart 会变成 unused_import warning，禁止回流。
+        if "import 'package:flutter/widgets.dart';" in mn:
+            add("E", "main.dart 又加了多余的 widgets.dart 导入（unused_import）")
     th = _read(F("lib/ui/theme.dart", "YETVPlusFlutter/lib/ui/theme.dart"))
     if th and ("canvasColor: Colors.transparent" not in th or
                "cardColor: Colors.transparent" not in th):
