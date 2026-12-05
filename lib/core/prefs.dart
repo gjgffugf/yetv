@@ -73,6 +73,12 @@ class Prefs {
   }
   Future<void> setBgDim(double v) async => (await sp).setDouble('bg_dim', v);
 
+  // 海报评分角标：0 锦旗 / 1 勋章 / 2 圆点（对应网页端 RATE_BADGE_STYLE）
+  Future<int> get rateBadgeStyle async =>
+      (await sp).getInt('rate_badge_style') ?? 0;
+  Future<void> setRateBadgeStyle(int v) async =>
+      (await sp).setInt('rate_badge_style', v.clamp(0, 2).toInt());
+
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
   Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
 

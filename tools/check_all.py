@@ -885,6 +885,53 @@ def check_ui_and_download_fixes():
         if "四组均返回同一页" not in hm7:
             add("E", "诊断文本未记录四组参数实测结论")
     info.append("第十七轮：免抓包数据源自检 / 跨栏目补量池 / 实测结论 检查完成")
+    # ---- 第十八轮：退出码3 修复 / 符阵与角标复刻 ----
+    gw8 = _read(F("lib/ui/glass/glass_widgets.dart",
+                  "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
+    if gw8:
+        if "final Widget content = cached ??" not in gw8:
+            add("E", "glass_widgets.dart 缺 Widget? 兜底（CI 退出码3 会回归）")
+        if "child: cached," in gw8:
+            add("E", "glass_widgets.dart 仍有 child: cached（非空参数类型错误）")
+    ml8 = _read(F("lib/ui/magic_loading.dart",
+                  "YETVPlusFlutter/lib/ui/magic_loading.dart"))
+    if ml8:
+        for k in ("kTalismanRunes", "class MagicTalismanLoader",
+                  "_TalismanPainter", "_FlowBarPainter", "TalismanIcon",
+                  "'光', '影', '银', '幕'"):
+            if k not in ml8:
+                add("E", f"magic_loading.dart 缺 {k}")
+    rb8 = _read(F("lib/ui/rate_badge.dart",
+                  "YETVPlusFlutter/lib/ui/rate_badge.dart"))
+    if rb8:
+        for k in ("enum RateBadgeStyle", "_FlagPainter", "_MedalPainter",
+                  "SourceCountBadge", "SourceNameTag", "SeasonBadge",
+                  "_paletteOf"):
+            if k not in rb8:
+                add("E", f"rate_badge.dart 缺 {k}")
+    pl8 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    sp8 = _read(F("lib/ui/splash.dart", "YETVPlusFlutter/lib/ui/splash.dart"))
+    wd8 = _read(F("lib/ui/widgets.dart", "YETVPlusFlutter/lib/ui/widgets.dart"))
+    hm8 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    sc8 = _read(F("lib/ui/search.dart", "YETVPlusFlutter/lib/ui/search.dart"))
+    se8 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
+    pf8 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    st8 = _read(F("lib/state/app_state.dart",
+                  "YETVPlusFlutter/lib/state/app_state.dart"))
+    for label, txt, key in (
+            ("player.dart", pl8, "MagicTalismanLoader("),
+            ("splash.dart", sp8, "MagicTalismanLoader("),
+            ("widgets.dart", wd8, "RateBadge("),
+            ("home.dart", hm8, "badgeStyle:"),
+            ("search.dart", sc8, "sourceBadge:"),
+            ("settings.dart", se8, "海报角标"),
+            ("prefs.dart", pf8, "rateBadgeStyle"),
+            ("app_state.dart", st8, "rateBadgeStyle")):
+        if not txt:   # Kotlin 单仓根没有 Flutter 源码，直接跳过
+            continue
+        if key not in txt:
+            add("E", f"{label} 缺 {key}（符阵/角标未接入）")
+    info.append("第十八轮：退出码3 修复 / 符阵加载动效 / 评分锦旗勋章角标 检查完成")
 
 
 check_liquid_glass()

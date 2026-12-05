@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../core/api.dart';
 import '../state/app_state.dart';
+import 'rate_badge.dart';
 
 /// 内置背景：动态扫 assets/bg_1.jpg … bg_20.jpg，一张没有就回退 bg_default.jpg。
 /// pubspec 里声明了整个 assets/ 目录，所以往里丢图即可，不用改代码。
@@ -110,7 +111,18 @@ class PosterImage extends StatefulWidget {
   final double? width;
   final double? height;
   final BoxFit fit;
+  /// 评分（右上角锦旗/勋章/圆点）
   final String? badge;
+  /// 评分角标款式，默认锦旗
+  final RateBadgeStyle badgeStyle;
+  /// 中分档用主题色
+  final Color badgeAccent;
+  /// 来源数量（左上角「N源」）
+  final String? sourceBadge;
+  /// 来源名（右下角「极速资源」）
+  final String? sourceName;
+  /// 季数（左上角「S2」，与 sourceBadge 二选一）
+  final int? season;
 
   const PosterImage({
     super.key,
@@ -120,6 +132,11 @@ class PosterImage extends StatefulWidget {
     this.height,
     this.fit = BoxFit.contain,
     this.badge,
+    this.badgeStyle = RateBadgeStyle.flag,
+    this.badgeAccent = const Color(0xFFEC4899),
+    this.sourceBadge,
+    this.sourceName,
+    this.season,
   });
 
   @override
@@ -166,21 +183,38 @@ class _PosterImageState extends State<PosterImage> {
               },
             ),
           ),
+          // 右上：评分锦旗 / 勋章 / 圆点（MoonTVPlus .mtv-rate-* 复刻）
           if (widget.badge != null && widget.badge!.isNotEmpty)
             Positioned(
-              right: 5,
-              top: 5,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.6),
-                  borderRadius: BorderRadius.circular(5),
-                ),
-                child: Text(
-                  widget.badge!,
-                  style: const TextStyle(color: Color(0xFFFFC46B), fontSize: 10),
-                ),
+              right: 6,
+              top: 0,
+              child: RateBadge(
+                rate: widget.badge!,
+                style: widget.badgeStyle,
+                accent: widget.badgeAccent,
+                scale: 0.82,
               ),
+            ),
+          // 左上：季数或来源数量
+          if (widget.season != null)
+            Positioned(
+              left: 5,
+              top: 5,
+              child: SeasonBadge(widget.season!),
+            )
+          else if (widget.sourceBadge != null &&
+              widget.sourceBadge!.isNotEmpty)
+            Positioned(
+              left: 5,
+              top: 5,
+              child: SourceCountBadge(widget.sourceBadge!),
+            ),
+          // 右下：来源名标签
+          if (widget.sourceName != null && widget.sourceName!.isNotEmpty)
+            Positioned(
+              right: 5,
+              bottom: 5,
+              child: SourceNameTag(widget.sourceName!),
             ),
         ],
       ),

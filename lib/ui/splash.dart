@@ -3,6 +3,7 @@ import '../core/api.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'glass/glass_widgets.dart';
+import 'magic_loading.dart';
 
 /// 启动加载页：依次完成「正在连接服务器」「加载注册配置」，
 /// 24 小时内不再显示；失败显示真实原因（Connection Reset / 超时…）+ 重试 / 跳过。
@@ -102,23 +103,22 @@ class _SplashPageState extends State<SplashPage> {
             child: Column(
               children: [
                 const Spacer(),
-                // 中间上方：图标（放了 splash 视频可在此替换）
-                Container(
-                  width: 108,
-                  height: 108,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withOpacity(0.08),
-                    border: Border.all(color: Colors.white24),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Image.asset(
-                    'assets/ic_launcher_foreground.png',
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => Center(
-                      child: CircularProgressIndicator(color: widget.state.brand),
-                    ),
-                  ),
+                // 中间：符阵加载动效（MoonTVPlus LoadingStyle 复刻）
+                // 两步「连接服务器 → 注册配置」对应卦位逐格点亮；
+                // 失败切换坏死阵（深紫 + 余烬绿 + 停止动画）。
+                MagicTalismanLoader(
+                  size: 190,
+                  accent: widget.state.brand,
+                  dark: true,
+                  dead: _fail.isNotEmpty,
+                  activeStepIdx: _step,
+                  stepCount: _steps.length,
+                  icon: _fail.isNotEmpty
+                      ? TalismanIcon.alert
+                      : (_step == 0
+                          ? TalismanIcon.spinner
+                          : TalismanIcon.play),
+                  message: '',
                 ),
                 const SizedBox(height: 16),
                 const Text(

@@ -299,6 +299,10 @@ class _GlassShellState extends State<_GlassShell>
       animation: _press,
       builder: (BuildContext context, Widget? cached) {
         final double p = _press.value.clamp(0.0, 1.0).toDouble();
+        // AnimatedBuilder 的 builder 第二参数静态类型是 Widget?，
+        // 即使构造时传了 child: inner 也仍可空；RefractionEdge.child
+        // 要求非空 Widget，故用空 Widget 兜底（实际永远走 inner）。
+        final Widget content = cached ?? const SizedBox.shrink();
         return widget.blur > 0
             ? RefractionEdge(
                 radius: widget.radius,
@@ -306,7 +310,7 @@ class _GlassShellState extends State<_GlassShell>
                 strength: widget.strength * (0.9 + 0.2 * p),
                 highlighted: widget.highlighted,
                 tint: pal.rim,
-                child: cached,
+                child: content,
               )
             : CustomPaint(
                 foregroundPainter: _GlassHighlightPainter(
@@ -326,7 +330,7 @@ class _GlassShellState extends State<_GlassShell>
                         color: pal.border.withValues(alpha: 0.55),
                         width: 0.9),
                   ),
-                  child: cached,
+                  child: content,
                 ),
               );
       },

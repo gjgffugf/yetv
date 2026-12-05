@@ -15,6 +15,7 @@ class AppState extends ChangeNotifier {
   int refreshRate = 60;
   bool mergeSearch = true;
   int downloadThreads = 4;
+  int rateBadgeStyle = 0; // 0 锦旗 / 1 勋章 / 2 圆点
   bool doubanProxyEnabled = true;
   String doubanProxyBase = Prefs.defaultDoubanProxy;
   /// 全屏播放时为 true：全局下载圆环此时隐藏
@@ -50,6 +51,7 @@ class AppState extends ChangeNotifier {
     refreshRate = await prefs.refreshRate;
     mergeSearch = await prefs.mergeSearch;
     downloadThreads = await prefs.downloadThreads;
+    rateBadgeStyle = await prefs.rateBadgeStyle;
     doubanProxyEnabled = await prefs.doubanProxyEnabled;
     doubanProxyBase = await prefs.doubanProxyBase;
     bgPath = await prefs.bgPath;
@@ -72,6 +74,12 @@ class AppState extends ChangeNotifier {
         ? Prefs.defaultDoubanProxy
         : v.trim().replaceAll(RegExp(r'/+$'), '');
     await prefs.setDoubanProxyBase(doubanProxyBase);
+    notifyListeners();
+  }
+
+  Future<void> setRateBadgeStyle(int v) async {
+    rateBadgeStyle = v.clamp(0, 2).toInt();
+    await prefs.setRateBadgeStyle(rateBadgeStyle);
     notifyListeners();
   }
 

@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
 import 'glass/glass_widgets.dart';
+import 'magic_loading.dart';
 
 /// 播放页：顶部 16:9 小窗 → 点全屏按钮才横屏；控制条完全自绘；
 /// 锁定后仅显示锁定按钮 + 底部 2px 进度条（含浅白缓存层）。
@@ -798,31 +799,19 @@ class _PlayerSurface extends StatelessWidget {
                 : const ColoredBox(color: Colors.black),
           ),
 
-          // 缓冲提示（圆形旋转 + 步骤 + 网速）
+          // 缓冲提示：符阵动效（对齐 MoonTVPlus .mtv-on-dark 116px 规格）
           if (buffering)
             Positioned.fill(
               child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 34,
-                      height: 34,
-                      child: CircularProgressIndicator(
-                          color: brand, strokeWidth: 2.5),
-                    ),
-                    if (step.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(step,
-                            style: const TextStyle(
-                                color: Colors.white70, fontSize: 12)),
-                      ),
-                    if (speedBps > 0)
-                      Text(formatSpeed(speedBps),
-                          style: const TextStyle(
-                              color: Colors.white54, fontSize: 11)),
-                  ],
+                child: MagicTalismanLoader(
+                  size: 116,
+                  accent: brand,
+                  dark: true,
+                  message: step.isEmpty ? '视频加载中' : step,
+                  icon: TalismanIcon.spinner,
+                  subLabel: speedBps > 0 ? formatSpeed(speedBps) : '',
+                  activeStepIdx: 0,
+                  stepCount: 1,
                 ),
               ),
             ),

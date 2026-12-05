@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
+import 'rate_badge.dart';
 import 'theme.dart';
 import 'detail.dart';
 import 'glass/glass_widgets.dart';
@@ -538,6 +539,9 @@ class _HomePageState extends State<HomePage> {
                                         baseUrl: base,
                                         fit: BoxFit.cover,
                                         badge: d.rate.isEmpty ? null : d.rate,
+                                        badgeStyle: RateBadgeStyle.fromIndex(
+                                            state.rateBadgeStyle),
+                                        badgeAccent: state.brand,
                                       ),
                                     ),
                                   ),

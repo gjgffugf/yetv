@@ -421,6 +421,42 @@ class _SettingsPageState extends State<SettingsPage> {
 
                       const SizedBox(height: kGap),
 
+                      // 海报右上装饰：评分角标三款（对齐 MoonTVPlus RATE_BADGE_STYLE）
+                      _card(c, '海报角标', [
+                        Text('评分徽章款式（海报右上角）',
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 12)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: List<Widget>.generate(3, (int i) {
+                            const List<String> labels = <String>[
+                              '锦旗', '勋章', '圆点',
+                            ];
+                            final bool sel = st.rateBadgeStyle == i;
+                            return GlassTextButton(
+                              onPressed: () => st.setRateBadgeStyle(i),
+                              child: Text(
+                                '${sel ? '✓ ' : ''}${labels[i]}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: sel ? st.brand : c.textPrimary,
+                                  fontWeight:
+                                      sel ? FontWeight.bold : FontWeight.normal,
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                        const SizedBox(height: 6),
+                        Text('高分暖金 / 中分主题色 / 低分冷灰，与网页端分档一致',
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 10)),
+                      ]),
+
+                      const SizedBox(height: kGap),
+
                       // 豆瓣数据源：网页端同款直连代理（start/limit 真分页）
                       _card(c, '豆瓣数据源', [
                         Row(

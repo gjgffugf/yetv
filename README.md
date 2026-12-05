@@ -85,6 +85,93 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 退出码 3 修复 / 符阵加载动效与海报角标复刻（2026-12-05 · 第十八轮）
+
+### 一、CI「退出代码 3」只有 1 个 error
+
+日志里密密麻麻，但 `dart analyze lib/ --no-fatal-warnings` 只把 **error**
+当致命（warnings / infos 不阻断）。真正的一行是：
+
+```
+error - ui/glass/glass_widgets.dart:309:24 -
+  The argument type 'Widget?' can't be assigned to the parameter type 'Widget'
+  - argument_type_not_assignable
+```
+
+`AnimatedBuilder.builder` 的第二参数静态类型是 `Widget?`，即使构造时
+传了 `child: inner` 也不会提升为非空；而 `RefractionEdge.child` 要求
+`Widget`。已在 builder 内加
+`final Widget content = cached ?? const SizedBox.shrink();` 并把两处
+`child:` 改用 `content`。
+
+日志其余 30+ 行全是 info：`onHttpClientCreate` deprecated、
+`curly_braces_in_flow_control_structures`、`material.dart` deprecated、
+`unnecessary_string_interpolations`、Luna 源码自带的 deprecated 提示。
+它们不影响 analyze（没带 `--fatal-infos`），也不影响 `flutter build apk`，
+为保持「Luna 源码原样」没去动。
+
+### 二、用户想要的动效在哪：确实在仓库里
+
+从 `yegaoteng/MoonTVPlus` 拿到三份源码（GitHub raw 大文件超时，CSS 走
+jsDelivr CDN 取到）：
+
+| 文件 | 提供什么 |
+|---|---|
+| `src/components/LoadingStyle.tsx` | 符阵 DOM：16 卦位字「光影银幕片源剧集播放流媒综艺动漫」、六芒星 SVG、14 颗确定性哈希光点、换阶段 `key={idx}` 闪环/图标 pop、`LoadingErrorStyle` 坏死阵 |
+| `src/app/globals.css` | `.mtv-tal-*` 全部几何/动画参数、`.mtv-rate-*` 色板与 clip-path |
+| `src/components/VideoCard.tsx` | `rateBadgeStyle` = flag / medal / default、`rateTier`（>=8 暖金 / >=6.5 主题色 / 其余冷灰）、季度徽章 S1 |
+
+**实现方式：按参数用 Dart 重写，未复制任何 TS/CSS 源码文本**（避免许可证
+与渲染栈不兼容）。两个新文件：
+
+- `lib/ui/magic_loading.dart`：`MagicTalismanLoader` + `_TalismanPainter`
+- `lib/ui/rate_badge.dart`：`RateBadge` + 三款 painter + 源数/来源名/季数徽标
+
+### 三、符阵参数对照（CSS `--mtv-tal-s: 300px` 基准）
+
+| 元素 | 原 CSS | Dart 复刻 |
+|---|---|---|
+| 细密刻度环 | 0.7deg / 15deg，环带 62%~70% | 24 条短线，44s 自转 |
+| 粗刻度环 | 7deg / 18deg，环带 79%~86% | 20 段弧，反向 0.7× 自转 |
+| 细线圆 | inset 25/150，opacity .5 | 同 |
+| 六芒星 | inset 23/150，34s 自转，stroke 1.4 | 两个正三角形，角速度 ×44/34 |
+| 卦位字 | 16 字，44s 自转，字号 12/150*s | 逐字 canvas.rotate，点亮数随阶段 |
+| 光点 | 14 颗，bottom 16%，2.6~5s 上升 | 确定性 sin 哈希，同相位公式 |
+| 呼吸光晕 | 3s，scale .94↔1.06 | 同一 44s 控制器换算 |
+| 闪环 / 图标 | 0.7s / 0.55s 弹性 pop | `stepElapsed` 驱动 |
+| 阵心 | 40/150*s，白色 + 辉光 | C 形旋转弧 / 播放三角 / 警告 |
+| 播放器蒙层 | `--mtv-tal-s: 116px` | `size: 116` |
+| 失败态 | 深紫 #8B5CF6 + 余烬绿 #84CC16，全停 | `dead: true` |
+
+### 四、接入点
+
+- **播放器缓冲层**：`player.dart` 圆形转圈 → 116px 符阵，保留步骤文案与
+  实时网速（`subLabel`）
+- **启动加载页**：`splash.dart` 108px 圆形图标 → 190px 符阵；两步
+  「正在连接服务器 → 加载注册配置」对应卦位逐格点亮；连不上时切坏死阵
+  （深紫 + 警告图标 + 停动画），进度条/重试/跳过按钮不变
+- **首页海报**：`badge` 从黑色文字胶囊换成评分锦旗/勋章/圆点
+- **搜索结果**：右上评分角标 + 左上「N源」源数徽标
+- **设置页**：新增「海报角标」卡片，三款可切换（存 Prefs，对应网页端
+  `RATE_BADGE_STYLE`）
+- `PosterImage` 另支持 `sourceName`（右下来源名）、`season`（左上 S2）
+
+**右下角那个金色皇冠不是网页 UI** —— 三张浏览器截图里它固定在屏幕
+右下角同一位置，是截图水印/贴纸，不在 `VideoCard` 里，所以没搬。想做成
+App 内的角标说一声，加一个组件即可。
+
+### 五、自检
+
+三根 0 错误。新增规则：`glass_widgets.dart` 必须含 `cached ??` 兜底且
+不得再出现 `child: cached,`；符阵/角标组件关键符号、播放器与启动页接入、
+设置页开关、Prefs/AppState 字段全部纳入回归。
+
+沙盒无 Flutter SDK，未实机编译；本次仅静态修正 analyze 的 1 个 error。
+Kotlin 原版（Compose）本轮未动 —— 符阵是 Impeller/CustomPainter 实现，
+两版渲染栈不同，如需原生版同款可另做一版 Canvas 绘制。
+
+---
+
 ## 服务端分页最终实测 / 免抓包自检（2026-12-05 · 第十七轮）
 
 ### 一、用户实测结论：服务端忽略**全部**分页参数

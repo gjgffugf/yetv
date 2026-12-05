@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
+import 'rate_badge.dart';
 import 'theme.dart';
 import 'detail.dart';
 import 'glass/glass_widgets.dart';
@@ -207,7 +208,13 @@ class _SearchPageState extends State<SearchPage> {
                                           url: g.poster,
                                           baseUrl: st.baseUrl,
                                           fit: BoxFit.cover,
-                                          badge: g.sourceCount > 1
+                                          badge: g.best.rate.isEmpty
+                                              ? null
+                                              : g.best.rate,
+                                          badgeStyle: RateBadgeStyle.fromIndex(
+                                              st.rateBadgeStyle),
+                                          badgeAccent: st.brand,
+                                          sourceBadge: g.sourceCount > 1
                                               ? '${g.sourceCount}源'
                                               : null,
                                         ),
