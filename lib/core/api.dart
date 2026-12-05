@@ -257,7 +257,11 @@ class Api {
           title: _s(m, ['title', 'Title', 'vod_name']),
           poster: _s(m, ['poster', 'Poster', 'vod_pic']),
           year: _s(m, ['year', 'Year']),
-          rate: _s(m, ['rate', 'Rate']),
+          rate: _s(m, [
+            'rate', 'Rate',
+            'vod_score', 'score', 'douban_score',
+            'rating', 'rating_value', 'vod_douban_score',
+          ]),
           desc: _s(m, ['desc', 'Desc', 'vod_content']),
           episodes: _episodes(m),
         ));

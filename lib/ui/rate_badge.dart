@@ -71,20 +71,28 @@ class RateBadge extends StatelessWidget {
     this.style = RateBadgeStyle.flag,
     this.accent = const Color(0xFFEC4899),
     this.scale = 1.0,
+    this.allowEmpty = false,
   });
 
   final String rate;
   final RateBadgeStyle style;
   final Color accent;
   final double scale;
+  /// 无评分数据时仍绘制角标（只画星，不编造数字）——搜索结果用。
+  final bool allowEmpty;
 
   @override
   Widget build(BuildContext context) {
-    if (rate.isEmpty) return const SizedBox.shrink();
+    if (rate.isEmpty && !allowEmpty) return const SizedBox.shrink();
     final _Palette pal = _paletteOf(rate, accent);
+    // 空评分时圆点款退化成锦旗（纯圆点没有星，不好看）
+    final RateBadgeStyle effective = (rate.isEmpty &&
+            style == RateBadgeStyle.dot)
+        ? RateBadgeStyle.flag
+        : style;
     // 每支显式 return：不依赖 Dart 3「case 可省略 break」的语言版本语义，
     // 也避免任何分析器把此处判成 fallthrough。
-    if (style == RateBadgeStyle.flag) {
+    if (effective == RateBadgeStyle.flag) {
       return SizedBox(
         width: 34 * scale,
         height: 52 * scale,
@@ -92,10 +100,11 @@ class RateBadge extends StatelessWidget {
             painter: _FlagPainter(rate: rate, pal: pal, scale: scale)),
       );
     }
-    if (style == RateBadgeStyle.medal) {
+    if (effective == RateBadgeStyle.medal) {
       return SizedBox(
         width: 34 * scale,
-        height: 56 * scale,
+        // CSS：垂带 20、margin-bottom -9、圆牌 34 ⇒ 总高 45，留 3
+        height: 48 * scale,
         child: CustomPaint(
             painter: _MedalPainter(rate: rate, pal: pal, scale: scale)),
       );
@@ -207,13 +216,16 @@ class _MedalPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final double cx = size.width / 2;
-    final double cy = size.height - 17 * scale;
+    // 圆牌中心 = 垂带 20 - 重叠 9 + 半径 17 = 28（按 CSS 比例）。
+    // 旧写法用 size.height - 17，容器 56 时中心落到 39，比应有多 11px，
+    // 看起来「圆形偏下、和垂带脱节」。
+    final double cy = 28 * scale;
     final double discR = 17 * scale;
 
     // 两条燕尾带（左 -6° / 右 +6°）
     for (final bool left in <bool>[true, false]) {
       canvas.save();
-      canvas.translate(cx + (left ? -7 : 7) * scale, 8 * scale);
+      canvas.translate(cx + (left ? -7 : 7) * scale, 0);
       canvas.rotate((left ? -6 : 6) * math.pi / 180);
       final double rw = 11 * scale;
       final double rh = 20 * scale;

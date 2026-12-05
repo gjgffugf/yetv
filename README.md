@@ -85,6 +85,54 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 我的页玻璃偏上 / Dock 背后过渡 / 勋章归位 / 锁定进度条（2026-12-06 · 第二十轮）
+
+### 一、我的页液态玻璃「偏上」的根因
+
+`luna_refraction.dart` 旧实现用 `RenderBox.localToGlobal` 取**全局屏幕坐标**
+塞进 shader 的 `uBarRectPx`。但 widget 级 `BackdropFilter` 的 shader 是按
+「被过滤区域自身」求值的，传全局坐标会让玻璃 SDF 整体偏移；卡片越靠下
+偏得越多，浅色模式尤其明显。而且 `IndexedStack` 切页不会触发依赖变化，
+非当前页卡片可能一直停留在首次布局测到的坐标。
+
+**改法**：只量卡片自身尺寸，uniform 全部用局部 `Rect(0,0,w,h)`。玻璃形状
+永远严格贴合卡片，与页面位置、滚动、切页都无关；顺带删掉
+`ScrollPosition` 监听和逐帧坐标同步，复杂度反而更低。不可见页测不到尺寸
+时限次重试（12 次），退化为无 filter，但 `RefractionEdge` 自绘描边仍在
+正确位置，不会白屏也不会偏上。
+
+### 二、Dock：模糊移到背后、选中层去掉硬编码按钮
+
+- 选中叠层原来嵌了一个 `GlassSurface`（自带折射 + 圆形观感），加上坐标
+  偏移，看起来像「硬编码的按钮」。现在改成**纯椭圆胶囊**（品牌色淡填充 +
+  描边），图标统一由内容层绘制。
+- 「由上而下递增模糊」不再糊在 Dock **里部**：新增
+  `DockTransitionFrost`，挂在 `main.dart` 的 Stack 里、位于内容之上 Dock
+  之下，覆盖 Dock 上方 96px。影视网格向下滚动时逐带模糊并淡出，原本一条
+  硬直线切断的过渡变柔和。Dock 内部只保留一层很轻的均匀模糊 + 描边。
+
+### 三、其余
+
+| 项 | 处理 |
+|---|---|
+| 首页蓝色「复制诊断信息」 | 整段删除，连 `_copyDiag` / `_diag` / `_lastResult` / `services.dart` 导入一起清掉。数据源自检仍在**设置页**，面向用户的界面不再出现开发文字 |
+| 搜索结果评分角标 | `SearchGroup.rate` 聚合所有源；解析扩展 `vod_score/score/douban_score/rating/...`；站点确实没给分时角标**只画星不编造数字**（`badgeAllowEmpty`） |
+| 勋章圆牌偏下 | 旧 `cy = height - 17`（容器 56 ⇒ 39），按 CSS 改为 `cy = 20 - 9 + 17 = 28`、容器 48，圆牌与双燕尾垂带重新咬合 |
+| 横屏锁图标 | 从顶部居中移到**屏幕右侧**（视频右侧留白区域），垂直居中常驻 |
+| 锁定进度条 | 之前 2px 纯透明在亮画面上几乎看不见。改成 `AnimatedSlide` 从上方**向下平移吸附到底部**（360ms easeOutBack）+ 淡入；4px + 深色衬底，三层：轨道白22% / 已缓存浅白62% / 已播放主题色 |
+
+### 四、自检
+
+三根 0 错误。新增第二十轮规则：折射层必须局部 Rect 且无 `localToGlobal(`、
+`DockTransitionFrost` 必须挂在 main 且 dock 内不得残留 `GradientFrost(`、
+选中层不得有 `GlassSurface(`、勋章 `cy`、搜索 `badgeAllowEmpty`、
+`AnimatedSlide` 与锁按钮右移、首页不得再出现调试文字。旧的四组规则
+（要求首页有诊断文字、要求 Dock 用 GlassSurface）同步改写，避免误报。
+
+沙盒无 Flutter SDK，未实机编译；Kotlin 原版本轮未动。
+
+---
+
 ## 两条 fromIndex 编译错误修复 / 撤回 CI 诊断可视化（2026-12-05 · 第十九轮）
 
 ### 一、真正的 error（用户补截了日志开头）

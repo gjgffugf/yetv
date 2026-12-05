@@ -463,8 +463,10 @@ def check_liquid_glass():
                 add("E", f"{rel}: BackdropFilterLayer() 后必须通过 ..filter = 设置滤镜")
 
         dock = open(os.path.join(fr, "lib/ui/dock.dart"), encoding="utf-8").read()
-        if "GlassSurface(" not in dock:
-            add("E", "lib/ui/dock.dart: 底部栏未使用液态玻璃 Surface")
+        if "GlassSurface(" in dock:
+            add("E", "lib/ui/dock.dart: 选中层又嵌回玻璃按钮（硬编码按钮回归）")
+        if "ui.ImageFilter.blur" not in dock:
+            add("E", "lib/ui/dock.dart: Dock 内部缺均匀轻模糊")
         widgets = open(os.path.join(fr, "lib/ui/widgets.dart"), encoding="utf-8").read()
         # 旧版小写 glassCard() 已完全删除，调用点直接用 Luna 的 GlassCard
         if "glassCard(" in widgets:
@@ -651,8 +653,10 @@ def check_ui_and_download_fixes():
     if dk:
         if "SingleChildScrollView" not in dk or "scrollDirection: Axis.horizontal" not in dk:
             add("E", "Dock 不可左右滑动（会超出屏幕）")
-        if "radius: 26" not in dk:
+        if "BorderRadius.circular(26)" not in dk:
             add("E", "Dock 选中叠层不是椭圆胶囊")
+        if "GlassSurface(" in dk:
+            add("E", "Dock 选中叠层里仍有硬编码玻璃按钮")
     pl = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
     if pl:
         for k in ("onDoubleTap:", "_longPressSpeed", "showSpeedMenu",
@@ -819,9 +823,13 @@ def check_ui_and_download_fixes():
             add("E", "倍速按钮点击区未加大")
     hm4 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
     if hm4:
-        for k in ("_copyDiag", "_retry()", "_dupPages", "复制诊断信息"):
+        for k in ("_retry()", "_dupPages", "_pagingUnsupported"):
             if k not in hm4:
                 add("E", f"首页缺 {k}（加载更多失败无法定位/重试）")
+        # 面向用户的界面不得再出现开发调试文字
+        for k in ("复制诊断信息", "_copyDiag", "_lastResult"):
+            if k in hm4:
+                add("E", f"首页仍有面向用户的调试文字 {k}")
     ap4 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
     if ap4 and "'page': '" not in ap4:
         add("E", "douban 未同时传 page 参数（部分代理只认页码）")
@@ -830,7 +838,7 @@ def check_ui_and_download_fixes():
     hm5 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
     if hm5:
         for k in ("_pagingUnsupported", "_supplement()", "_fetchSupplement(",
-                  "page_size=100", "_supplementCursor", "服务端分页:"):
+                  "page_size=100", "_supplementCursor"):
             if k not in hm5:
                 add("E", f"首页缺 {k}（服务端忽略 start/page 时无法补量/诊断）")
         if "added.isEmpty) {\n        _pagingUnsupported = true;" not in hm5:
@@ -882,8 +890,8 @@ def check_ui_and_download_fixes():
         for k in ("_poolItems", "class _SourceItem", "kMainSections"):
             if k not in hm7:
                 add("E", f"home.dart 缺 {k}（跨栏目补量池不完整）")
-        if "四组均返回同一页" not in hm7:
-            add("E", "诊断文本未记录四组参数实测结论")
+        if "复制诊断信息" in hm7 or "_copyDiag" in hm7:
+            add("E", "首页仍暴露开发者诊断入口（面向用户应移除）")
     info.append("第十七轮：免抓包数据源自检 / 跨栏目补量池 / 实测结论 检查完成")
     # ---- 第十八轮：退出码3 修复 / 符阵与角标复刻 ----
     gw8 = _read(F("lib/ui/glass/glass_widgets.dart",
@@ -957,6 +965,54 @@ def check_ui_and_download_fixes():
         if txt and "===== 致命诊断" in txt:
             add("E", f"{rel}: 仍残留致命诊断可视化（用户要求撤回）")
     info.append("第十九轮：fromIndex 两条 error 修复 / CI 诊断可视化已撤回 检查完成")
+    # ---- 第二十轮：玻璃坐标归位 / Dock 过渡 / 勋章 / 角标 / 锁定进度条 ----
+    lr20 = _read(F("lib/ui/glass/luna_refraction.dart",
+                   "YETVPlusFlutter/lib/ui/glass/luna_refraction.dart"))
+    if lr20:
+        if "Rect.fromLTWH(0, 0, box.size.width" not in lr20:
+            add("E", "luna_refraction.dart 未改用卡片局部 Rect（玻璃会偏上）")
+        if "localToGlobal(" in lr20.split("/// 极淡的玻璃描边")[0]:
+            add("E", "luna_refraction.dart 仍取全局坐标（切页/滚动错位回归）")
+    gf20 = _read(F("lib/ui/glass/gradient_frost.dart",
+                   "YETVPlusFlutter/lib/ui/glass/gradient_frost.dart"))
+    if gf20 and "class DockTransitionFrost" not in gf20:
+        add("E", "gradient_frost.dart 缺 DockTransitionFrost")
+    mn20 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn20 and "DockTransitionFrost(dark:" not in mn20:
+        add("E", "main.dart 未把渐变模糊挂到 Dock 背后")
+    dk20 = _read(F("lib/ui/dock.dart", "YETVPlusFlutter/lib/ui/dock.dart"))
+    if dk20 and "GradientFrost(" in dk20:
+        add("E", "dock.dart 仍把渐变模糊放在里部")
+    rb20 = _read(F("lib/ui/rate_badge.dart",
+                   "YETVPlusFlutter/lib/ui/rate_badge.dart"))
+    if rb20:
+        if "final double cy = 28 * scale;" not in rb20:
+            add("E", "勋章圆牌中心未归位（偏下回归）")
+        if "allowEmpty" not in rb20:
+            add("E", "评分角标缺空评分装饰支持")
+    wd20 = _read(F("lib/ui/widgets.dart",
+                   "YETVPlusFlutter/lib/ui/widgets.dart"))
+    if wd20 and "badgeAllowEmpty" not in wd20:
+        add("E", "widgets.dart 未透传 badgeAllowEmpty")
+    sc20 = _read(F("lib/ui/search.dart",
+                   "YETVPlusFlutter/lib/ui/search.dart"))
+    if sc20:
+        if "badge: g.rate" not in sc20 or "badgeAllowEmpty: true" not in sc20:
+            add("E", "搜索结果右上角未显示评分角标")
+    md20 = _read(F("lib/core/models.dart",
+                   "YETVPlusFlutter/lib/core/models.dart"))
+    if md20 and "String get rate" not in md20:
+        add("E", "SearchGroup 缺 rate 聚合 getter")
+    pl20 = _read(F("lib/ui/player.dart",
+                   "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl20:
+        if "AnimatedSlide(" not in pl20:
+            add("E", "锁定进度条缺向下平移动画")
+        if "right: 12," not in pl20:
+            add("E", "横屏锁图标未移到右侧区域")
+        if "Colors.white.withValues(alpha: 0.62)" not in pl20:
+            add("E", "锁定进度条缺浅白缓存层")
+    info.append("第二十轮：玻璃坐标归位 / Dock 背后过渡 / 勋章归位 / 搜索角标 / 锁定进度条 检查完成")
 
 
 check_liquid_glass()

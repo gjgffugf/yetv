@@ -75,6 +75,14 @@ class SearchGroup {
 
   VideoItem get best => variants.isEmpty ? const VideoItem() : variants.first;
   int get sourceCount => variants.length;
+
+  /// 搜索结果里评分可能只在某个源上带，逐个找第一个非空的。
+  String get rate {
+    for (final VideoItem v in variants) {
+      if (v.rate.isNotEmpty) return v.rate;
+    }
+    return '';
+  }
 }
 
 class DetailInfo {

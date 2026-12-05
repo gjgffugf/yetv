@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
 import 'glass/glass_widgets.dart';
-import 'glass/gradient_frost.dart';
 
 class DockTab {
   final String route;
@@ -137,17 +137,36 @@ class _GlassDockState extends State<GlassDock> {
       final w = box.maxWidth;
       final itemW = math.max(_minItemW, w / n);
       final bottomPad = MediaQuery.paddingOf(context).bottom;
+      final bool dark = GlassScope.of(context).dark;
       return Padding(
         padding: EdgeInsets.fromLTRB(12, 0, 12, 12 + bottomPad),
         child: SizedBox(
           height: 64,
-          // Dock 背景：透出壁纸与影视网格，越往下越模糊（不是黑底）。
-          child: GradientFrost(
-            radius: 22,
-            dark: GlassScope.of(context).dark,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: AnimatedBuilder(
+          // Dock 内部只做一层很轻的均匀模糊 + 描边。
+          // 「由上而下递增模糊」已移到 Dock 背后（见 main.dart 的
+          // DockTransitionFrost）：它作用于影视网格的隐藏/显示过渡，
+          // 不再糊在 Dock 里部。
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 5.0, sigmaY: 5.0),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
+                    width: 1.0,
+                  ),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: dark ? 0.06 : 0.03),
+                    ],
+                  ),
+                ),
+                child: AnimatedBuilder(
                 animation: _scrollCtrl,
                 builder: (context, _) {
                   final off = _offset;
@@ -162,20 +181,19 @@ class _GlassDockState extends State<GlassDock> {
                         width: itemW - 12,
                         height: 52,
                         child: AnimatedScale(
-                          scale: _dragging ? 1.16 : 1.0,
+                          scale: _dragging ? 1.08 : 1.0,
                           duration: const Duration(milliseconds: 220),
                           curve: Curves.easeOutBack,
-                          child: GlassSurface(
-                            radius: 26,
-                            frost: 0.58,
-                            rimIntensity: 1.0,
-                            child: SizedBox.expand(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: widget.brand.withOpacity(
-                                      _dragging ? 0.12 : 0.06),
-                                  borderRadius: BorderRadius.circular(26),
-                                ),
+                          // 选中层只保留纯椭圆高亮：此前这里嵌了一个
+                          // GlassSurface（自带折射/按钮观感），看起来像
+                          // 硬编码的圆形按钮。图标统一由下面的内容层画。
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(26),
+                              color: widget.brand.withValues(alpha: 0.10),
+                              border: Border.all(
+                                color: widget.brand.withValues(alpha: 0.34),
+                                width: 1.0,
                               ),
                             ),
                           ),
@@ -246,7 +264,8 @@ class _GlassDockState extends State<GlassDock> {
             ),
           ),
         ),
-      );
-    });
+      ),
+    );
+  });
   }
 }

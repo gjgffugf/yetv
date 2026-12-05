@@ -10,9 +10,17 @@
 //   * 第十三轮换成官方 `ImageFilter.blur` → 稳定但只是磨砂，没有折射，
 //     用户明确不要。
 //   * 本轮：官方 `BackdropFilter` widget 承载 `ui.ImageFilter.shader`，
-//     filter 由 Luna 的 FragmentProgram 生成。Layer 生命周期交给 engine，
-//     不会错位/裁切/黑块；坐标用 RenderBox.localToGlobal 的**全局屏幕
-//     物理像素**，并监听 ScrollPosition 逐帧同步，滚动时折射跟着走。
+//     filter 由 Luna 的 FragmentProgram 生成。Layer 生命周期交给 engine。
+//
+// 【第二十轮修复：我的页玻璃「偏上」】
+//   旧实现用 `localToGlobal` 取**全局屏幕坐标**塞进 shader 的 uBarRectPx。
+//   但 widget 级 BackdropFilter 的 shader 是按「被过滤区域自身」求值的，
+//   传全局坐标会让玻璃 SDF 整体偏移；卡片越靠下偏得越多，浅色尤其明显。
+//   且 IndexedStack 切页不会触发依赖变化，非当前页的卡片可能一直停留在
+//   首次布局测到的坐标 —— 这就是「我的页偏上、深色不太明显」的根因。
+//   现改为只测**卡片自身尺寸**（局部 Rect 0,0,w,h），uniform 全部落在
+//   卡片局部坐标系：玻璃形状永远严格贴合卡片，与页面位置、滚动、切页无关。
+//   顺带去掉 ScrollPosition 监听（尺寸不随滚动变化），复杂度反而更低。
 //
 // shader 的 44 个 uniform 布局与 Luna `_resolveShaderFilter` 完全一致
 // （uSize 由 engine 填充，index 0/1 占位）。菜单/液滴形变相关项置 0，
@@ -67,9 +75,9 @@ class _LunaRefractionState extends State<LunaRefraction>
 
   final GlobalKey _key = GlobalKey();
   final ValueNotifier<Rect?> _rect = ValueNotifier<Rect?>(null);
-  ui.FragmentShader? _shader; // 复用：滚动每帧只重建 ImageFilter，不重建 shader
-  ScrollPosition? _scroll;
+  ui.FragmentShader? _shader; // 复用：尺寸变化时才重建 ImageFilter
   double _dpr = 1.0;
+  int _measureRetry = 0;
   bool _scheduled = false;
 
   @override
@@ -83,22 +91,27 @@ class _LunaRefractionState extends State<LunaRefraction>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _dpr = MediaQuery.devicePixelRatioOf(context);
-    final ScrollPosition? next = Scrollable.maybeOf(context)?.position;
-    if (!identical(next, _scroll)) {
-      _scroll?.removeListener(_measureNow);
-      _scroll = next;
-      _scroll?.addListener(_measureNow);
-    }
     _scheduleMeasure();
   }
 
   @override
-  void didChangeMetrics() => _scheduleMeasure();
+  void didUpdateWidget(covariant LunaRefraction old) {
+    super.didUpdateWidget(old);
+    // child / 主题变化可能改变卡片尺寸，重新量一次
+    _measureRetry = 0;
+    _scheduleMeasure();
+  }
+
+  @override
+  void didChangeMetrics() {
+    // 横竖屏切换：尺寸会变，重新量
+    _measureRetry = 0;
+    _scheduleMeasure();
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _scroll?.removeListener(_measureNow);
     // 不主动 dispose：ImageFilter.shader 会持有该 shader，
     // 已提交到 scene 的旧 filter 可能仍在引用它，交给 GC 更安全。
     _shader = null;
@@ -115,22 +128,23 @@ class _LunaRefractionState extends State<LunaRefraction>
     });
   }
 
-  /// 滚动过程中同步测量（layout 已完成，不需要再等一帧）。
+  /// 只量卡片自身尺寸：局部 Rect，不含任何屏幕/滚动偏移。
+  /// 这样 shader 的玻璃 SDF 永远正好贴在卡片上，切页/滚动都不会错位。
   void _measureNow() {
     if (!mounted) return;
     final RenderBox? box =
         _key.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.attached || !box.hasSize) {
-      _scheduleMeasure();
+      // 不可见页（IndexedStack 非当前 child）可能一直没布局；
+      // 限次重试，避免每帧挂一个 postFrame 回调。没量到时 filter 为 null，
+      // RefractionEdge 自绘描边仍然在正确位置，不会白屏也不会偏上。
+      if (_measureRetry++ < 12) _scheduleMeasure();
       return;
     }
-    final Offset tl = box.localToGlobal(Offset.zero);
-    final Rect r = Rect.fromLTWH(tl.dx, tl.dy, box.size.width, box.size.height);
+    _measureRetry = 0;
+    final Rect r = Rect.fromLTWH(0, 0, box.size.width, box.size.height);
     final Rect? old = _rect.value;
-    // 亚像素抖动不重建 filter，避免滚动时每帧都白刷一遍 GPU program。
     if (old == null ||
-        (old.left - r.left).abs() > 0.5 ||
-        (old.top - r.top).abs() > 0.5 ||
         (old.width - r.width).abs() > 0.5 ||
         (old.height - r.height).abs() > 0.5) {
       _rect.value = r;

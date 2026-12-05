@@ -970,13 +970,13 @@ class _PlayerSurface extends StatelessWidget {
                 ],
               ),
             ),
-            // 全屏时锁按钮常驻在根 Stack：不受 controls 自动隐藏影响，
-            // 之前放在 AnimatedOpacity 里，控件一收起就「不见了」。
+            // 全屏时锁按钮常驻在根 Stack：不受 controls 自动隐藏影响。
+            // 位置改到屏幕右侧（横屏视频右边的留白区域），不再压在画面顶部中间。
             if (fullscreen)
               Positioned(
-                top: 44,
-                left: 0,
-                right: 0,
+                right: 12,
+                top: 0,
+                bottom: 0,
                 child: Center(
                   child: SizedBox(
                     width: 48,
@@ -988,34 +988,53 @@ class _PlayerSurface extends StatelessWidget {
                   ),
                 ),
               ),
-            // 锁定态 2px 进度条也常驻：浅白缓存层 + 主题色已播层
-            if (locked)
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: SizedBox(
-                  height: 2,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                          child: ColoredBox(
-                              color: Colors.white.withOpacity(0.22))),
-                      FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: bufRatio.clamp(0.0, 1.0),
-                        child: ColoredBox(
-                            color: Colors.white.withOpacity(0.55)),
+            // 锁定态进度预览条：点击上锁后从上方平滑下移、吸附在底部。
+            // 三层：轨道(白22%) / 已缓存(浅白55%) / 已播放(主题色)。
+            // 做成 4px + 深色衬底，之前 2px 纯透明在亮画面上几乎看不见，
+            // 才会被误认为「没显示进度条」。
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: AnimatedSlide(
+                offset: locked ? Offset.zero : const Offset(0, 2.4),
+                duration: const Duration(milliseconds: 360),
+                curve: Curves.easeOutBack,
+                child: AnimatedOpacity(
+                  opacity: locked ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 240),
+                  child: IgnorePointer(
+                    child: Container(
+                      height: 4,
+                      color: Colors.black.withValues(alpha: 0.32),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: ColoredBox(
+                              color: Colors.white.withValues(alpha: 0.22),
+                            ),
+                          ),
+                          FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor:
+                                bufRatio.clamp(0.0, 1.0).toDouble(),
+                            child: ColoredBox(
+                              color: Colors.white.withValues(alpha: 0.62),
+                            ),
+                          ),
+                          FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor:
+                                playRatio.clamp(0.0, 1.0).toDouble(),
+                            child: ColoredBox(color: brand),
+                          ),
+                        ],
                       ),
-                      FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: playRatio.clamp(0.0, 1.0),
-                        child: ColoredBox(color: brand),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
+            ),
         ],
       ),
     );

@@ -117,6 +117,8 @@ class PosterImage extends StatefulWidget {
   final RateBadgeStyle badgeStyle;
   /// 中分档用主题色
   final Color badgeAccent;
+  /// 无评分时仍显示角标（只画星，不编造数字）
+  final bool badgeAllowEmpty;
   /// 来源数量（左上角「N源」）
   final String? sourceBadge;
   /// 来源名（右下角「极速资源」）
@@ -134,6 +136,7 @@ class PosterImage extends StatefulWidget {
     this.badge,
     this.badgeStyle = RateBadgeStyle.flag,
     this.badgeAccent = const Color(0xFFEC4899),
+    this.badgeAllowEmpty = false,
     this.sourceBadge,
     this.sourceName,
     this.season,
@@ -184,15 +187,17 @@ class _PosterImageState extends State<PosterImage> {
             ),
           ),
           // 右上：评分锦旗 / 勋章 / 圆点（MoonTVPlus .mtv-rate-* 复刻）
-          if (widget.badge != null && widget.badge!.isNotEmpty)
+          if ((widget.badge != null && widget.badge!.isNotEmpty) ||
+              widget.badgeAllowEmpty)
             Positioned(
               right: 6,
               top: 0,
               child: RateBadge(
-                rate: widget.badge!,
+                rate: widget.badge ?? '',
                 style: widget.badgeStyle,
                 accent: widget.badgeAccent,
                 scale: 0.82,
+                allowEmpty: widget.badgeAllowEmpty,
               ),
             ),
           // 左上：季数或来源数量

@@ -19,6 +19,7 @@ import 'ui/downloads.dart';
 import 'ui/mine.dart';
 import 'ui/admin.dart';
 import 'ui/floating_progress.dart';
+import 'ui/glass/gradient_frost.dart';
 import 'ui/glass/glass_widgets.dart';
 import 'luna/liquid_glass_surface.dart';
 
@@ -305,6 +306,16 @@ class _MainShellState extends State<MainShell> {
                 children: _pages,
               ),
             ),
+          ),
+          // Dock 背后的过渡渐变模糊：由上而下越糊，让影视网格平滑淡出，
+          // 不再被 Dock 上沿一条硬直线切断。它位于 body 内容之上、Dock 之下，
+          // 所以采到的是壁纸 + 海报，而不是 Dock 里部。
+          Positioned(
+            bottom: 64 + 12 + MediaQuery.paddingOf(context).bottom,
+            left: 0,
+            right: 0,
+            height: 96,
+            child: DockTransitionFrost(dark: st.darkMode),
           ),
           // 全局下载圆环：跨页面常驻，全屏播放时自动隐藏
           const FloatingProgress(),

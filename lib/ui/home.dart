@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../core/api.dart';
 import '../core/models.dart';
@@ -34,9 +33,7 @@ class _HomePageState extends State<HomePage> {
   bool _noMore = false;
   String _error = '';
   int _generation = 0; // 竞态保护：切栏目时丢弃旧请求的结果
-  String _lastResult = '尚未请求';
   int _dupPages = 0; // 连续「返回数据但全重复」的页数
-  String _diag = '';
   /// 已实测：服务端 /api/douban 忽略 start 与 page，永远回同一页。
   /// 置位后不再傻翻页，改走「大 page_size 试探 + 轮转其他子栏目补量」。
   bool _pagingUnsupported = false;
@@ -91,28 +88,6 @@ class _HomePageState extends State<HomePage> {
 
   String _cacheKey() => '${_sec.type}:$_tagName:$_page';
 
-  /// 生成一段可直接复制发给开发者的诊断文本。用户不需要懂接口，
-  /// 只需点「复制诊断信息」粘贴过来，就能判断是分页参数、代理缓存
-  /// 还是网络问题。
-  void _updateDiag(String result) {
-    final start = _page * _pageSize;
-    _diag = [
-      'YETV PLUS 首页加载诊断',
-      '服务器: ${context.read<AppState>().baseUrl}',
-      '数据源: ${context.read<AppState>().doubanProxyEnabled ? "直连豆瓣 CDN 代理（rexxar recent_hot，start/limit 生效）" : "站点 /api/douban（服务端忽略分页）"}',
-      '接口: ${context.read<AppState>().doubanProxyEnabled ? "rexxar/api/v2/subject/recent_hot/{kind}" : "/api/douban"}',
-      '栏目: ${_sec.name}  type=${_sec.type}  tag=$_tagName',
-      '分页: page=$_page  page_size=$_pageSize  start=$start  page参数=${_page + 1}',
-      '已加载: ${_items.length} 条',
-      '最近一次: $result',
-      '连续重复页: $_dupPages  已判到底: $_noMore',
-      '服务端分页: ${_pagingUnsupported ? "不支持（start/page/page_start/page_limit 四组均返回同一页，已实测）" : "未判定"}',
-      '数据源: ${context.read<AppState>().doubanProxyEnabled ? "直连豆瓣 CDN 代理" : "站点 /api/douban"}',
-      '补量: 已尝试 $_supplementSources 个来源 / 池 ${_poolItems.length} 项 / page_size=100 ${_bigPageTried ? "已试" : "未试"}',
-      '时间: ${DateTime.now()}',
-    ].join('\n');
-  }
-
   Future<void> _retry() async {
     setState(() {
       _error = '';
@@ -124,15 +99,6 @@ class _HomePageState extends State<HomePage> {
       _noMore = false;
     });
     await _load(reset: false);
-  }
-
-  Future<void> _copyDiag() async {
-    await Clipboard.setData(ClipboardData(text: _diag));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('诊断信息已复制，直接粘贴发给开发者即可'),
-          duration: Duration(seconds: 2)),
-    );
   }
 
   Future<void> _load({bool reset = true, String? fallbackTag}) async {
@@ -206,11 +172,6 @@ class _HomePageState extends State<HomePage> {
       } else {
         _dupPages = 0;
       }
-      final String result = apiEmpty
-          ? '接口返回空列表'
-          : '返回 ${list.length} 条 / 新增 ${added.length} 条'
-              '${added.isEmpty ? "（疑似重复页，服务端可能忽略 start/page）" : ""}';
-      _lastResult = result;
       setState(() {
         _items.addAll(added);
         _loading = false;
@@ -220,7 +181,6 @@ class _HomePageState extends State<HomePage> {
         // 只有「接口真的返回空」且没有补量来源时才算到底。
         if (_emptyPages >= 2 && !_pagingUnsupported) _noMore = true;
       });
-      _updateDiag(result);
       _maybeAutoFill();
       // 首屏主动试探 page_size=100：很多代理认 page_size 但不认分页，
       // 一次请求就能把内容从「只有第 1 版」变成几十上百条。
@@ -257,7 +217,6 @@ class _HomePageState extends State<HomePage> {
       // 关键：分页失败后回退页码，否则下一次重试会跳过这一页；
       // 且不再让 _error 永久阻塞 _loadMore（由 _retry 显式清）。
       if (!reset && _page > 0) _page--;
-      _lastResult = '异常: $e';
       setState(() {
         _loading = false;
         _loadingMore = false;
@@ -265,7 +224,6 @@ class _HomePageState extends State<HomePage> {
             ? '加载超时，可点下方「重试」'
             : '加载失败：$e';
       });
-      _updateDiag(_lastResult);
     }
   }
 
@@ -346,17 +304,12 @@ class _HomePageState extends State<HomePage> {
       if (label.startsWith('page_size=100') && added.isEmpty) {
         _pagingUnsupported = true;
       }
-      _lastResult = '$label 返回 ${list.length} 条 / 新增 ${added.length} 条'
-          '${added.isEmpty ? "（服务端忽略该参数）" : ""}';
       setState(() {
         _items.addAll(added);
         _loadingMore = false;
       });
-      _updateDiag(_lastResult);
     } catch (e) {
-      _lastResult = '$label 异常: $e';
       if (mounted) setState(() => _loadingMore = false);
-      _updateDiag(_lastResult);
     }
     // 补完若仍不满一屏，继续自动补；满屏则等用户上拉
     _maybeAutoFill();
@@ -612,33 +565,6 @@ class _HomePageState extends State<HomePage> {
                                         ),
                                       ],
                                     ),
-                                    if (_error.isNotEmpty || _pagingUnsupported)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 4),
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: _copyDiag,
-                                          child: Text(
-                                            '复制诊断信息（含分页实测结论）',
-                                            style: TextStyle(
-                                                color: state.brand,
-                                                fontSize: 10,
-                                                decoration:
-                                                    TextDecoration.underline),
-                                          ),
-                                        ),
-                                      ),
-                                    if (_error.isEmpty && !_pagingUnsupported)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 2),
-                                        child: Text(
-                                          '已 ${_items.length} 条 · $_lastResult',
-                                          style: TextStyle(
-                                              color: c.textSecondary
-                                                  .withOpacity(0.7),
-                                              fontSize: 9),
-                                        ),
-                                      ),
                                   ],
                                 ),
                               ),

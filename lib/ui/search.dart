@@ -208,9 +208,10 @@ class _SearchPageState extends State<SearchPage> {
                                           url: g.poster,
                                           baseUrl: st.baseUrl,
                                           fit: BoxFit.cover,
-                                          badge: g.best.rate.isEmpty
-                                              ? null
-                                              : g.best.rate,
+                                          // 右上角评分角标：站点没给分时
+                                          // 仍画锦旗/勋章的星，不编造数字。
+                                          badge: g.rate,
+                                          badgeAllowEmpty: true,
                                           badgeStyle: rateBadgeStyleFromIndex(st.rateBadgeStyle),
                                           badgeAccent: st.brand,
                                           sourceBadge: g.sourceCount > 1
