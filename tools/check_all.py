@@ -932,6 +932,31 @@ def check_ui_and_download_fixes():
         if key not in txt:
             add("E", f"{label} 缺 {key}（符阵/角标未接入）")
     info.append("第十八轮：退出码3 修复 / 符阵加载动效 / 评分锦旗勋章角标 检查完成")
+    # ---- 第十九轮：fromIndex 防回归 ----
+    rb9 = _read(F("lib/ui/rate_badge.dart",
+                  "YETVPlusFlutter/lib/ui/rate_badge.dart"))
+    if rb9:
+        if "rateBadgeStyleFromIndex" not in rb9:
+            add("E", "rate_badge.dart 缺顶层 rateBadgeStyleFromIndex")
+        if "static RateBadgeStyle fromIndex" in rb9:
+            add("E", "rate_badge.dart 仍有 RateBadge.fromIndex（易误写成枚举静态方法）")
+    for label, rel in (("home.dart", "lib/ui/home.dart"),
+                       ("search.dart", "lib/ui/search.dart")):
+        txt = _read(F(rel, "YETVPlusFlutter/" + rel))
+        if not txt:
+            continue
+        if "RateBadgeStyle.fromIndex" in txt:
+            add("E", f"{label} 仍调用 RateBadgeStyle.fromIndex（undefined_method）")
+        if "rateBadgeStyleFromIndex(" not in txt:
+            add("E", f"{label} 未使用 rateBadgeStyleFromIndex")
+    # 工作流已恢复简洁版：不得残留致命诊断可视化
+    for rel in (".github/workflows/build-flutter-apk.yml",
+                "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml",
+                ".github/workflows/build-both.yml"):
+        txt = _read(os.path.join(ROOT, rel))
+        if txt and "===== 致命诊断" in txt:
+            add("E", f"{rel}: 仍残留致命诊断可视化（用户要求撤回）")
+    info.append("第十九轮：fromIndex 两条 error 修复 / CI 诊断可视化已撤回 检查完成")
 
 
 check_liquid_glass()

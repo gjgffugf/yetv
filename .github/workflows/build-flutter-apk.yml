@@ -185,7 +185,6 @@ jobs:
           # 在「拉取依赖」之后、编译之前：analyzer 需要 package_config.json
           # 注意：--fatal-infos 只有正向形式，不能写 --no-fatal-infos（exit 64）
           dart analyze lib/ --no-fatal-warnings 2>&1 | tee /tmp/dart-analyze.log
-
       - name: 编译 Release APK（唯一构建 · 内置固定签名）
         run: |
           set -o pipefail

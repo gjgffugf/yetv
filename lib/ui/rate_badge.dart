@@ -10,6 +10,12 @@ import 'package:flutter/material.dart';
 /// 未复制任何 TS/CSS 源码文本。
 enum RateBadgeStyle { flag, medal, dot }
 
+/// 设置页存的 int → 枚举。顶层函数而非静态扩展方法：
+/// 上一轮误写成 `RateBadgeStyle.fromIndex(...)`（方法其实在 RateBadge 类上），
+/// 导致 home.dart / search.dart 报 undefined_method。
+RateBadgeStyle rateBadgeStyleFromIndex(int i) => RateBadgeStyle.values[
+    i.clamp(0, RateBadgeStyle.values.length - 1).toInt()];
+
 class _Palette {
   const _Palette(this.a, this.b, this.ink, this.glow);
   final Color a;
@@ -72,51 +78,47 @@ class RateBadge extends StatelessWidget {
   final Color accent;
   final double scale;
 
-  static RateBadgeStyle fromIndex(int i) => RateBadgeStyle.values[
-      i.clamp(0, RateBadgeStyle.values.length - 1).toInt()];
-
   @override
   Widget build(BuildContext context) {
     if (rate.isEmpty) return const SizedBox.shrink();
     final _Palette pal = _paletteOf(rate, accent);
-    Widget child = const SizedBox.shrink();
-    switch (style) {
-      case RateBadgeStyle.flag:
-        child = SizedBox(
-          width: 34 * scale,
-          height: 52 * scale,
-          child: CustomPaint(
-              painter: _FlagPainter(rate: rate, pal: pal, scale: scale)),
-        );
-      case RateBadgeStyle.medal:
-        child = SizedBox(
-          width: 34 * scale,
-          height: 56 * scale,
-          child: CustomPaint(
-              painter: _MedalPainter(rate: rate, pal: pal, scale: scale)),
-        );
-      case RateBadgeStyle.dot:
-        child = Container(
-          width: 28 * scale,
-          height: 28 * scale,
-          alignment: Alignment.center,
-          decoration: const BoxDecoration(
-            color: Color(0xFFEC4899),
-            shape: BoxShape.circle,
-            boxShadow: <BoxShadow>[
-              BoxShadow(color: Color(0x55000000), blurRadius: 5)
-            ],
-          ),
-          child: Text(
-            rate,
-            style: TextStyle(
-                color: Colors.white,
-                fontSize: 11 * scale,
-                fontWeight: FontWeight.w800),
-          ),
-        );
+    // 每支显式 return：不依赖 Dart 3「case 可省略 break」的语言版本语义，
+    // 也避免任何分析器把此处判成 fallthrough。
+    if (style == RateBadgeStyle.flag) {
+      return SizedBox(
+        width: 34 * scale,
+        height: 52 * scale,
+        child: CustomPaint(
+            painter: _FlagPainter(rate: rate, pal: pal, scale: scale)),
+      );
     }
-    return child;
+    if (style == RateBadgeStyle.medal) {
+      return SizedBox(
+        width: 34 * scale,
+        height: 56 * scale,
+        child: CustomPaint(
+            painter: _MedalPainter(rate: rate, pal: pal, scale: scale)),
+      );
+    }
+    return Container(
+      width: 28 * scale,
+      height: 28 * scale,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: Color(0xFFEC4899),
+        shape: BoxShape.circle,
+        boxShadow: <BoxShadow>[
+          BoxShadow(color: Color(0x55000000), blurRadius: 5)
+        ],
+      ),
+      child: Text(
+        rate,
+        style: TextStyle(
+            color: Colors.white,
+            fontSize: 11 * scale,
+            fontWeight: FontWeight.w800),
+      ),
+    );
   }
 }
 

@@ -85,6 +85,47 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 两条 fromIndex 编译错误修复 / 撤回 CI 诊断可视化（2026-12-05 · 第十九轮）
+
+### 一、真正的 error（用户补截了日志开头）
+
+```
+error - ui/home.dart:542:68 - The method 'fromIndex' isn't defined
+       for the type 'RateBadgeStyle'. - undefined_method
+error - ui/search.dart:214:70 - The method 'fromIndex' isn't defined
+       for the type 'RateBadgeStyle'. - undefined_method
+```
+
+**根因**：`fromIndex` 我写在了 `RateBadge`（StatelessWidget）类里，
+调用却写成 **`RateBadgeStyle.fromIndex(...)`**（enum 上的静态方法）。
+Dart 里静态成员不跨类型继承，enum 上当然找不到 → 两条 `undefined_method`
+→ `dart analyze` 退出码 3。
+
+**修法**：改成顶层函数 `rateBadgeStyleFromIndex(int i)`，两个调用点都用它，
+不依赖任何「enum 增强 / 静态扩展」的语言版本语义。同时把
+`RateBadge.fromIndex` 删掉，避免以后再写错类名。
+
+### 二、按用户要求撤回上一轮的 CI 改动
+
+用户确认「是我没截好」，不需要额外诊断可视化。两份 Flutter 工作流的
+`Dart 静态分析` 步骤恢复成原来的简洁版：
+
+```bash
+set -o pipefail
+dart analyze lib/ --no-fatal-warnings 2>&1 | tee /tmp/dart-analyze.log
+```
+
+「输出编译错误明细（失败时）」也恢复原 grep，去掉新增的小写 error 模式
+和 `head -40`。自检里的第十九轮规则同步替换成 **fromIndex 防回归**：
+禁止 `RateBadgeStyle.fromIndex`、要求顶层函数存在且两处调用都用它。
+
+### 三、自检
+
+三根 0 错误、括号 / YAML / 43 个 run 块 / 相对 import / Luna shader 一致性
+全过。沙盒无 Flutter SDK，未实机编译；Kotlin 原版本轮未动。
+
+---
+
 ## 退出码 3 修复 / 符阵加载动效与海报角标复刻（2026-12-05 · 第十八轮）
 
 ### 一、CI「退出代码 3」只有 1 个 error

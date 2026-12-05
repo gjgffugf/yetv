@@ -211,8 +211,7 @@ class _SearchPageState extends State<SearchPage> {
                                           badge: g.best.rate.isEmpty
                                               ? null
                                               : g.best.rate,
-                                          badgeStyle: RateBadgeStyle.fromIndex(
-                                              st.rateBadgeStyle),
+                                          badgeStyle: rateBadgeStyleFromIndex(st.rateBadgeStyle),
                                           badgeAccent: st.brand,
                                           sourceBadge: g.sourceCount > 1
                                               ? '${g.sourceCount}源'

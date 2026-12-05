@@ -539,8 +539,7 @@ class _HomePageState extends State<HomePage> {
                                         baseUrl: base,
                                         fit: BoxFit.cover,
                                         badge: d.rate.isEmpty ? null : d.rate,
-                                        badgeStyle: RateBadgeStyle.fromIndex(
-                                            state.rateBadgeStyle),
+                                        badgeStyle: rateBadgeStyleFromIndex(state.rateBadgeStyle),
                                         badgeAccent: state.brand,
                                       ),
                                     ),
