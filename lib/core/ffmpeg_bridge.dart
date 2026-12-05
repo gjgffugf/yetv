@@ -63,10 +63,13 @@ class FFmpegBridge {
     return ((h * 3600 + mi * 60 + sec) * 1000).round();
   }
 
-  /// 把已下载合并好的 .ts 转成 .mp4，输出到手机 Download 目录。
+  /// 把已下载的 m3u8 分片转成 .mp4，输出到手机 Download 目录。
+  /// [concatList] 存在时优先用 concat demuxer 逐个读分片（时间戳正确累加，
+  /// 不会片尾跳回片头）；否则退回单个合并 .ts 并强制重新生成 PTS。
   /// [onProgress] 回调 0~100（或 -1 表示失败）；返回生成的 mp4 路径。
   static Future<String?> convertTsToMp4(
     String input, {
+    String? concatList,
     required String title,
     required void Function(int percent, String message) onProgress,
   }) async {
@@ -78,9 +81,15 @@ class FFmpegBridge {
 
     final dir = await downloadDir();
     final out = '$dir/${safeName(title)}.mp4';
-    // -y 覆盖同名；-c copy 保持所有属性不变
-    final cmd = '-y -i "$input" -c copy -bsf:a aac_adtstoasc '
-        '-movflags +faststart "$out"';
+    final useConcat = concatList != null && File(concatList).existsSync();
+    // -y 覆盖同名；-c copy 不重编码，编码/分辨率/帧率/音轨全部原样保留。
+    // concat demuxer 是修复「片尾出现片头画面」的关键：每个 TS 分片自己的
+    // PCR/PTS 都从 0 开始，按字节拼接后 ffmpeg -c copy 会按回绕时间戳排序。
+    final cmd = useConcat
+        ? '-y -f concat -safe 0 -i "$concatList" -c copy '
+            '-bsf:a aac_adtstoasc -movflags +faststart "$out"'
+        : '-y -fflags +genpts -avoid_negative_ts make_zero -i "$input" '
+            '-c copy -bsf:a aac_adtstoasc -movflags +faststart "$out"';
 
     onProgress(0, '正在解析时长…');
     int totalMs = 0;

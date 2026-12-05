@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -40,6 +39,30 @@ class GlassScope extends InheritedWidget {
       rimIntensity != oldWidget.rimIntensity;
 }
 
+/// 滚动感知：滑动期间把玻璃卡片临时降级成矢量材质。
+///
+/// 原因：`BackdropFilterLayer(ImageFilter.shader)` 的 uniform 里存的是**全局
+/// 物理坐标**，而滚动时 Flutter 只平移 layer、不重新 paint，uniform 还是旧的，
+/// 折射形状就跟背景错位（用户看到的「一滑动就错位，停下手又正常」）。
+/// 滚动中改走矢量玻璃，停下后再恢复完整 shader，此时会重新 paint 取到新坐标。
+/// 顺带砍掉滚动帧里几十次 GPU shader pass，这也是「卡」的主因之一。
+class GlassPerfScope extends InheritedNotifier<ValueNotifier<bool>> {
+  const GlassPerfScope({
+    super.key,
+    // 参数名与父类 InheritedNotifier 一致，调用点写 notifier: xxx。
+    // 注意：不能同时用 `required super.child` 又写显式 `: super(...)`，
+    // Dart 不允许 super-parameters 与显式 super 构造调用混用。
+    required ValueNotifier<bool> notifier,
+    required Widget child,
+  }) : super(notifier: notifier, child: child);
+
+  static bool scrollingOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlassPerfScope>()
+          ?.notifier
+          ?.value ??
+      false;
+}
+
 /// 管着每张玻璃卡片自己的 FragmentShader 实例。
 /// 程序只编译一次（LiquidGlassShaderCache），实例随 widget 生命周期释放。
 class GlassSurface extends StatefulWidget {
@@ -56,6 +79,7 @@ class GlassSurface extends StatefulWidget {
     this.lightAngle = 0,
     this.touch,
     this.tintAlpha = 0.10,
+    this.lightweight = false,
   });
 
   final Widget child;
@@ -65,6 +89,8 @@ class GlassSurface extends StatefulWidget {
   final double press, ripple, focus, timeRad, lightAngle;
   final Offset? touch;
   final double tintAlpha;
+  /// 小控件（图标按钮 / 开关液滴等）用矢量玻璃，不占 GPU shader pass。
+  final bool lightweight;
 
   @override
   State<GlassSurface> createState() => _GlassSurfaceState();
@@ -97,8 +123,12 @@ class _GlassSurfaceState extends State<GlassSurface> {
   Widget build(BuildContext context) {
     final scope = GlassScope.of(context);
     final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 2.0;
+    // 滚动中 / 轻量控件 / shader 未就绪 → 走矢量玻璃，避免错位与掉帧
+    final useShader = !widget.lightweight &&
+        !GlassPerfScope.scrollingOf(context) &&
+        _shader != null;
     return LiquidGlassSurface(
-      shader: _shader,
+      shader: useShader ? _shader : null,
       dpr: dpr,
       radius: widget.radius,
       frost: widget.frost ?? scope.frost,
@@ -279,6 +309,7 @@ class GlassTextButton extends StatelessWidget {
       onTap: onPressed,
       child: GlassSurface(
         radius: radius,
+        lightweight: true,
         frost: 0.24,
         rimIntensity: 0.55,
         tintAlpha: 0.06,
@@ -321,6 +352,7 @@ class GlassOutlinedButton extends StatelessWidget {
       onTap: onPressed,
       child: GlassSurface(
         radius: radius,
+        lightweight: true,
         frost: 0.34,
         rimIntensity: 1.0,
         tintAlpha: 0.08,
@@ -370,6 +402,7 @@ class GlassIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget inner = GlassSurface(
       radius: radius,
+      lightweight: true,
       frost: 0.40,
       rimIntensity: 0.9,
       tintAlpha: 0.12,
@@ -428,6 +461,7 @@ class GlassSwitch extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 3),
             child: GlassSurface(
               radius: 12,
+              lightweight: true,
               frost: 0.55,
               rimIntensity: 1.0,
               tintAlpha: 0.20,
@@ -489,79 +523,23 @@ class GlassSlider extends StatelessWidget {
   }
 }
 
-/// 全屏折射背景：整屏一层薄晶体 + 三颗缓慢漂移的液态玻璃滴。
-/// 复刻 Luna 的「背景也参与折射」观感，而不是只在控件上贴玻璃。
-class GlassRefractionBackdrop extends StatefulWidget {
+/// 背景折射层（已按实机反馈精简为**不绘制**）。
+///
+/// 旧实现是「整屏薄晶体 shader + 3 颗持续漂移的液滴 + 14s 无限动画」：
+/// - 每帧都要重绘一次全屏 `BackdropFilterLayer(ImageFilter.shader)`，
+///   再叠 3 个 shader 方块 → 首页/我的页明显掉帧（Luna 不这么做）；
+/// - 全屏 frost 相当于给背景蒙了一层灰「遮罩」；
+/// - 那几颗液滴就是截图里看到的两个圆形暗斑；
+/// - 滚动时与卡片 shader 的全局坐标一起错位。
+///
+/// Luna 的观感来自**控件本身**的折射（卡片 / Dock / 按钮），背景保持干净。
+/// 所以这里保留类名兼容调用点，但只透传 child，不产生任何 GPU pass。
+/// 卡片仍是完整的 Snell 折射 + Cauchy 色散 + Fresnel 边缘光（静止时）。
+class GlassRefractionBackdrop extends StatelessWidget {
   const GlassRefractionBackdrop({super.key, this.child});
 
   final Widget? child;
 
   @override
-  State<GlassRefractionBackdrop> createState() =>
-      _GlassRefractionBackdropState();
-}
-
-class _GlassRefractionBackdropState extends State<GlassRefractionBackdrop>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 14),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        final t = _ctrl.value * math.pi * 2;
-        return Stack(
-          children: [
-            // 整屏薄晶体：边缘产生一圈极淡的 Fresnel 光
-            Positioned.fill(
-              child: IgnorePointer(
-                child: GlassSurface(
-                  radius: 64,
-                  frost: 0.12,
-                  rimIntensity: 0.42,
-                  tintAlpha: 0.025,
-                  lightAngle: t * 0.12,
-                  timeRad: t,
-                  child: const SizedBox.expand(),
-                ),
-              ),
-            ),
-            // 漂浮液滴：位置随时间做简谐漂移，折射出流动的背景
-            for (int i = 0; i < 3; i++)
-              Positioned(
-                left: (0.10 + 0.30 * i + 0.055 * math.sin(t + i * 1.7)) *
-                    MediaQuery.sizeOf(context).width,
-                top: (0.16 + 0.24 * i + 0.062 * math.cos(t * 0.8 + i)) *
-                    MediaQuery.sizeOf(context).height,
-                child: IgnorePointer(
-                  child: GlassSurface(
-                    radius: 84,
-                    frost: 0.20,
-                    rimIntensity: 0.78,
-                    tintAlpha: 0.04,
-                    lightAngle: t * 0.22 + i,
-                    timeRad: t,
-                    child: SizedBox(
-                      width: 120 + 34.0 * i,
-                      height: 120 + 34.0 * i,
-                    ),
-                  ),
-                ),
-              ),
-            if (widget.child != null) Positioned.fill(child: widget.child!),
-          ],
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => child ?? const SizedBox.shrink();
 }

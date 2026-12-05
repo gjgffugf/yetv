@@ -64,7 +64,12 @@ class Prefs {
   Future<void> setDownloadThreads(int v) async =>
       (await sp).setInt('download_threads', v.clamp(1, 32));
 
-  Future<double> get bgDim async => (await sp).getDouble('bg_dim') ?? 0.35;
+  /// 默认 0：不再给背景蒙灰。只有用户在设置里拖过「暗化程度」才存值。
+  Future<double> get bgDim async {
+    final p = await sp;
+    if (!p.containsKey('bg_dim')) return 0.0;
+    return p.getDouble('bg_dim') ?? 0.0;
+  }
   Future<void> setBgDim(double v) async => (await sp).setDouble('bg_dim', v);
 
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;

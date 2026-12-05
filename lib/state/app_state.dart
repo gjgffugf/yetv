@@ -18,7 +18,7 @@ class AppState extends ChangeNotifier {
   /// 全屏播放时为 true：全局下载圆环此时隐藏
   bool fullscreenActive = false;
   String bgPath = '';
-  double bgDim = 0.35;
+  double bgDim = 0.0;
   String siteName = 'YETVPLUS';
   String announcement = '';
   bool registerEnabled = false;

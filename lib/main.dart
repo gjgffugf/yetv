@@ -215,7 +215,7 @@ class _MainShellState extends State<MainShell> {
     _pages = [
       HomePage(api: widget.api, prefs: widget.prefs),
       SearchPage(api: widget.api, prefs: widget.prefs),
-      const DownloadsPage(),
+      DownloadsPage(api: widget.api, prefs: widget.prefs),
       AdminPage(api: widget.api, prefs: widget.prefs),
       MinePage(
         api: widget.api,
@@ -242,8 +242,14 @@ class _MainShellState extends State<MainShell> {
   @override
   void dispose() {
     context.read<AppState>().removeListener(_applyRefresh);
+    _scrollStopTimer?.cancel();
+    _scrolling.dispose();
     super.dispose();
   }
+
+  /// 滚动期间通知所有玻璃卡片临时降级（修滑动错位 + 省 GPU）
+  final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
+  Timer? _scrollStopTimer;
 
   int _indexOf(String route) =>
       kAllTabs.indexWhere((t) => t.route == route).clamp(0, kAllTabs.length - 1);
@@ -259,13 +265,26 @@ class _MainShellState extends State<MainShell> {
       });
     }
 
-    return Scaffold(
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
+          _scrollStopTimer?.cancel();
+          if (!_scrolling.value) _scrolling.value = true;
+        } else if (n is ScrollEndNotification) {
+          _scrollStopTimer?.cancel();
+          _scrollStopTimer = Timer(const Duration(milliseconds: 180), () {
+            _scrolling.value = false;
+          });
+        }
+        return false; // 不拦截，列表照常滚动
+      },
+      child: GlassPerfScope(
+        notifier: _scrolling,
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
           Positioned.fill(child: AppBackground(state: st)),
-          // 复刻 Luna 的折射背景：整屏薄晶体 + 漂浮液态玻璃滴
-          const Positioned.fill(child: IgnorePointer(child: GlassRefractionBackdrop())),
           SafeArea(
             bottom: false,
             child: SizedBox.expand(
@@ -297,6 +316,8 @@ class _MainShellState extends State<MainShell> {
         current: _current,
         brand: st.brand,
         onSelect: (r) => setState(() => _current = r),
+      ),
+        ),
       ),
     );
   }

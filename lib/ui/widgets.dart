@@ -53,9 +53,12 @@ class AppBackground extends StatelessWidget {
             height: double.infinity,
             errorBuilder: (_, __, ___) => const SizedBox.shrink(),
           );
+    // 默认不加整屏黑遮罩（实机反馈背景发灰）。只有用户主动把「暗化程度」
+    // 调到 > 0 时才叠加，且仍是实时生效。
     return Stack(children: [
       Positioned.fill(child: image),
-      Positioned.fill(child: ColoredBox(color: Colors.black.withOpacity(dim))),
+      if (dim > 0.001)
+        Positioned.fill(child: ColoredBox(color: Colors.black.withOpacity(dim))),
     ]);
   }
 }

@@ -410,6 +410,13 @@ def check_liquid_glass():
         for uf in sorted(glob.glob(os.path.join(fr, "lib/ui/*.dart"))):
             t = open(uf, encoding="utf-8").read()
             rel = os.path.relpath(uf, ROOT)
+            # 播放页控制条按实机反馈改为纯图标（去圆形玻璃底），不再强制玻璃化
+            if rel.endswith("player.dart"):
+                if "GlassIconButton(" in t:
+                    add("E", f"{rel}: 播放控制条仍有带圆形玻璃底的 GlassIconButton")
+                if "_plainPlayerIcon" not in t:
+                    add("E", f"{rel}: 播放控制条缺纯图标按钮 _plainPlayerIcon")
+                continue
             for old in ("ElevatedButton(", "TextButton(", "OutlinedButton(",
                         "IconButton(", "Slider("):
                 if re.search(r"(?<![.\w])" + re.escape(old[:-1]) + r"\(", t):
@@ -419,10 +426,15 @@ def check_liquid_glass():
                 add("E", f"{rel}: 用了玻璃组件但缺 import 'glass/glass_widgets.dart'")
 
         main_dart = open(os.path.join(fr, "lib/main.dart"), encoding="utf-8").read()
-        for kw in ("GlassScope", "GlassRefractionBackdrop",
+        for kw in ("GlassScope", "GlassPerfScope",
                    "LiquidGlassShaderCache.preloadAll"):
             if kw not in main_dart:
-                add("E", f"lib/main.dart 缺 {kw}（全局玻璃作用域/折射背景/预编译）")
+                add("E", f"lib/main.dart 缺 {kw}（全局玻璃作用域/滚动降级/预编译）")
+        # 整屏薄晶体 + 漂移液滴已按实机反馈移除（卡 / 圆形暗斑 / 遮罩 / 错位）
+        if "Positioned.fill(child: IgnorePointer(child: GlassRefractionBackdrop()))" in main_dart:
+            add("E", "lib/main.dart 又挂回了整屏折射背景（会卡顿并出现圆形暗斑）")
+        if "ScrollNotification" not in main_dart:
+            add("E", "lib/main.dart 缺滚动感知（玻璃卡片滑动会错位）")
         # BackdropFilterLayer 是 framework(rendering.dart) 层类，不在 dart:ui。
         # 且 Flutter 3.50 把构造参数从 {filter:, blendMode:} 改成私有名，
         # 必须统一用「无参构造 + 公开 setter」才跨版本可编译。
@@ -515,7 +527,83 @@ def check_liquid_glass():
 
 
 
+def _locate(*cands):
+    for c in cands:
+        p = os.path.join(ROOT, c)
+        if os.path.exists(p):
+            return p
+    return None
+
+def _read(path):
+    try:
+        return open(path, encoding="utf-8").read()
+    except Exception:
+        return ""
+
+def check_ui_and_download_fixes():
+    """2026-12-05 实机反馈 9 项的回归防护。"""
+    F = lambda *c: _locate(*c)
+    # ---- Flutter ----
+    gw = _read(F("lib/ui/glass/glass_widgets.dart",
+                 "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
+    if gw:
+        if "class GlassRefractionBackdrop extends StatelessWidget" not in gw:
+            add("E", "液态玻璃折射背景未精简为无绘制实现（卡顿/圆形暗斑）")
+        if "AnimationController" in gw or "for (int i = 0; i < 3; i++)" in gw:
+            add("E", "液态玻璃背景又出现全屏动画或漂移液滴")
+        if "class GlassPerfScope" not in gw or "lightweight" not in gw:
+            add("E", "缺滚动降级 / 轻量玻璃控件（滑动错位与掉帧）")
+    wd = _read(F("lib/ui/widgets.dart", "YETVPlusFlutter/lib/ui/widgets.dart"))
+    if wd and "if (dim > 0.001)" not in wd:
+        add("E", "AppBackground 默认仍在蒙整屏黑遮罩")
+    pf = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf and "containsKey('bg_dim')" not in pf:
+        add("E", "bgDim 默认值不是 0（背景会发灰）")
+    hm = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm and "_maybeAutoFill" not in hm:
+        add("E", "首页缺自动续加载（数据不足一屏时永远滚不动）")
+    fp = _read(F("lib/ui/floating_progress.dart",
+                 "YETVPlusFlutter/lib/ui/floating_progress.dart"))
+    if fp:
+        if "dl.tasks.isEmpty" not in fp:
+            add("E", "下载圆环仍在无任务时常驻")
+        if "'已完成'" not in fp:
+            add("E", "下载圆环完成态未显示绿色「已完成」")
+    ds = _read(F("lib/core/download_service.dart",
+                 "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds:
+        if "FileMode.write" not in ds:
+            add("E", "m3u8 仍用 append 续写 .part（片尾会重复片头）")
+        if "concat.txt" not in ds or "concatPath" not in ds:
+            add("E", "m3u8 缺 ffmpeg concat 清单（TS 时间戳回绕）")
+    fb = _read(F("lib/core/ffmpeg_bridge.dart",
+                 "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    if fb and "-f concat -safe 0" not in fb:
+        add("E", "Flutter ffmpeg 未用 concat demuxer（片尾串片头）")
+    dl = _read(F("lib/ui/downloads.dart", "YETVPlusFlutter/lib/ui/downloads.dart"))
+    if dl and "离线播放" not in dl:
+        add("E", "Flutter 下载页缺离线播放按钮")
+    # ---- Kotlin ----
+    kfb = _read(F("app/src/main/java/com/yetvplus/nativeapp/data/FFmpegBridge.kt",
+                  "moontv/app/src/main/java/com/yetvplus/nativeapp/data/FFmpegBridge.kt"))
+    if kfb and "-f concat -safe 0" not in kfb:
+        add("E", "Kotlin ffmpeg 未用 concat demuxer（片尾串片头）")
+    kr = _read(F("app/src/main/java/com/yetvplus/nativeapp/ui/GlobalDownloadRing.kt",
+                 "moontv/app/src/main/java/com/yetvplus/nativeapp/ui/GlobalDownloadRing.kt"))
+    if kr:
+        if "tasks.isEmpty()" not in kr:
+            add("E", "Kotlin 下载圆环仍在无任务时常驻")
+        if '"已完成"' not in kr:
+            add("E", "Kotlin 下载圆环完成态未显示绿色「已完成」")
+    kd = _read(F("app/src/main/java/com/yetvplus/nativeapp/ui/screens/DownloadScreen.kt",
+                 "moontv/app/src/main/java/com/yetvplus/nativeapp/ui/screens/DownloadScreen.kt"))
+    if kd and "离线播放" not in kd:
+        add("E", "Kotlin 下载页缺离线播放按钮")
+    info.append("实机反馈 9 项回归检查完成")
+
+
 check_liquid_glass()
+check_ui_and_download_fixes()
 
 print("\n".join("  "+x for x in info))
 print(f"\n=== 错误 {len(issues)} / 警告 {len(warns)} ===")

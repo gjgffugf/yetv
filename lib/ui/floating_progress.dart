@@ -3,7 +3,8 @@ import 'package:provider/provider.dart';
 import '../core/download_service.dart';
 import '../state/app_state.dart';
 
-/// 全局下载圆环：右下角常驻，跨页面不消失，只在全屏播放时隐藏。
+/// 全局下载圆环：仅存在下载任务时显示（没有任务不常驻），跨页面不消失，
+/// 全屏播放时隐藏；全部完成显示绿色「已完成」，不再只写 100%。
 /// 圆弧 = 当前总进度，圆心 = 百分比，颜色跟随主题色，可任意拖动。
 class FloatingProgress extends StatefulWidget {
   const FloatingProgress({super.key});
@@ -20,7 +21,8 @@ class _FloatingProgressState extends State<FloatingProgress> {
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
     final dl = context.watch<DownloadService>();
-    if (st.fullscreenActive) {
+    // 全屏播放、或完全没有下载任务 → 不常驻
+    if (st.fullscreenActive || dl.tasks.isEmpty) {
       return const Positioned.fill(child: SizedBox.shrink());
     }
 
@@ -42,8 +44,13 @@ class _FloatingProgressState extends State<FloatingProgress> {
                   t.status == DownloadStatus.converting ||
                   t.status == DownloadStatus.paused)
               .toList();
+          // 没有任何活跃任务、且列表里全是已完成 → 绿色「已完成」态
+          final allDone = active.isEmpty &&
+              dl.tasks.every((t) => t.status == DownloadStatus.completed);
           double ratio = 0;
-          if (active.isNotEmpty) {
+          if (allDone) {
+            ratio = 1.0;
+          } else if (active.isNotEmpty) {
             double sum = 0;
             for (final t in active) {
               sum += t.status == DownloadStatus.converting
@@ -51,10 +58,9 @@ class _FloatingProgressState extends State<FloatingProgress> {
                   : (t.percent > 0 ? t.percent / 100 : 0);
             }
             ratio = sum / active.length;
-          } else if (dl.tasks.any((t) => t.status == DownloadStatus.completed)) {
-            ratio = 1.0;
           }
           final pct = (ratio * 100).round();
+          final ringColor = allDone ? Colors.greenAccent : st.brand;
 
           return Stack(
             children: [
@@ -77,8 +83,8 @@ class _FloatingProgressState extends State<FloatingProgress> {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: const Color(0xE61A1A26),
-                      border:
-                          Border.all(color: st.brand.withOpacity(0.55), width: 1),
+                      border: Border.all(
+                          color: ringColor.withOpacity(0.65), width: 1),
                       boxShadow: [
                         BoxShadow(
                             color: Colors.black.withOpacity(0.35),
@@ -86,13 +92,14 @@ class _FloatingProgressState extends State<FloatingProgress> {
                       ],
                     ),
                     child: CustomPaint(
-                      painter: _RingPainter(ratio.clamp(0.0, 1.0), st.brand),
+                      painter: _RingPainter(ratio.clamp(0.0, 1.0), ringColor),
                       child: Center(
                         child: Text(
-                          active.isEmpty && ratio == 0 ? '0%' : '$pct%',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
+                          allDone ? '已完成' : '$pct%',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: allDone ? Colors.greenAccent : Colors.white,
+                            fontSize: allDone ? 9 : 11,
                             fontWeight: FontWeight.bold,
                           ),
                         ),

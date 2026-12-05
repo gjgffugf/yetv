@@ -27,6 +27,9 @@ class PlayerPage extends StatefulWidget {
   final int index;
   final List<VideoItem> variants;
   final int variantIndex;
+  /// 离线播放：直接播本地 mp4，不走网络/选集/源切换
+  final bool offline;
+  final String localPath;
 
   const PlayerPage({
     super.key,
@@ -40,6 +43,8 @@ class PlayerPage extends StatefulWidget {
     required this.index,
     required this.variants,
     required this.variantIndex,
+    this.offline = false,
+    this.localPath = '',
   });
 
   @override
@@ -70,9 +75,17 @@ class _PlayerPageState extends State<PlayerPage> {
     _index = widget.index;
     _variant = widget.variantIndex;
     _episodes = widget.episodes;
-    _playUrl = _episodes.isNotEmpty ? _episodes[_index.clamp(0, _episodes.length - 1)] : '';
-    _checkNetworkThenStart();
-    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+    _playUrl = widget.offline
+        ? widget.localPath
+        : (_episodes.isNotEmpty
+            ? _episodes[_index.clamp(0, _episodes.length - 1)]
+            : '');
+    if (widget.offline) {
+      _start();
+    } else {
+      _checkNetworkThenStart();
+      _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+    }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   }
 
@@ -115,28 +128,33 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     setState(() {
       _buffering = true;
-      _step = '正在缓冲…';
+      _step = widget.offline ? '正在打开本地文件…' : '正在缓冲…';
     });
     final old = _ctrl;
     _ctrl?.removeListener(_onTick);
-    final c = VideoPlayerController.networkUrl(
-      Uri.parse(_playUrl),
-      httpHeaders: const {
-        'User-Agent':
-            'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
-        'Referer': 'https://ytv.ffurry.cc.cd/',
-      },
-    );
+    // 离线播放用 file controller；在线才走 networkUrl + UA/Referer
+    final c = widget.offline
+        ? VideoPlayerController.file(File(widget.localPath))
+        : VideoPlayerController.networkUrl(
+            Uri.parse(_playUrl),
+            httpHeaders: const {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+              'Referer': 'https://ytv.ffurry.cc.cd/',
+            },
+          );
     _ctrl = c;
     c.addListener(_onTick);
     try {
       await c.initialize();
       await c.play();
-      // 续播：2%~95% 才跳
-      final p = await widget.prefs.getProgress(widget.videoKey, _index);
-      if (p > 0.02 && p < 0.95 && c.value.duration.inMilliseconds > 0) {
-        await c.seekTo(Duration(
-            milliseconds: (c.value.duration.inMilliseconds * p).round()));
+      // 续播：2%~95% 才跳（离线本地文件不写观看记录）
+      if (!widget.offline) {
+        final p = await widget.prefs.getProgress(widget.videoKey, _index);
+        if (p > 0.02 && p < 0.95 && c.value.duration.inMilliseconds > 0) {
+          await c.seekTo(Duration(
+              milliseconds: (c.value.duration.inMilliseconds * p).round()));
+        }
       }
       if (mounted) {
         setState(() {
@@ -162,7 +180,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final buffering = v.isBuffering || (!v.isInitialized && _playUrl.isNotEmpty);
     if (buffering != _buffering && !v.hasError) {
       _buffering = buffering;
-      _step = buffering ? '正在缓冲…' : '';
+      _step = buffering ? (widget.offline ? '正在读取本地文件…' : '正在缓冲…') : '';
     }
     // 近似网速（用缓冲位置相对播放位置的增长）
     if (v.isInitialized && v.duration.inMilliseconds > 0) {
@@ -497,25 +515,30 @@ class _PlayerPageState extends State<PlayerPage> {
                                     fontSize: 17,
                                     fontWeight: FontWeight.bold)),
                             const SizedBox(height: 4),
-                            Text('第 ${_index + 1} 集 · ${widget.source}',
-                                style: TextStyle(
-                                    color: c.textSecondary, fontSize: 12)),
+                            Text(
+                              widget.offline
+                                  ? '离线播放 · 本地文件'
+                                  : '第 ${_index + 1} 集 · ${widget.source}',
+                              style: TextStyle(
+                                  color: c.textSecondary, fontSize: 12)),
                             const SizedBox(height: 14),
 
-                            // 下载按钮（一级入口，点击弹二级选集弹窗）
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: _openDownloadSheet,
-                                    icon: const Icon(Icons.download_rounded,
-                                        size: 18),
-                                    label: const Text('下载剧集'),
+                            // 下载按钮（离线播放时隐藏）
+                            if (!widget.offline) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _openDownloadSheet,
+                                      icon: const Icon(Icons.download_rounded,
+                                          size: 18),
+                                      label: const Text('下载剧集'),
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                            ],
 
                             // 源切换（横向滑动，切源不打断当前播放）
                             if (widget.variants.length > 1)
@@ -583,6 +606,16 @@ class _PlayerPageState extends State<PlayerPage> {
 }
 
 /// 播放画面 + 自绘控制层
+
+/// 播放控制条专用：纯图标，无圆形玻璃底（实机反馈按钮背景太重、与进度条不统一）
+Widget _plainPlayerIcon(IconData icon, VoidCallback onPressed) => IconButton(
+      onPressed: onPressed,
+      icon: Icon(icon, color: Colors.white, size: 22),
+      padding: const EdgeInsets.all(6),
+      constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      splashRadius: 22,
+    );
+
 class _PlayerSurface extends StatelessWidget {
   final VideoPlayerController? ctrl;
   final bool buffering;
@@ -711,11 +744,7 @@ class _PlayerSurface extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            GlassIconButton(
-                              icon: const Icon(Icons.arrow_back,
-                                  color: Colors.white),
-                              onPressed: onClose,
-                            ),
+                            _plainPlayerIcon(Icons.arrow_back, onClose),
                             const Spacer(),
                           ],
                         ),
@@ -740,14 +769,11 @@ class _PlayerSurface extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            GlassIconButton(
-                              icon: Icon(
-                                (ctrl?.value.isPlaying ?? false)
-                                    ? Icons.pause
-                                    : Icons.play_arrow,
-                                color: Colors.white,
-                              ),
-                              onPressed: onPlayPause,
+                            _plainPlayerIcon(
+                              (ctrl?.value.isPlaying ?? false)
+                                  ? Icons.pause
+                                  : Icons.play_arrow,
+                              onPlayPause,
                             ),
                             Text(_fmt(position),
                                 style: const TextStyle(
@@ -763,22 +789,15 @@ class _PlayerSurface extends StatelessWidget {
                             Text(_fmt(duration),
                                 style: const TextStyle(
                                     color: Colors.white, fontSize: 11)),
-                            // 正方形全屏按钮
-                            GlassIconButton(
-                              icon: Icon(
-                                fullscreen
-                                    ? Icons.fullscreen_exit
-                                    : Icons.fullscreen,
-                                color: Colors.white,
-                              ),
-                              onPressed: onToggleFullscreen,
+                            // 正方形全屏按钮（与进度条同一层、无独立背景）
+                            _plainPlayerIcon(
+                              fullscreen
+                                  ? Icons.fullscreen_exit
+                                  : Icons.fullscreen,
+                              onToggleFullscreen,
                             ),
                             if (fullscreen)
-                              GlassIconButton(
-                                icon: const Icon(Icons.lock_open,
-                                    color: Colors.white),
-                                onPressed: onToggleLock,
-                              ),
+                              _plainPlayerIcon(Icons.lock_open, onToggleLock),
                           ],
                         ),
                       ),
@@ -791,10 +810,7 @@ class _PlayerSurface extends StatelessWidget {
                       top: 0,
                       bottom: 0,
                       child: Center(
-                        child: GlassIconButton(
-                          icon: const Icon(Icons.lock, color: Colors.white),
-                          onPressed: onToggleLock,
-                        ),
+                        child: _plainPlayerIcon(Icons.lock, onToggleLock),
                       ),
                     ),
                     Positioned(

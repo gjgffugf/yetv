@@ -56,6 +56,8 @@ class DownloadTask {
   String convertMessage;
   /// 最终输出到手机 Download 目录的 mp4 路径
   String outputPath;
+  /// ffmpeg concat demuxer 清单（m3u8 分片），转译完成后随分片目录一起删除
+  String concatPath;
 
   DownloadTask({
     required this.id,
@@ -78,6 +80,7 @@ class DownloadTask {
     this.convertPercent = 0,
     this.convertMessage = '',
     this.outputPath = '',
+    this.concatPath = '',
   });
 
   bool get active =>
@@ -127,6 +130,7 @@ class DownloadTask {
         convertPercent: m['convertPercent'] ?? 0,
         convertMessage: m['convertMessage'] ?? '',
         outputPath: m['outputPath'] ?? '',
+        concatPath: m['concatPath'] ?? '',
       );
 
   static String encode(List<DownloadTask> list) =>
@@ -197,6 +201,7 @@ class DownloadService extends ChangeNotifier {
         } else if (t.status == DownloadStatus.converting) {
           t.status = DownloadStatus.completed;
           t.convertMessage = '转译中断，可重新下载';
+          t.concatPath = '';
         }
         return t;
       }));
@@ -399,6 +404,7 @@ class DownloadService extends ChangeNotifier {
     try {
       final out = await FFmpegBridge.convertTsToMp4(
         t.filePath,
+        concatList: t.concatPath.isEmpty ? null : t.concatPath,
         title: '${t.title}_${t.episodeIndex + 1}',
         onProgress: (p, msg) {
           t.convertPercent = p;
@@ -408,6 +414,14 @@ class DownloadService extends ChangeNotifier {
         },
       );
       if (out != null && t.status == DownloadStatus.converting) {
+        // 转译成功后才删分片与清单（之前在合并完就删了，concat 根本读不到）
+        if (t.concatPath.isNotEmpty) {
+          try {
+            await Directory(File(t.concatPath).parent.path)
+                .delete(recursive: true);
+          } catch (_) {}
+          t.concatPath = '';
+        }
         t.outputPath = out;
         t.filePath = out;
         t.convertPercent = 100;
@@ -676,12 +690,16 @@ class DownloadService extends ChangeNotifier {
     final segDir = Directory('${(await dir).path}/seg_${t.id}');
     await segDir.create(recursive: true);
     final part = File(await _partPath(t));
-    final sink = part.openWrite(mode: FileMode.append);
+    // 修复「片尾出现片头画面」根因之一：旧实现用 FileMode.append 续写，
+    // 中断恢复后 part 里已有前 N 个分片，循环又把它们重新写一遍 → .ts
+    // 里出现重复片段，播放到末尾会跳回片头。这里每次从头重建。
+    if (await part.exists()) await part.delete();
+    final sink = part.openWrite(mode: FileMode.write);
 
     int done = 0;
     int lastTick = DateTime.now().millisecondsSinceEpoch;
     int bytesSinceTick = 0;
-    int writtenBefore = await part.exists() ? await part.length() : 0;
+    int writtenBefore = 0;
 
     final threads = await _threads();
     t.message = '共 ${segs.length} 个分片 · $threads 线程';
@@ -733,12 +751,25 @@ class DownloadService extends ChangeNotifier {
     await sink.flush();
     await sink.close();
 
+    // 生成 ffmpeg concat demuxer 清单。
+    // 修复「片尾出现片头画面」根因之二：直接把多个 TS 分片按字节拼成
+    // 一个 .ts 时，每个分片自带从 0/1.4s 重新开始的 PCR/PTS，`-c copy`
+    // 会遇到时间戳回绕，ffmpeg 把片头帧排到片尾。concat demuxer 会按
+    // 每个分片的 duration 累加时间戳，输出 mp4 顺序才正确。
+    final concat = File('${segDir.path}/concat.txt');
+    final list = StringBuffer();
+    for (var i = 0; i < segs.length; i++) {
+      list.writeln("file '$i.seg'");
+    }
+    await concat.writeAsString(list.toString(), flush: true);
+    t.concatPath = concat.path;
+
     final finalFile = File(await _finalPath(t, '.ts'));
     if (await finalFile.exists()) await finalFile.delete();
     await part.rename(finalFile.path);
     t.filePath = finalFile.path;
     t.totalBytes = await finalFile.length();
-    await segDir.delete(recursive: true);
+    // 分片目录要留到转译完成，concat 清单还指着它（取消任务时由 cancel 删）
   }
 
   Future<String> _fetchText(String url, CancelToken token) async {

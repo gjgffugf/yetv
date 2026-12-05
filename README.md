@@ -85,6 +85,80 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 实机反馈修复（2026-12-05 · 第八轮：卡顿 / 背景 / 续加载 / 下载）
+
+### 1. 卡 + 背景遮罩 + 两个圆形暗斑 + 滑动错位（同一个根因）
+
+`GlassRefractionBackdrop` 旧实现是「整屏薄晶体 shader + 3 颗 14s 无限漂移的
+液滴」，每帧重绘 4 次全屏 `BackdropFilterLayer(ImageFilter.shader)`：
+
+- 全屏 frost 相当于给背景蒙灰 → 截图里的「遮罩」；
+- 液滴就是首页/我的页看到的两个大圆；
+- 每帧 GPU 全屏 shader → 明显掉帧（Luna 只在控件上做折射，不这么用）。
+
+现在该类精简为**不绘制**，只透传 child；卡片 / Dock / 按钮仍是完整的
+Snell 折射 + Cauchy 色散 + Fresnel 边缘光。
+
+**滑动错位的真因**：`BackdropFilterLayer` 的 shader uniform 存的是全局物理坐标，
+而滚动时 Flutter 只平移 layer、不重新 paint，uniform 还是旧的 → 折射形状与背景
+错位；停手后重新 paint 才对齐，正好符合「一滑就错位、不滑正常」。
+新增 `GlassPerfScope`：`NotificationListener<ScrollNotification>` 在滚动期间把
+所有玻璃卡片临时降级为矢量材质，滚动结束 180ms 后恢复完整 shader（此时会
+重新 paint 取到新坐标）。图标按钮 / 文字按钮 / 描边按钮 / 开关液滴改为
+`lightweight` 常驻矢量，进一步砍掉 GPU pass。
+
+### 2. 背景遮罩
+
+`bgDim` 默认从 0.35 改为 **0**（用 `containsKey` 判断，老用户没手动拖过滑杆
+也是 0），`AppBackground` 只在 `dim > 0` 时才叠黑层。设置里的「暗化程度」仍
+实时生效，只是默认不再蒙灰。Kotlin 原版同步（0.55 → 0）。
+
+### 3. 首页「没有续加载」
+
+数据不足一屏时 `maxScrollExtent == 0`，列表根本滚不动，scroll listener
+永远不触发 → 看起来不会加载下一页。新增 `_maybeAutoFill()`：布局完成后若
+仍撑不满一屏就自动补页（最多 8 页，接口返回空页即停 `_noMore`）。
+「请求下一页」的加载动画从网格里的一个格子改成**整行底部居中**。
+
+### 4. 播放窗口按钮背景
+
+控制条的返回 / 播放暂停 / 全屏 / 锁定 / 解锁全部换成纯图标
+`_plainPlayerIcon`，不再带圆形玻璃底，与进度条同一图层。
+
+### 5. 下载圆环
+
+`dl.tasks.isEmpty` → 不显示（不再常驻）；全部完成 → 绿色满环 + 圆心
+「已完成」，不再只写 100%；全屏播放仍隐藏。两版同步。
+
+### 6. 下载页离线播放
+
+完成态且存在本地 mp4 时出现「离线播放」，直接用 `VideoPlayerController.file`
+/ `file://` Uri 播放，跳过移动数据确认、选集与下载入口。两版同步。
+
+### 7. ffmpeg 转 mp4 片尾出现片头画面（两个叠加原因）
+
+1. **分片被重复写入**：`.part` 用 `FileMode.append`，中断恢复后前 N 个分片
+   已在文件里，写入循环又从 0 开始写一遍 → `.ts` 里片头片段重复。改为每次
+   `delete()` + `FileMode.write`。
+2. **TS 时间戳回绕**：多个分片按字节拼成 `merged.ts`，每个分片自带从
+   0/1.4s 重新开始的 PCR/PTS，`-c copy` 遇到回退时间戳会把片头帧排到片尾。
+   改为生成 `concat.txt`（`file '0.seg'` …），ffmpeg 用
+   `-f concat -safe 0 -i concat.txt`，由 concat demuxer 按分片 duration
+   累加时间戳；`-c copy` 不重编码，编码/分辨率/帧率/音轨全部原样保留。
+   分片目录保留到转译成功后才删除。Kotlin 原版同步。
+   
+顺带补了 `DownloadTask.toJson` 漏写 `outputPath / convertPercent / ...`
+的问题——重启后完成态任务的离线播放按钮曾因此消失。
+
+### 自检规则
+
+`tools/check_all.py` 新增 9 项回归检查：整屏折射背景不得复活、必须含滚动
+感知 / lightweight、默认 dim=0、首页 `_maybeAutoFill`、圆环隐藏与绿色
+「已完成」、`FileMode.write` + concat 清单、ffmpeg `-f concat`、离线播放
+按钮、播放控制条不得残留 `GlassIconButton`。已反向测试。
+
+---
+
 ## 构建后自动发布 Release（2026-12-05）
 
 ### 行为

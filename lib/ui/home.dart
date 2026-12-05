@@ -27,6 +27,7 @@ class _HomePageState extends State<HomePage> {
   final List<DoubanItem> _items = [];
   bool _loading = false;
   bool _loadingMore = false;
+  bool _noMore = false;   // 接口已返回空页，不再反复请求
   String _error = '';
   int _generation = 0; // 竞态保护：切栏目时丢弃旧请求的结果
   final _scroll = ScrollController();
@@ -65,6 +66,8 @@ class _HomePageState extends State<HomePage> {
         _page = 0;
         _items.clear();
         _loading = true;
+        _loadingMore = false;
+        _noMore = false;
         _error = '';
       });
     } else {
@@ -92,6 +95,7 @@ class _HomePageState extends State<HomePage> {
             _items.addAll(arr);
             _loading = false;
           });
+          _maybeAutoFill();
           return;
         } catch (_) {}
       }
@@ -107,7 +111,10 @@ class _HomePageState extends State<HomePage> {
         _items.addAll(added);
         _loading = false;
         _loadingMore = false;
+        // 接口没有更多数据了（或全部重复），别再一页页空转
+        if (added.isEmpty) _noMore = true;
       });
+      _maybeAutoFill();
       if (reset) {
         await widget.prefs.putCache(
           _cacheKey(),
@@ -143,9 +150,27 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadMore() async {
-    if (_loading || _loadingMore || _error.isNotEmpty) return;
+    if (_loading || _loadingMore || _error.isNotEmpty || _noMore) return;
+    // 防止极端情况下无限补齐
+    if (_page >= 8) return;
     _page++;
     await _load(reset: false);
+  }
+
+  /// 数据不足以撑满一屏时（截图里只有 7 条、下面一大片空白），
+  /// 列表根本滚不动 → scroll listener 永远不触发 → 看起来「没有续加载」。
+  /// 这里在布局完成后主动补页，直到能滚动或接口返回空。
+  void _maybeAutoFill() {
+    if (_noMore || _loading || _loadingMore || _error.isNotEmpty || _page >= 8) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final pos = _scroll.position;
+      if (pos.maxScrollExtent <= 8 && pos.extentBefore <= 8) {
+        _loadMore();
+      }
+    });
   }
 
   void _changeSection(int i) {
@@ -262,7 +287,10 @@ class _HomePageState extends State<HomePage> {
                           ],
                         ),
                       )
-                    : GridView.builder(
+                    : Stack(
+                        children: [
+                          Positioned.fill(
+                            child: GridView.builder(
                         key: ValueKey('$_section:$_tag'),
                         controller: _scroll,
                         padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
@@ -272,16 +300,8 @@ class _HomePageState extends State<HomePage> {
                           crossAxisSpacing: 8,
                           mainAxisSpacing: 10,
                         ),
-                        itemCount: _items.length + (_loadingMore ? 1 : 0),
+                        itemCount: _items.length,
                         itemBuilder: (_, i) {
-                          if (i >= _items.length) {
-                            return const Center(
-                              child: Padding(
-                                padding: EdgeInsets.all(12),
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            );
-                          }
                           final d = _items[i];
                           return ElasticIn(
                             delayMs: (i % 9) * 35,
@@ -318,6 +338,23 @@ class _HomePageState extends State<HomePage> {
                             ),
                           );
                         },
+                            ),
+                          ),
+                          // 「请求下一页」的加载动画占满整行、底部居中
+                          if (_loadingMore)
+                            const Positioned(
+                              bottom: 14,
+                              left: 0,
+                              right: 0,
+                              child: Center(
+                                child: SizedBox(
+                                  width: 26,
+                                  height: 26,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
           ),
         ),

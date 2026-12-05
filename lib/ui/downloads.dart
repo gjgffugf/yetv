@@ -1,14 +1,51 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../core/api.dart';
+import '../core/prefs.dart';
 import '../core/download_service.dart';
+import '../core/models.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
-import 'glass/glass_widgets.dart';
+import 'player.dart';
 
-/// 下载页（Dock：搜索 与 我的 之间）：任务列表、实时进度/网速、暂停/继续/取消。
+/// 下载页（Dock：搜索 与 我的 之间）：任务列表、实时进度/网速、暂停/继续/取消、
+/// 已完成任务的「离线播放」。
 class DownloadsPage extends StatelessWidget {
-  const DownloadsPage({super.key});
+  const DownloadsPage({super.key, this.api, this.prefs});
+
+  final Api? api;
+  final Prefs? prefs;
+
+  /// 可离线播放的路径：优先转译输出的公共 Download mp4，其次私有目录成品。
+  String? _playablePath(DownloadTask t) {
+    for (final p in [t.outputPath, t.filePath]) {
+      if (p.isEmpty || !p.toLowerCase().endsWith('.mp4')) continue;
+      try {
+        if (File(p).existsSync()) return p;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  void _playOffline(BuildContext context, DownloadTask t, String path) {
+    if (api == null || prefs == null) return;
+    Navigator.of(context).push(elasticRoute(PlayerPage(
+      api: api!,
+      prefs: prefs!,
+      title: t.title,
+      poster: t.poster,
+      videoKey: t.videoKey,
+      source: t.source,
+      episodes: const <String>[],
+      index: t.episodeIndex,
+      variants: const <VideoItem>[],
+      variantIndex: 0,
+      offline: true,
+      localPath: path,
+    )));
+  }
 
   String _label(DownloadStatus s) => switch (s) {
         DownloadStatus.queued => '等待中',
@@ -211,9 +248,16 @@ class DownloadsPage extends StatelessWidget {
                               t.status == DownloadStatus.failed ||
                               t.status == DownloadStatus.queued)
                             _miniBtn(Icons.play_arrow, '继续', () => dl.resume(t.id)),
-                          if (t.status == DownloadStatus.completed)
+                          if (t.status == DownloadStatus.completed) ...[
+                            Builder(builder: (ctx) {
+                              final path = _playablePath(t);
+                              if (path == null) return const SizedBox.shrink();
+                              return _miniBtn(Icons.play_circle_outline,
+                                  '离线播放', () => _playOffline(ctx, t, path));
+                            }),
                             _miniBtn(Icons.delete_outline, '移除',
                                 () => dl.removeCompleted(t.id)),
+                          ],
                           if (t.status == DownloadStatus.converting)
                             const Padding(
                               padding: EdgeInsets.only(left: 6),
