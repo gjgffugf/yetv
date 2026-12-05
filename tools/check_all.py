@@ -448,6 +448,20 @@ def check_liquid_glass():
     for wf in ymls:
         raw = open(wf, encoding="utf-8").read()
         rel = os.path.relpath(wf, ROOT)
+        # dart analyze 的参数陷阱：--fatal-infos 只有正向形式，
+        # 写成 --no-fatal-infos 会 "Cannot negate option" 并 exit 64，
+        # 导致整个编译步骤被跳过（上一轮 CI 就卡在这里）。
+        # 按行判断并跳过注释：文档里会提到这个非法参数做警示，不能误报
+        for _ln in raw.splitlines():
+            _t = _ln.strip()
+            if not _t or _t.startswith("#") or _t.startswith("//"):
+                continue
+            if "--no-fatal-infos" in _t:
+                add("E", f"{rel}: dart analyze 不支持 --no-fatal-infos（exit 64，构建会被跳过）")
+                break
+        if "dart analyze" in raw and "--no-fatal-warnings" not in raw:
+            add("W", f"{rel}: dart analyze 建议带 --no-fatal-warnings，避免 lint 警告误阻断")
+
         for bad in ("assembleDebug", "flutter build apk --debug",
                     "app-debug.apk", "编译 Debug APK"):
             if bad in raw:

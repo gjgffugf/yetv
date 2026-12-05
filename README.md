@@ -85,6 +85,69 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## CI 修复记录（2026-12-05 · 第七次：dart analyze 参数非法）
+
+### 现象
+
+「拉取依赖」成功（5s），紧接着「Dart 静态分析」0s 失败：
+
+```
+Cannot negate option "--no-fatal-infos".
+Usage: dart analyze [arguments] [<directory>]
+  --fatal-infos               Treat info level issues as fatal.
+  --[no-]fatal-warnings      Treat warning level issues as fatal. (defaults to on)
+Error: Process completed with exit code 64.
+```
+
+后面的「编译 Release APK」「校验 Release 签名」都是 **0s + ⊘ 跳过**，
+「输出编译错误明细」显示「（无构建日志）」——因为根本没开始构建。
+
+### 根因
+
+上一轮给 CI 加静态分析时写了：
+
+```bash
+dart analyze lib/ --no-fatal-warnings --no-fatal-infos
+```
+
+`--fatal-infos` 只有**正向形式**（infos 默认就不阻断），**不支持 `--no-` 否定**；
+只有 `--fatal-warnings` 支持 `--[no-]`。我照着后者照猫画虎写了个不存在的参数，
+dart 命令解析阶段就退出 64。**这不是 Dart 代码错误，是 CI 脚本参数错误**。
+
+### 修法
+
+```bash
+dart analyze lib/ --no-fatal-warnings 2>&1 | tee /tmp/dart-analyze.log
+```
+
+infos 默认非 fatal，不需要任何参数；`--no-fatal-warnings` 让 lint 警告不误阻断，
+只有 error 级别（含真实编译错误）才让步骤失败——正好达到「提前抓编译错误」的目的。
+
+### 顺带两处
+
+1. **失败明细步骤兼容分析日志**：之前只找 `/tmp/flutter-build.log`，analyze
+   挂掉时显示「（无构建日志）」等于白加。现在依次读
+   `/tmp/dart-analyze.log` 和 `/tmp/flutter-build.log`，grep 关键词里补上
+   `error •`（analyzer 格式）与 `Cannot negate`。
+2. **自检规则**：`tools/check_all.py` 扫描每个工作流的非注释行，
+   出现 `--no-fatal-infos` 直接报 E；带 `dart analyze` 却没
+   `--no-fatal-warnings` 报 W。规则按行跳过 `#` / `//` 注释，
+   避免文档里提到这个参数做警示时误报。已反向测试：注回非法参数 →
+   exit 1；恢复 → 0 错误。
+
+### 需要留意
+
+修好后 `dart analyze` 会**第一次真正执行**。上一轮修的
+`BackdropFilterLayer` 等 Dart 改动此前因 analyze 参数错误没被编译验证过，
+如果 analyzer 报出真实编译错误，会在这里立刻带行号暴露出来（比等 7 分钟
+构建快得多），把日志贴来即可。
+
+日志里 `Upgrading analysis_options.yaml to exclude build and platform
+directories.` 和 `12 packages have newer versions incompatible` 都是
+Flutter 3.50 pub get 的正常输出，不是错误。
+
+---
+
 ## CI 修复记录（2026-12-05 · 第六次：Dart kernel_snapshot 失败）
 
 ### 现象
