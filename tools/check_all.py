@@ -910,9 +910,10 @@ def check_ui_and_download_fixes():
     ml8 = _read(F("lib/ui/magic_loading.dart",
                   "YETVPlusFlutter/lib/ui/magic_loading.dart"))
     if ml8:
+        # 卦位字内容由第二十六轮换成统一加载文案，这里只校验结构存在，
+        # 具体文案由第二十六轮规则负责（避免硬编码旧字把新文案判成错）。
         for k in ("kTalismanRunes", "class MagicTalismanLoader",
-                  "_TalismanPainter", "_FlowBarPainter", "TalismanIcon",
-                  "'光', '影', '银', '幕'"):
+                  "_TalismanPainter", "_FlowBarPainter", "TalismanIcon"):
             if k not in ml8:
                 add("E", f"magic_loading.dart 缺 {k}")
     rb8 = _read(F("lib/ui/rate_badge.dart",
@@ -1193,6 +1194,46 @@ def check_ui_and_download_fixes():
         if "width: 5,\n                  height: 5," not in pl25:
             add("E", "锁定进度条 thumb 未同步缩小")
     info.append("第二十五轮：跟手拖动/松手吸附/速度水滴 / 进度条下移变细 / 我的页按钮对齐 检查完成")
+    # ---- 第二十六轮：我的页矮卡片错位真修复 / 法阵文案与转速 ----
+    mg26 = _read(F("lib/ui/magic_loading.dart",
+                   "YETVPlusFlutter/lib/ui/magic_loading.dart"))
+    if mg26:
+        if "const String kLoadingCaption = 'YETVPLUS正在为您加载中';" not in mg26:
+            add("E", "法阵统一文案不是 YETVPLUS正在为您加载中")
+        if "'正', '在', '为', '您', '加', '载', '中'" not in mg26:
+            add("E", "法阵卦位字未换成统一文案")
+        for k in ("const double kSpinSpeed = 1.3;",
+                  "const double kCycleSec = kBaseCycleSec / kSpinSpeed;",
+                  "duration: Duration(milliseconds: (kCycleSec * 1000).round())",
+                  "t * kCycleSec / dur", "t * kCycleSec / 1.2",
+                  "t * kCycleSec * 2 * math.pi / 3.0"):
+            if k not in mg26:
+                add("E", f"magic_loading.dart 缺 {k}（1.3× 转速未生效）")
+        if "duration: const Duration(seconds: 44)" in mg26:
+            add("E", "法阵仍用 44s 原周期，未提速")
+    sp26 = _read(F("lib/ui/splash.dart", "YETVPlusFlutter/lib/ui/splash.dart"))
+    if sp26 and "kLoadingCaption" not in sp26:
+        add("E", "启动页法阵文案未统一")
+    pl26 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl26 and "message: kLoadingCaption" not in pl26:
+        add("E", "播放页法阵文案未统一")
+    gw26 = _read(F("lib/ui/glass/glass_widgets.dart",
+                   "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
+    if gw26:
+        if "import 'dart:math' as math;" not in gw26:
+            add("E", "glass_widgets.dart 缺 dart:math（glowH 用 math.min）")
+        if "math.min(size.height * 0.24, 14.0)" not in gw26:
+            add("E", "顶部弧光未收窄，矮卡片仍会有粗白横条")
+        if "size.height * 0.46" in gw26:
+            add("E", "顶部弧光仍铺满卡片上半部")
+    mi26 = _read(F("lib/ui/mine.dart", "YETVPlusFlutter/lib/ui/mine.dart"))
+    if mi26:
+        # 只有第 3/4 两张矮卡片改单层；前两张大卡片必须保持原样
+        if mi26.count("blur: 0") != 2:
+            add("E", f"我的页单层玻璃卡片数应为 2，实际 {mi26.count('blur: 0')}")
+        if "child: InkWell(" in mi26 or "child: ListTile(" in mi26:
+            add("E", "我的页第 3/4 按钮又退回 Material 组件")
+    info.append("第二十六轮：矮卡片单层玻璃 / 顶部高光收窄 / 法阵统一文案 + 1.3× 转速 检查完成")
 
 
 check_liquid_glass()

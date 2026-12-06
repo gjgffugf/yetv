@@ -822,9 +822,11 @@ class _PlayerSurface extends StatelessWidget {
                   size: 116,
                   accent: brand,
                   dark: true,
-                  message: step.isEmpty ? '视频加载中' : step,
+                  message: kLoadingCaption,
                   icon: TalismanIcon.spinner,
-                  subLabel: speedBps > 0 ? formatSpeed(speedBps) : '',
+                  // 原来的「正在解析地址」等阶段文案移到副标题，
+                  // 主文案统一为应用加载提示；网速仍优先显示。
+                  subLabel: speedBps > 0 ? formatSpeed(speedBps) : step,
                   activeStepIdx: 0,
                   stepCount: 1,
                 ),

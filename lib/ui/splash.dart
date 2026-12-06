@@ -118,7 +118,8 @@ class _SplashPageState extends State<SplashPage> {
                       : (_step == 0
                           ? TalismanIcon.spinner
                           : TalismanIcon.play),
-                  message: '',
+                  // 失败态下方已有具体原因 + 重试按钮，不再显示「正在加载」
+                  message: _fail.isEmpty ? kLoadingCaption : '',
                 ),
                 const SizedBox(height: 16),
                 const Text(

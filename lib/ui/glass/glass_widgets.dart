@@ -17,6 +17,7 @@
 //   * 大卡片 / Dock 胶囊：Luna 真折射 + 极淡描边（不填充，不挡折射）。
 //   * 小按钮 blur=0：纯装饰玻璃（自绘边缘光，零 GPU 层、不会被裁切）。
 //   * 按压用 spring 驱动高光强度，不 push 任何 TransformLayer / OpacityLayer。
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -161,18 +162,22 @@ class _GlassHighlightPainter extends CustomPainter {
     canvas.clipRRect(rr);
 
     // 2) 顶部弧光（玻璃厚度感）
+    // 【第二十六轮】原来按 height*0.46 铺满上半张卡片，在「检查更新 /
+    // 应用设置 / 退出登录」这种 46~62px 的矮卡片上就变成一条浮在内容
+    // 上方的粗白横条，与下方描边视觉分离，看起来像折射层错位。
+    // 改成固定上限 14px 的薄高光：大卡片仍是自然渐隐，矮卡片不再分层。
+    final double glowH = math.min(size.height * 0.24, 14.0);
+    final Rect glowRect = Rect.fromLTWH(0, 0, size.width, glowH);
     final Paint topGlow = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: <Color>[
-          rim.withOpacity((0.19 + 0.13 * press) * k),
+          rim.withOpacity((0.13 + 0.09 * press) * k),
           rim.withOpacity(0.0),
         ],
-      ).createShader(
-          Rect.fromLTWH(0, 0, size.width, size.height * 0.46));
-    canvas.drawRect(
-        Rect.fromLTWH(0, 0, size.width, size.height * 0.46), topGlow);
+      ).createShader(glowRect);
+    canvas.drawRect(glowRect, topGlow);
 
     // 3) 斜向折射带（两道，模拟 Snell 折射的亮带）
     final double bandA = (0.052 + 0.05 * press) * k;

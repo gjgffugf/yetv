@@ -174,15 +174,17 @@ class _MinePageState extends State<MinePage> {
 
         // 检查更新
         //
-        // 【第二十五轮修复】原来这两张用 InkWell / ListTile（Material 组件）
-        // + 自定义 padding，与前两张卡片的 GlassCard 结构不一致，导致
-        // LiquidGlassCard 的背板相对边框错位（浅白条浮在内容上方）。
-        // 现在和前两张完全对齐：GlassCard 默认 padding + 纯 Row，
-        // 点击走 GlassCard.onTap 的 GestureDetector，不再压 Material ink 层。
-        // 前两张卡片保持原样，一行未动。
+        // 【第二十六轮真正修复】上轮只换了 InkWell/ListTile，没解决。
+        // 根因是这两张是矮卡片（单行 ≈62px），却和前两张大卡片一样走
+        // Luna shader + 自绘 RefractionEdge 双层：shader 顶部高光带在矮
+        // 卡片上占掉上半部分，与下层描边分离成「上方白条 + 下方框」。
+        // 前两张高度够大、用户明确说可以，保持原样一行不动。
+        // 这两张改 blur:0 —— 单层自绘清透玻璃（无模糊、有 Fresnel 边缘光
+        // 与斜向折射带），轮廓和高光始终在同一矩形内，绝不会错位。
         ElasticIn(
           delayMs: 120,
           child: GlassCard(
+            blur: 0,
             onTap: () => checkUpdate(context, widget.prefs, showNoUpdate: true),
             child: const Row(
               children: [
@@ -203,6 +205,7 @@ class _MinePageState extends State<MinePage> {
         ElasticIn(
           delayMs: 180,
           child: GlassCard(
+            blur: 0,
             onTap: () => Navigator.of(context).push(elasticRoute(
               SettingsPage(api: widget.api, prefs: widget.prefs),
             )),

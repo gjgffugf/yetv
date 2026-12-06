@@ -17,10 +17,23 @@ import 'package:flutter/material.dart';
 ///   - 失败态：深紫 + 余烬绿，动画全停
 ///
 /// 未复制任何 TS/CSS 源码文本，只对齐几何与配色。
+/// 【第二十六轮】法阵盘面上转圈的中文文字统一改为应用加载文案。
+/// 逐字符拆成 16 格（8 个字母 + 1 个分隔空格 + 7 个汉字），保持
+/// 原版「十六卦位」的对称分布；空格只占位不绘制，正好把品牌名和
+/// 中文提示分开。启动页与播放页共用同一个组件，一处改两页生效。
+const String kLoadingCaption = 'YETVPLUS正在为您加载中';
 const List<String> kTalismanRunes = <String>[
-  '光', '影', '银', '幕', '片', '源', '剧', '集',
-  '播', '放', '流', '媒', '综', '艺', '动', '漫',
+  'Y', 'E', 'T', 'V', 'P', 'L', 'U', 'S',
+  ' ', '正', '在', '为', '您', '加', '载', '中',
 ];
+
+/// 旋转加速倍率（用户要求 1.3×）。
+/// 把主循环周期从 44s 缩到 44/1.3 ≈ 33.85s，aRunes = t·2π 即随之
+/// 提速 1.3 倍；其余非旋转动画一律用 kCycleSec 换算成「真实秒数」，
+/// 因此呼吸/光点/流光仍保持原速，不会被连带加速。
+const double kSpinSpeed = 1.3;
+const double kBaseCycleSec = 44.0;
+const double kCycleSec = kBaseCycleSec / kSpinSpeed;
 
 /// 阵心图标：转圈 / 播放三角 / 警告（失败态）。
 enum TalismanIcon { spinner, play, alert }
@@ -28,7 +41,7 @@ enum TalismanIcon { spinner, play, alert }
 class MagicTalismanLoader extends StatefulWidget {
   const MagicTalismanLoader({
     super.key,
-    this.message = '视频加载中',
+    this.message = kLoadingCaption,
     this.size = 240,
     this.accent = const Color(0xFF3B82F6),
     this.dark = true,
@@ -59,10 +72,10 @@ class MagicTalismanLoader extends StatefulWidget {
 
 class _MagicTalismanLoaderState extends State<MagicTalismanLoader>
     with SingleTickerProviderStateMixin {
-  // 原版卦位环 44s / 六芒星 34s，用同一个 44s 控制器换算两路角速度。
+  // 原版卦位环 44s / 六芒星 34s；本轮整体提速 1.3×（周期 33.85s）。
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 44),
+    duration: Duration(milliseconds: (kCycleSec * 1000).round()),
   )..repeat();
 
   DateTime _stepAt = DateTime.now();
@@ -194,9 +207,11 @@ class _TalismanPainter extends CustomPainter {
     final bool alive = !dead;
     // 原版：卦位环 44s、六芒星 34s（反向略慢）
     final double aRunes = t * 2 * math.pi;
-    final double aStar = t * (44.0 / 34.0) * 2 * math.pi;
+    // 44/34 是「同一周期内六芒星比卦位环多转的比例」，属相对速率，
+    // 不乘 kSpinSpeed —— t 本身已因周期缩短而快了 1.3 倍。
+    final double aStar = t * (kBaseCycleSec / 34.0) * 2 * math.pi;
     final double breathe =
-        alive ? 0.94 + 0.12 * (0.5 + 0.5 * math.sin(t * 44 * 2 * math.pi / 3.0)) : 1.0;
+        alive ? 0.94 + 0.12 * (0.5 + 0.5 * math.sin(t * kCycleSec * 2 * math.pi / 3.0)) : 1.0;
 
     // ① 阵心柔光底（radial-gradient 70% 70% at 50% 40%，acc 13%）
     final Paint glow = Paint()
@@ -296,6 +311,7 @@ class _TalismanPainter extends CustomPainter {
     final double fs = (s * 12 / 150).clamp(9.0, 24.0).toDouble();
     for (int i = 0; i < kTalismanRunes.length; i++) {
       final double a = i / kTalismanRunes.length * 2 * math.pi + aRunes;
+      if (kTalismanRunes[i].trim().isEmpty) continue; // 分隔空格不绘制
       final bool on = i < lit;
       final Color col = dead
           ? (on ? const Color(0xFF84CC16) : acc)
@@ -338,7 +354,7 @@ class _TalismanPainter extends CustomPainter {
         final double dur = 2.6 + hash(2) * 2.4;
         final double delay = hash(3) * 3.0;
         final double dot = (5 + hash(4) * 5) * s / 300;
-        final double phase = ((t * 44.0 / dur + delay) % 1.0);
+        final double phase = ((t * kCycleSec / dur + delay) % 1.0);
         final double rise = s * 140 / 150 * phase;
         final double y = s * 0.84 - rise;
         final double x = s * left;
@@ -483,7 +499,7 @@ class _FlowBarPainter extends CustomPainter {
         ),
     );
     // 流光：1.2s 周期、只在填充段内游走
-    final double k = (t * 44.0 / 1.2) % 1.0;
+    final double k = (t * kCycleSec / 1.2) % 1.0;
     final double lightW = w * 0.55;
     final double lx = -lightW + (w + lightW) * k;
     canvas.drawRect(
