@@ -24,6 +24,9 @@ class _SearchPageState extends State<SearchPage> {
   bool _loading = false;
   String _error = '';
   List<String> _history = [];
+  /// 异步从豆瓣补全的评分：title → 真实分数
+  final Map<String, String> _extraRates = <String, String>{};
+  int _rateGen = 0;
 
   @override
   void initState() {
@@ -65,6 +68,20 @@ class _SearchPageState extends State<SearchPage> {
       final groups = await widget.api.searchGrouped(query, merge: st.mergeSearch);
       st.setSearchResult(query, groups);
       setState(() => _loading = false);
+      // 采集源普遍不带评分：异步去豆瓣 CDN 代理按片名补一个真实分数。
+      // 补到就把角标里的数字填上；补不到就不画空角标（不编造数字）。
+      final gen = ++_rateGen;
+      final missing = groups
+          .where((g) => g.rate.isEmpty)
+          .map((g) => g.title)
+          .toList();
+      if (missing.isNotEmpty) {
+        // ignore: unawaited_futures
+        widget.api.lookupRates(missing).then((m) {
+          if (!mounted || gen != _rateGen || m.isEmpty) return;
+          setState(() => _extraRates.addAll(m));
+        });
+      }
     } catch (e) {
       setState(() {
         _loading = false;
@@ -208,10 +225,12 @@ class _SearchPageState extends State<SearchPage> {
                                           url: g.poster,
                                           baseUrl: st.baseUrl,
                                           fit: BoxFit.cover,
-                                          // 右上角评分角标：站点没给分时
-                                          // 仍画锦旗/勋章的星，不编造数字。
-                                          badge: g.rate,
-                                          badgeAllowEmpty: true,
+                                          // 右上角评分角标：优先站点自带评分，
+                                          // 否则用异步补全的真实分数；都没有
+                                          // 就不画空旗（只有星星没数字很突兀）。
+                                          badge: g.rate.isNotEmpty
+                                              ? g.rate
+                                              : _extraRates[g.title],
                                           badgeStyle: rateBadgeStyleFromIndex(st.rateBadgeStyle),
                                           badgeAccent: st.brand,
                                           sourceBadge: g.sourceCount > 1

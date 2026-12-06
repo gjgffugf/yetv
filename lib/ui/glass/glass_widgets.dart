@@ -1,16 +1,20 @@
-// 液态玻璃「适配层」（YETV PLUS 专用，仿 Luna 折射、不照搬其渲染层）。
+// 液态玻璃「适配层」（YETV PLUS 专用）。
 //
-// 迭代结论：
-//   * 第十二轮直接改 Luna 核心渲染层 → Layer 复用被破坏，UI 全乱。已恢复原版。
-//   * 第十三轮换成官方 ImageFilter.blur → 稳定但只是「磨砂」，没有折射，
-//     用户明确不要。
-//   * 本轮：用 Luna 的 `liquid_glass.frag` 生成 `ui.ImageFilter.shader`，
-//     交给官方 `BackdropFilter` widget 承载。Layer 生命周期由 engine 管理，
-//     不会错位/裁切/黑块；frost 设到 0.008 走 1-tap 清晰采样，保留 Snell
-//     折射 / Cauchy 色散 / Fresnel 边缘光，去掉磨砂。坐标由
-//     `LunaRefraction` 用全局屏幕物理像素 + ScrollPosition 逐帧同步。
+// 【第二十二轮关键修复：折射层固定在屏幕、不跟随卡片】
+//   上一轮自写的 `LunaRefraction` 把**卡片局部 Rect(0,0,w,h)** 直接填进
+//   shader 的 uBarRectPx。但 widget 级 BackdropFilter 的输入是**整屏 backdrop
+//   纹理**，shader 的 fragCoord 是全局/纹理坐标 —— 局部 Rect 等于把玻璃 SDF
+//   画在屏幕左上角一个固定矩形里。结果：卡片滚动走了玻璃留在原地，表现为
+//   图一~三的横向分界线、图五右侧缺一块、图六「固定在屏幕层面」。
 //
-//   * 大卡片 / Dock 胶囊：真折射 + 极淡描边（不填充，不挡折射）。
+//   现在**直接复用 Luna 核心 `LiquidGlassCard`**（仓库原版，一行不改）：
+//   它的 RenderLiquidGlassBackdrop 在 paint 里每帧 `getTransformTo(null)`
+//   把局部几何变换成全局物理像素，并显式新建 BackdropFilterLayer 把 uniform
+//   推入 scene；同时通过 `_ancestorRepaintsOf` 监听 ScrollPosition，滚动时
+//   relayout 更新 paintOffset → 坐标零延迟同步。frost 设 0.008 走 1-tap
+//   清晰采样，保留 Snell 折射 / Cauchy 色散 / Fresnel 边缘光、去掉磨砂。
+//
+//   * 大卡片 / Dock 胶囊：Luna 真折射 + 极淡描边（不填充，不挡折射）。
 //   * 小按钮 blur=0：纯装饰玻璃（自绘边缘光，零 GPU 层、不会被裁切）。
 //   * 按压用 spring 驱动高光强度，不 push 任何 TransformLayer / OpacityLayer。
 import 'package:flutter/material.dart';
@@ -18,6 +22,7 @@ import 'package:flutter/services.dart';
 
 import '../../luna/luna_glass_switch.dart';
 import '../../luna/luna_theme.dart';
+import '../../luna/liquid_glass_surface.dart';
 import 'luna_refraction.dart';
 
 /// 全局玻璃参数：品牌色 / 明暗 / 模糊强度 / 边缘光强度。
@@ -337,16 +342,16 @@ class _GlassShellState extends State<_GlassShell>
       child: inner,
     );
 
-    // blur>0 ⇒ 启用 Luna 折射（blur 仅作为降级时的 sigma 参考）。
-    // 官方 BackdropFilter 承载 shader filter：采样为空返回透明，不黑块。
+    // blur>0 ⇒ 直接交给 Luna 核心渲染层（全局坐标 / 滚动同步 / Layer 复用
+    // 全由仓库原版处理）。自写 LunaRefraction 因坐标空间错误已废弃。
+    // 0.008 ⇒ shader 走 1-tap 清晰路径，有折射无磨砂。
     Widget visual = widget.blur > 0
-        ? LunaRefraction(
-            radius: widget.radius,
-            // 0.008 ⇒ shader 走 1-tap 清晰路径，无 9-tap 微霜磨砂
-            frost: 0.008,
-            rimIntensity: widget.strength,
-            dark: widget.dark,
+        ? LiquidGlassCard(
+            borderRadius: widget.radius,
+            frostStrength: 0.008,
+            rimIntensity: widget.strength.clamp(0.0, 1.0).toDouble(),
             focus: widget.highlighted ? 0.22 : 0.05,
+            padding: EdgeInsets.zero,
             child: body,
           )
         : ClipRRect(borderRadius: r, child: body);

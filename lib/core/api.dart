@@ -257,16 +257,108 @@ class Api {
           title: _s(m, ['title', 'Title', 'vod_name']),
           poster: _s(m, ['poster', 'Poster', 'vod_pic']),
           year: _s(m, ['year', 'Year']),
-          rate: _s(m, [
-            'rate', 'Rate',
-            'vod_score', 'score', 'douban_score',
-            'rating', 'rating_value', 'vod_douban_score',
-          ]),
+          rate: _extractRate(m),
           desc: _s(m, ['desc', 'Desc', 'vod_content']),
           episodes: _episodes(m),
         ));
       }
     }
+    return out;
+  }
+
+  /// 采集源的评分字段名五花八门，且常把「豆瓣8.6」塞进备注。
+  /// 这里只提取真实存在的数值，绝不编造分数。
+  static String _extractRate(Map<String, dynamic> m) {
+    for (final k in <String>[
+      'rate', 'Rate',
+      'vod_score', 'score', 'douban_score',
+      'rating_value', 'vod_douban_score',
+      'doubanRating', 'dbScore',
+    ]) {
+      final v = m[k];
+      if (v == null) continue;
+      if (v is num) {
+        final d = v.toDouble();
+        if (d > 0 && d <= 10) return d.toStringAsFixed(1);
+      } else if (v is String) {
+        final t = v.trim();
+        final hit = RegExp(r'\d{1,2}(?:\.\d{1,2})?').firstMatch(t);
+        if (hit != null) {
+          final d = double.tryParse(hit.group(0)!) ?? 0;
+          if (d > 0 && d <= 10) return d.toStringAsFixed(1);
+        }
+      }
+    }
+    // rating 可能是 {value: 8.6} 结构
+    final r = m['rating'];
+    if (r is Map) {
+      final v = Map<String, dynamic>.from(r)['value'];
+      if (v is num && v > 0 && v <= 10) return v.toDouble().toStringAsFixed(1);
+    }
+    // 兜底：从备注/简介里找「x.x 分」「豆瓣 x.x」
+    final note = <String>[
+      for (final k in <String>['vod_remarks', 'remarks', 'note', 'vod_content', 'desc'])
+        if (m[k] != null) m[k].toString(),
+    ].join(' ');
+    final mm = RegExp(r'(?:豆瓣|评分|评分[:：]?\s*)?(\d{1,2}\.\d{1,2})\s*分?')
+        .firstMatch(note);
+    if (mm != null) {
+      final d = double.tryParse(mm.group(1)!) ?? 0;
+      if (d > 0 && d <= 10) return d.toStringAsFixed(1);
+    }
+    return '';
+  }
+
+  /// 按片名从豆瓣 CDN 代理补一个真实评分（搜索结果只有采集源、无评分时用）。
+  /// 失败/超时一律返回空，绝不影响主流程，也绝不编造数字。
+  Future<String> lookupRate(String title) async {
+    if (title.trim().isEmpty) return '';
+    final base = (await prefs.doubanProxyBase).replaceAll(RegExp(r'/+$'), '');
+    final url = '$base/rexxar/api/v2/subject/search'
+        '?q=${Uri.encodeComponent(title.trim())}&count=1';
+    try {
+      final resp = await _dio.get(
+        url,
+        options: Options(
+          headers: <String, String>{
+            'User-Agent': _doubanUa,
+            'Accept': 'application/json, text/plain, */*',
+            'Referer': 'https://m.douban.com/',
+          },
+          receiveTimeout: const Duration(seconds: 5),
+          sendTimeout: const Duration(seconds: 5),
+        ),
+      );
+      if (resp.statusCode == null ||
+          resp.statusCode! < 200 ||
+          resp.statusCode! >= 300) {
+        return '';
+      }
+      final dynamic j = jsonDecode('${resp.data}');
+      if (j is! Map) return '';
+      final dynamic arr = j['subjects'] ?? j['items'] ?? j['data'];
+      if (arr is! List || arr.isEmpty || arr.first is! Map) return '';
+      final m = Map<String, dynamic>.from(arr.first as Map);
+      final dynamic rating = m['rating'];
+      final dynamic v = m['rate'] ??
+          (rating is Map ? Map<String, dynamic>.from(rating)['value'] : null);
+      if (v == null) return '';
+      final d = v is num ? v.toDouble() : double.tryParse('$v');
+      if (d == null || d <= 0 || d > 10 || d.toString() == '0.0') return '';
+      return d.toStringAsFixed(1);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 批量补全（最多 12 个，并发），返回 title → 评分。
+  Future<Map<String, String>> lookupRates(List<String> titles) async {
+    final out = <String, String>{};
+    final list = titles.where((t) => t.trim().isNotEmpty).take(12).toList();
+    await Future.wait(list.map((t) async {
+      final r = await lookupRate(t);
+      if (r.isNotEmpty) out[t] = r;
+    }));
     return out;
   }
 

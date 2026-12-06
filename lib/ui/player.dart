@@ -1003,57 +1003,118 @@ class _PlayerSurface extends StatelessWidget {
                   ),
                 ),
               ),
-            // 锁定态进度预览条：点击上锁后从上方 20px 处「向下平移」
-            // 吸附到画面底部。用 AnimatedPositioned（Stack 官方动画），
-            // 之前 AnimatedSlide 的位移相对自身高度只有几像素，叠在壁纸上
-            // 等于看不见 —— 这就是「横屏底部没显示进度条」的根因。
-            // 三层：轨道 / 已缓存(浅白) / 已播放(主题色)。
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 360),
-              curve: Curves.easeOutBack,
-              left: 0,
-              right: 0,
-              bottom: locked
-                  ? videoBottomInset
-                  : videoBottomInset + 20,
-              child: AnimatedOpacity(
-                opacity: locked ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 240),
-                child: IgnorePointer(
-                  child: Container(
-                    height: 6,
-                    color: Colors.black.withValues(alpha: 0.58),
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: ColoredBox(
-                            color: Colors.white.withValues(alpha: 0.30),
-                          ),
-                        ),
-                        FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor:
-                              bufRatio.clamp(0.0, 1.0).toDouble(),
-                          child: ColoredBox(
-                            color: Colors.white.withValues(alpha: 0.72),
-                          ),
-                        ),
-                        FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor:
-                              playRatio.clamp(0.0, 1.0).toDouble(),
-                          child: ColoredBox(color: brand),
-                        ),
-                      ],
+            // 锁定态进度预览条：从上方向下平移、吸附在**视频画面下边缘**。
+            //
+            // 前两版分别用 AnimatedSlide（位移相对自身高度，只有几像素）
+            // 和 AnimatedPositioned + FractionallySizedBox（Stack 宽松约束下
+            // widthFactor 可能取不到有界宽度，蓝色层宽度变 0）—— 这就是
+            //「横屏还是没有蓝色进度条」的根因。
+            //
+            // 现在：Positioned 固定位置（不依赖定位动画），用
+            // TweenAnimationBuilder 做 26px 真实像素的向下滑入；条内改用
+            // LayoutBuilder 手动算像素宽度，蓝色层给 3px 最小可见宽度，
+            // 再加一颗蓝色 thumb 圆点，哪怕 duration 尚未就绪也能看见蓝色。
+            if (locked)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: videoBottomInset,
+                child: TweenAnimationBuilder<double>(
+                  key: const ValueKey('locked-progress'),
+                  tween: Tween<double>(begin: 26.0, end: 0.0),
+                  duration: const Duration(milliseconds: 380),
+                  curve: Curves.easeOutBack,
+                  builder: (BuildContext _, double dy, Widget? child) =>
+                      Transform.translate(
+                    offset: Offset(0, dy),
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                  child: IgnorePointer(
+                    child: _LockedProgress(
+                      playRatio: playRatio,
+                      bufRatio: bufRatio,
+                      brand: brand,
                     ),
                   ),
                 ),
               ),
-            ),
         ],
       ),
       );
     });
+  }
+}
+
+/// 锁定后底部细进度条：轨道 / 浅白缓存 / 主题色已播 / 蓝色 thumb。
+/// 用 LayoutBuilder 手算像素宽度，避开 FractionallySizedBox 在 Stack
+/// 宽松约束下取不到有界宽度导致蓝色层为 0 的问题。
+class _LockedProgress extends StatelessWidget {
+  const _LockedProgress({
+    required this.playRatio,
+    required this.bufRatio,
+    required this.brand,
+  });
+
+  final double playRatio;
+  final double bufRatio;
+  final Color brand;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = playRatio.clamp(0.0, 1.0).toDouble();
+    final b = bufRatio.clamp(0.0, 1.0).toDouble();
+    return Container(
+      height: 8,
+      color: Colors.black.withValues(alpha: 0.72),
+      child: LayoutBuilder(
+        builder: (BuildContext _, BoxConstraints box) {
+          final w = box.maxWidth;
+          return Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Colors.white.withValues(alpha: 0.28),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: w * b,
+                child: ColoredBox(
+                  color: Colors.white.withValues(alpha: 0.72),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: math.max(w * p, 3.0),
+                child: ColoredBox(color: brand),
+              ),
+              // 蓝色圆点：ratio=0 时也明确可见，不会再被误认为「没有蓝色」
+              Align(
+                alignment: Alignment(-1 + 2 * p, 0),
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: brand,
+                    shape: BoxShape.circle,
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: brand.withValues(alpha: 0.7),
+                        blurRadius: 5,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 }
 

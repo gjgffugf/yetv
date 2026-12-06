@@ -568,16 +568,19 @@ def check_ui_and_download_fixes():
             add("E", "适配层又挂回旧版全屏折射背景（卡顿/圆形暗斑）")
         if "for (int i = 0; i < 3; i++)" in gw:
             add("E", "液态玻璃背景又出现全屏漂移液滴")
-        # 本轮：仿 Luna 真折射（shader filter），不是磨砂、也不废弃。
-        for k in ("LunaRefraction(", "RefractionEdge(", "_GlassHighlightPainter",
-                  "LunaGlassSwitch(", "GlassThemeHost", "_GlassShell"):
+        # 【第二十二轮】真折射必须交给 Luna 核心 LiquidGlassCard：
+        # 它在 paint 里每帧把几何变换成全局物理坐标并监听 ScrollPosition，
+        # 滚动时零延迟同步。自写 LunaRefraction 用局部 Rect 填整屏 shader
+        # uniform，会把玻璃固定在屏幕坐标上（覆盖不全 / 滑动不跟随）。
+        for k in ("RefractionEdge(", "_GlassHighlightPainter",
+                  "LunaGlassSwitch(", "GlassThemeHost", "_GlassShell",
+                  "LiquidGlassCard("):
             if k not in gw:
                 add("E", f"液态玻璃适配层缺 {k}")
-        # 禁止直接把 Luna 的 RenderObject 组件挂到业务界面（滚动会错位/裁切）
-        for k in ("LiquidGlassBackdrop(", "LiquidGlassCard(",
-                  "LiquidGlassCircleButton("):
-            if k in gw:
-                add("E", f"适配层又直接使用 Luna shader 组件 {k}（会错位/黑块）")
+        if "LunaRefraction(" in gw:
+            add("E", "适配层又用回自写 LunaRefraction（折射会固定在屏幕坐标）")
+        if "frostStrength: 0.008" not in gw:
+            add("E", "折射 frost 未压到 0.008（会变回磨砂）")
         gw_code = "\n".join(
             l for l in gw.splitlines() if not l.strip().startswith("//"))
         if "ImageFilter.blur(" in gw_code:
@@ -585,15 +588,14 @@ def check_ui_and_download_fixes():
     lr = _read(F("lib/ui/glass/luna_refraction.dart",
                  "YETVPlusFlutter/lib/ui/glass/luna_refraction.dart"))
     if lr:
+        # 该文件现在只保留自绘描边，不得再出现任何自写 backdrop/shader 层
         for k in ("BackdropFilter(", "ui.ImageFilter.shader(",
-                  "LiquidGlassShaderCache.cached", "ScrollPosition",
-                  "localToGlobal", "_uniformCount = 44"):
-            if k not in lr:
-                add("E", f"Luna 折射适配层缺 {k}")
-        if "frost = 0.008" not in lr and "frost: 0.008" not in gw:
-            add("E", "折射 frost 未压到 0.008（会变回磨砂）")
-        if "getTransformTo(null)" in lr or "canvas.getTransform()" in lr:
-            add("E", "折射适配层又去改 Luna 核心的坐标来源（会破坏 Layer 复用）")
+                  "ScrollPosition", "localToGlobal", "_uniformCount = 44",
+                  "class LunaRefraction"):
+            if k in lr:
+                add("E", f"luna_refraction.dart 仍残留自写折射层 {k}")
+        if "RefractionEdge(" not in lr and "class RefractionEdge" not in lr:
+            add("E", "luna_refraction.dart 缺 RefractionEdge 描边层")
         # 只查真正的自写渲染代码（注释里提到 RenderLiquidGlassBackdrop 不算）
         if "extends RenderProxyBox" in gw or "pushLayer(" in gw or \
            "BackdropFilterLayer(" in gw:
@@ -680,8 +682,10 @@ def check_ui_and_download_fixes():
     gw2 = _read(F("lib/ui/glass/glass_widgets.dart",
                   "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
     if gw2:
-        if "LunaRefraction(" not in gw2:
-            add("E", "适配层未使用 Luna 折射（会退化成磨砂/纯色）")
+        if "LiquidGlassCard(" not in gw2:
+            add("E", "适配层未复用 Luna 核心折射（会退化成磨砂/固定屏幕层）")
+        if "LunaRefraction(" in gw2:
+            add("E", "适配层仍调用已废弃的 LunaRefraction")
         if "fillOpacity" in gw2:
             add("E", "适配层又叠实色填充（会露出纯色块）")
         if "LunaSoftScrollEdges" in gw2 or "GlassRefractionBackdrop" in gw2:
@@ -969,10 +973,11 @@ def check_ui_and_download_fixes():
     lr20 = _read(F("lib/ui/glass/luna_refraction.dart",
                    "YETVPlusFlutter/lib/ui/glass/luna_refraction.dart"))
     if lr20:
-        if "Rect.fromLTWH(0, 0, box.size.width" not in lr20:
-            add("E", "luna_refraction.dart 未改用卡片局部 Rect（玻璃会偏上）")
-        if "localToGlobal(" in lr20.split("/// 极淡的玻璃描边")[0]:
-            add("E", "luna_refraction.dart 仍取全局坐标（切页/滚动错位回归）")
+        # 局部 Rect 方案已废弃：整屏 backdrop shader 会把玻璃钉在屏幕坐标
+        if "Rect.fromLTWH(0, 0, box.size.width" in lr20:
+            add("E", "luna_refraction.dart 又用回局部 Rect（折射固定屏幕层回归）")
+        if "class LunaRefraction" in lr20:
+            add("E", "luna_refraction.dart 又出现自写折射类")
     gf20 = _read(F("lib/ui/glass/gradient_frost.dart",
                    "YETVPlusFlutter/lib/ui/glass/gradient_frost.dart"))
     if gf20 and "DockTransitionFrost" in gf20:
@@ -997,8 +1002,11 @@ def check_ui_and_download_fixes():
     sc20 = _read(F("lib/ui/search.dart",
                    "YETVPlusFlutter/lib/ui/search.dart"))
     if sc20:
-        if "badge: g.rate" not in sc20 or "badgeAllowEmpty: true" not in sc20:
-            add("E", "搜索结果右上角未显示评分角标")
+        # 角标要显示真实数字：站点评分优先，其次异步补全；都没有不画空旗
+        if "_extraRates[g.title]" not in sc20 or "badge:" not in sc20:
+            add("E", "搜索结果右上角未显示真实评分角标")
+        if "badgeAllowEmpty: true" in sc20:
+            add("E", "仍画「只有星星没数字」的空角标")
     md20 = _read(F("lib/core/models.dart",
                    "YETVPlusFlutter/lib/core/models.dart"))
     if md20 and "String get rate" not in md20:
@@ -1006,12 +1014,15 @@ def check_ui_and_download_fixes():
     pl20 = _read(F("lib/ui/player.dart",
                    "YETVPlusFlutter/lib/ui/player.dart"))
     if pl20:
-        if "AnimatedPositioned(" not in pl20:
-            add("E", "锁定进度条缺向下平移吸附动画")
+        if "TweenAnimationBuilder<double>" not in pl20 or \
+           "class _LockedProgress" not in pl20:
+            add("E", "锁定进度条缺真实像素向下滑入 / 独立组件")
         if "onDoubleTap: locked ? null" not in pl20:
             add("E", "锁定后双击仍会暂停（未禁用画面手势）")
         if "videoBottomInset" not in pl20:
             add("E", "进度条未贴在视频画面下边缘（横屏看不见）")
+        if "math.max(w * p, 3.0)" not in pl20:
+            add("E", "蓝色已播层缺最小可见宽度（ratio=0 时看不见蓝色）")
         if "right: 12," not in pl20:
             add("E", "横屏锁图标未移到右侧区域")
         if "Colors.white.withValues(alpha: 0.72)" not in pl20 and \
@@ -1045,6 +1056,39 @@ def check_ui_and_download_fixes():
         if "NeverScrollableScrollPhysics" not in dt21:
             add("E", "选集 GridView 缺禁滚动（嵌套滚动会冲突）")
     info.append("第二十一轮：删底部模糊 / 内容到底 / 锁定双击禁用 / 进度条可见 / 选集填满 检查完成")
+    # ---- 第二十二轮：折射坐标归位 / 搜索真实评分 / 蓝色进度条 ----
+    gw22 = _read(F("lib/ui/glass/glass_widgets.dart",
+                   "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
+    if gw22:
+        if "LiquidGlassCard(" not in gw22:
+            add("E", "玻璃卡片未交给 Luna 核心（折射会固定在屏幕、滚动不跟随）")
+        if "LunaRefraction(" in gw22:
+            add("E", "仍在调用已废弃的自写折射层")
+    lr22 = _read(F("lib/ui/glass/luna_refraction.dart",
+                   "YETVPlusFlutter/lib/ui/glass/luna_refraction.dart"))
+    if lr22 and "class LunaRefraction" in lr22:
+        add("E", "自写折射类未删除干净")
+    ap22 = _read(F("lib/core/api.dart",
+                   "YETVPlusFlutter/lib/core/api.dart"))
+    if ap22:
+        for k in ("_extractRate(", "lookupRate(", "lookupRates("):
+            if k not in ap22:
+                add("E", f"api.dart 缺 {k}（搜索评分无法补全）")
+    sc22 = _read(F("lib/ui/search.dart",
+                   "YETVPlusFlutter/lib/ui/search.dart"))
+    if sc22:
+        if "_extraRates" not in sc22 or "lookupRates(" not in sc22:
+            add("E", "搜索页缺异步评分补全")
+        if "badgeAllowEmpty: true" in sc22:
+            add("E", "搜索页仍画「只有星星没数字」的空角标")
+    pl22 = _read(F("lib/ui/player.dart",
+                   "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl22:
+        if "class _LockedProgress" not in pl22:
+            add("E", "缺 _LockedProgress（蓝色进度条仍可能宽度 0）")
+        if "Alignment(-1 + 2 * p, 0)" not in pl22:
+            add("E", "缺蓝色 thumb 圆点")
+    info.append("第二十二轮：Luna 全局坐标折射 / 搜索真实评分 / 蓝色进度条可见 检查完成")
 
 
 check_liquid_glass()
