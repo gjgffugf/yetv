@@ -24,25 +24,78 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int _section = 0;
   int _tag = 0;
-  int _page = 0;
-  final List<DoubanItem> _items = [];
-  bool _loading = false;
-  bool _loadingMore = false;
-  int _emptyPages = 0;    // 连续「接口返回空列表」计数，2 次才判定到底
+
+  // 【第二十七轮】每个 (大栏目, 子栏目) 一套独立状态。
+  // 旧版只有一份 _items/_page：切分类就 clear() + loading=true，即使命中
+  // 24h 缓存也要异步解码并闪一下加载动画；而且第 2 页数据从未被保存，
+  // 切回来必须重新拉。现在切走时原样留着，切回来直接拿内存里的 items
+  // 和滚动位置渲染 —— 无网络、无解码、无转圈、无跳回顶部。
+  final Map<String, _TabState> _tabs = <String, _TabState>{};
+
+  String _tabKey() {
+    final MainSection sec = _sec;
+    final String name = sec.tags.isEmpty
+        ? '热门'
+        : sec.tags[_tag.clamp(0, sec.tags.length - 1)];
+    return '${sec.type}:$name';
+  }
+
+  _TabState get _s {
+    final String key = _tabKey();
+    final _TabState? hit = _tabs[key];
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (hit != null) {
+      hit.lastUsed = now;
+      return hit;
+    }
+    if (_tabs.length >= 12) {
+      String victim = _tabs.keys.first;
+      int oldest = 1 << 62;
+      for (final MapEntry<String, _TabState> e in _tabs.entries) {
+        if (e.value.lastUsed < oldest) {
+          oldest = e.value.lastUsed;
+          victim = e.key;
+        }
+      }
+      _tabs.remove(victim);
+    }
+    final _TabState t = _TabState()..lastUsed = now;
+    _tabs[key] = t;
+    return t;
+  }
+
+  // 以下 getter/setter 让原有加载逻辑一行不改地写进「当前栏目」的槽位。
+  List<DoubanItem> get _items => _s.items;
+  int get _page => _s.page;
+  set _page(int v) => _s.page = v;
+  bool get _loading => _s.loading;
+  set _loading(bool v) => _s.loading = v;
+  bool get _loadingMore => _s.loadingMore;
+  set _loadingMore(bool v) => _s.loadingMore = v;
+  int get _emptyPages => _s.emptyPages;
+  set _emptyPages(int v) => _s.emptyPages = v;
+  bool get _noMore => _s.noMore;
+  set _noMore(bool v) => _s.noMore = v;
+  String get _error => _s.error;
+  set _error(String v) => _s.error = v;
+  int get _dupPages => _s.dupPages;
+  set _dupPages(int v) => _s.dupPages = v;
+  bool get _pagingUnsupported => _s.pagingUnsupported;
+  set _pagingUnsupported(bool v) => _s.pagingUnsupported = v;
+  bool get _bigPageTried => _s.bigPageTried;
+  set _bigPageTried(bool v) => _s.bigPageTried = v;
+  int get _supplementCursor => _s.supplementCursor;
+  set _supplementCursor(int v) => _s.supplementCursor = v;
+  bool get _supplementing => _s.supplementing;
+  set _supplementing(bool v) => _s.supplementing = v;
+  int get _supplementSources => _s.supplementSources;
+  set _supplementSources(int v) => _s.supplementSources = v;
+  List<_SourceItem>? get _pool => _s.pool;
+  set _pool(List<_SourceItem>? v) => _s.pool = v;
+
   DateTime _lastLoadMoreAt = DateTime.fromMillisecondsSinceEpoch(0);
-  bool _noMore = false;
-  String _error = '';
-  int _generation = 0; // 竞态保护：切栏目时丢弃旧请求的结果
-  int _dupPages = 0; // 连续「返回数据但全重复」的页数
-  /// 已实测：服务端 /api/douban 忽略 start 与 page，永远回同一页。
-  /// 置位后不再傻翻页，改走「大 page_size 试探 + 轮转其他子栏目补量」。
-  bool _pagingUnsupported = false;
-  bool _bigPageTried = false;
-  int _supplementCursor = 0;
-  bool _supplementing = false;
-  int _supplementSources = 0;
-  /// 补量池：跨全部大栏目的所有 (type, tag)，服务端不支持分页时轮转用
-  List<_SourceItem>? _pool;
+  DateTime _restoringAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _generation = 0; // 全局竞态保护：切栏目时丢弃旧请求的结果
   final _scroll = ScrollController();
 
   // 与网页端抓包一致（limit=25），start 按 25 步进，避免边界重复
@@ -106,6 +159,8 @@ class _HomePageState extends State<HomePage> {
     final tag = fallbackTag ?? _tagName;
     final type = _sec.type;
     if (reset) {
+      _s.initialized = true;
+
       setState(() {
         _page = 0;
         _items.clear();
@@ -228,6 +283,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadMore() async {
+    // 切栏目恢复的瞬间 jumpTo 会触发一次 ScrollUpdateNotification，
+    // 不能让它立刻又拉一页（那正是「切回来又要加载」的观感来源）。
+    if (DateTime.now().difference(_restoringAt) <
+        const Duration(milliseconds: 600)) {
+      return;
+    }
     if (_loading || _loadingMore || _error.isNotEmpty || _noMore) return;
     final now = DateTime.now();
     if (now.difference(_lastLoadMoreAt) < const Duration(milliseconds: 350)) {
@@ -252,6 +313,7 @@ class _HomePageState extends State<HomePage> {
   /// 不同 tag 返回不同片单，所以即使服务端是写死的快照，用户也能持续
   /// 看到新内容。全部轮完才判「已加载全部」。
   Future<void> _supplement() async {
+    final int gen = _generation;
     if (_supplementing || _noMore) return;
     _supplementing = true;
     try {
@@ -266,6 +328,7 @@ class _HomePageState extends State<HomePage> {
         _supplementing = false;
         return;
       }
+      if (gen != _generation) return; // 期间切过栏目，这次补量作废
       final List<_SourceItem> pool = _poolItems;
       if (_supplementCursor >= pool.length) {
         setState(() => _noMore = true);
@@ -280,7 +343,7 @@ class _HomePageState extends State<HomePage> {
           limit: _pageSize,
           label: '「${it.tag}」(${it.type})');
     } finally {
-      _supplementing = false;
+      if (gen == _generation) _supplementing = false;
     }
   }
 
@@ -291,11 +354,12 @@ class _HomePageState extends State<HomePage> {
     required String label,
   }) async {
     if (!mounted) return;
+    final int gen = _generation;
     setState(() => _loadingMore = true);
     try {
       final list = await widget.api.douban(type, tag,
           limit: limit, start: 0);
-      if (!mounted) return;
+      if (!mounted || gen != _generation) return;
       final known = _items.map((e) => e.id).toSet();
       final added = list.where((e) => !known.contains(e.id)).toList();
       // page_size=100 也只回同一批 ⇒ 服务端连 page_size 都忽略，
@@ -309,7 +373,9 @@ class _HomePageState extends State<HomePage> {
         _loadingMore = false;
       });
     } catch (e) {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && gen == _generation) {
+        setState(() => _loadingMore = false);
+      }
     }
     // 补完若仍不满一屏，继续自动补；满屏则等用户上拉
     _maybeAutoFill();
@@ -319,6 +385,10 @@ class _HomePageState extends State<HomePage> {
   /// 列表根本滚不动 → scroll listener 永远不触发 → 看起来「没有续加载」。
   /// 这里在布局完成后主动补页，直到能滚动或接口返回空。
   void _maybeAutoFill() {
+    if (DateTime.now().difference(_restoringAt) <
+        const Duration(milliseconds: 600)) {
+      return;
+    }
     if (_noMore || _loading || _loadingMore || _error.isNotEmpty) {
       return;
     }
@@ -332,19 +402,65 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// 切换栏目：已看过的组合走「纯内存恢复」，从未加载过的才真正请求。
+  void _switchTo({int? section, int? tag}) {
+    // 1) 先把当前栏目的滚动位置存起来
+    if (_scroll.hasClients) _s.scrollOffset = _scroll.offset;
+    // 2) 作废旧栏目尚未返回的请求，避免结果写进新的槽位
+    ++_generation;
+    setState(() {
+      if (section != null) {
+        _section = section;
+        _tag = 0;
+      } else if (tag != null) {
+        _tag = tag;
+      }
+    });
+    final _TabState t = _s;
+    t.loading = false;
+    t.loadingMore = false;
+    t.supplementing = false;
+    if (t.initialized && t.items.isNotEmpty) {
+      // 3) 命中：不读缓存、不解码、不显示转圈、不发请求。
+      // 600ms 保护只在这里开 —— 首次加载分支不需要，否则会把
+      // 「数据不足一屏时自动补页」也一起拖慢。
+      _restoringAt = DateTime.now();
+      setState(() {});
+      _restoreScroll(t.scrollOffset);
+    } else {
+      // 4) 首次进入（或上次失败且为空）才正常加载
+      _restoringAt = DateTime.fromMillisecondsSinceEpoch(0);
+      _load(reset: true);
+    }
+  }
+
+  /// 网格 key 随栏目变化会重建，controller 复用但 offset 会被 clamp，
+  /// 所以恢复必须手动 jumpTo。两帧兜底是因为海报图片会让 content 高度
+  /// 在首帧后再稳定一次。
+  void _restoreScroll(double off) {
+    void jump() {
+      if (!mounted || !_scroll.hasClients) return;
+      final double max = _scroll.position.maxScrollExtent;
+      final double target = off.clamp(0.0, max).toDouble();
+      if ((_scroll.offset - target).abs() > 1.0) {
+        _scroll.jumpTo(target);
+      }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      jump();
+      WidgetsBinding.instance.addPostFrameCallback((_) => jump());
+    });
+  }
+
   void _changeSection(int i) {
     if (_section == i) return;
-    setState(() {
-      _section = i;
-      _tag = 0;
-    });
-    _load(reset: true);
+    _switchTo(section: i);
   }
 
   void _changeTag(int i) {
     if (_tag == i) return;
-    setState(() => _tag = i);
-    _load(reset: true);
+    _switchTo(tag: i);
   }
 
   void _open(DoubanItem d, AppState state) {
@@ -584,4 +700,26 @@ class _SourceItem {
   final String type;
   final String tag;
   const _SourceItem(this.type, this.tag);
+}
+
+/// 单个 (大栏目, 子栏目) 的完整状态。
+/// 所有字段都是可变的普通值，切走时不销毁，切回来时整份复用。
+class _TabState {
+  final List<DoubanItem> items = <DoubanItem>[];
+  int page = 0;
+  bool loading = false;
+  bool loadingMore = false;
+  int emptyPages = 0;
+  bool noMore = false;
+  String error = '';
+  int dupPages = 0;
+  bool pagingUnsupported = false;
+  bool bigPageTried = false;
+  int supplementCursor = 0;
+  bool supplementing = false;
+  int supplementSources = 0;
+  List<_SourceItem>? pool;
+  double scrollOffset = 0.0;
+  bool initialized = false;
+  int lastUsed = 0; // LRU 淘汰用
 }

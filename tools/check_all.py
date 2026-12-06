@@ -670,7 +670,9 @@ def check_ui_and_download_fixes():
         if "return false;" in pl and "_onWillPop" in pl:
             pass
     dt = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
-    if dt and "final pad =" not in dt:
+    # 第二十七轮改成「条件补齐」：只有多排且缺口<=2 才补，
+    # 1 集时不再补出 4 个凑数空壳。
+    if dt and "int pad =" not in dt:
         add("E", "详情页选集未补齐最后一排")
     lg = _read(F("lib/ui/login.dart", "YETVPlusFlutter/lib/ui/login.dart"))
     if lg and "aspectRatio: 1" not in lg:
@@ -1234,6 +1236,36 @@ def check_ui_and_download_fixes():
         if "child: InkWell(" in mi26 or "child: ListTile(" in mi26:
             add("E", "我的页第 3/4 按钮又退回 Material 组件")
     info.append("第二十六轮：矮卡片单层玻璃 / 顶部高光收窄 / 法阵统一文案 + 1.3× 转速 检查完成")
+    # ---- 第二十七轮：选集不凑数 / 首页栏目切回零加载 ----
+    dt27 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if dt27:
+        if "int pad =" not in dt27:
+            add("E", "选集仍是 int 之外的补齐写法")
+        if "indices.length <= cols ||" not in dt27:
+            add("E", "选集未在「不足一排」时禁用补齐（1 集会多出凑数空壳）")
+        if "pad > 2" not in dt27:
+            add("E", "选集未限制最大补齐数（6 集会补 4 个空壳）")
+        if "pad = 0;" not in dt27:
+            add("E", "选集没有把不需要的 pad 归零")
+        if "Colors.white.withOpacity(0.022)" not in dt27:
+            add("E", "占位格材质未淡化，仍会被误读成真按钮")
+    hm27 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm27:
+        for k in ("class _TabState", "final Map<String, _TabState> _tabs",
+                  "_TabState get _s", "void _switchTo({int? section, int? tag})",
+                  "_restoreScroll(", "t.initialized && t.items.isNotEmpty",
+                  "scrollOffset = _scroll.offset", "++_generation;",
+                  "lastUsed", "_restoringAt"):
+            if k not in hm27:
+                add("E", f"home.dart 缺 {k}（栏目切回零加载不完整）")
+        if "_items.clear();" in hm27 and "_load(reset: true);" in hm27 and \
+           "void _switchTo(" not in hm27:
+            add("E", "首页切栏目仍会清空重加载")
+        if "if (gen == _generation) _supplementing = false;" not in hm27:
+            add("E", "跨栏目补量会把标志写回新栏目（竞态）")
+        if "_tabs.length >= 12" not in hm27:
+            add("E", "栏目槽没有 LRU 上限，长期切换会无限占内存")
+    info.append("第二十七轮：选集不凑数 / 栏目切回即时恢复（无加载动画/无跳顶） 检查完成")
 
 
 check_liquid_glass()

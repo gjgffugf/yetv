@@ -207,16 +207,17 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  /// 补齐最后一排的占位格（同款轻量材质，不再是独立玻璃层）
+  /// 补齐最后一排的占位格：极淡、几乎融进背景，只起「撑住网格」的作用，
+  /// 不会像真按钮那样被误读成多出来的集数。
   Widget _placeholderCell(double w) => SizedBox(
         width: w,
         height: 40,
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.05),
+            color: Colors.white.withOpacity(0.022),
             borderRadius: BorderRadius.circular(12),
             border:
-                Border.all(color: Colors.white.withOpacity(0.08)),
+                Border.all(color: Colors.white.withOpacity(0.04)),
           ),
         ),
       );
@@ -492,9 +493,21 @@ class _DetailPageState extends State<DetailPage> {
                                           final itemW = (usable -
                                                   (cols - 1) * spacing) /
                                               cols;
-                                          final pad = (cols -
+                                          // 【第二十七轮】补齐只在「确实有多排」
+                                          // 且最后一排只差 1~2 个时做。
+                                          // 反例：只有 1 集、cols=5 时缺口=4，
+                                          // 旧逻辑会补 4 个空壳，看起来像凭空
+                                          // 多出 4 集（截图实测）。现在直接不补，
+                                          // 只有 1 个真实按钮。
+                                          // 169 集 / cols=5 → 缺口=1 → 补 1，
+                                          // 保持之前「最后一排不留缺口」的要求。
+                                          int pad = (cols -
                                                   indices.length % cols) %
                                               cols;
+                                          if (indices.length <= cols ||
+                                              pad > 2) {
+                                            pad = 0;
+                                          }
                                           final total =
                                               indices.length + pad;
                                           final rows =
