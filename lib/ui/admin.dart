@@ -121,7 +121,7 @@ class _AdminPageState extends State<AdminPage> {
               ? Center(child: CircleLoading(text: '正在读取配置…', color: st.brand))
               : SingleChildScrollView(
                   key: ValueKey(_tab),
-                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
+                  padding: EdgeInsets.fromLTRB(14, 8, 14, 24 + dockBottomInset(context)),
                   child: _buildTab(st, c),
                 ),
         ),

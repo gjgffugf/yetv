@@ -472,13 +472,15 @@ class _DetailPageState extends State<DetailPage> {
                                             const <int, double>{};
                                         return LayoutBuilder(
                                             builder: (ctx, box) {
-                                          // 按可用宽度算列数，最后一排补齐，
-                                          // 右侧不再留一缺列。
-                                          // GlassCard 内部还有 8+8 内边距，
-                                          // 必须扣除后再算列宽，否则 Wrap 会
-                                          // 溢出、每行少一格（集数排版错乱）。
+                                          // 用 GridView 严格均分 cross axis：
+                                          // Wrap 按估算的 itemW 摆放，卡片
+                                          // 内边距/边框会吃掉几像素，最后一列
+                                          // 右侧总留一小段空白（图3）。
+                                          // SliverGridDelegate 把「可用宽度」
+                                          // 精确等分给每格，右侧零空隙。
                                           const spacing = 8.0;
                                           const cardInset = 16.0;
+                                          const cellH = 40.0;
                                           final usable = (box.maxWidth -
                                                   cardInset)
                                               .clamp(1.0, double.infinity)
@@ -493,25 +495,46 @@ class _DetailPageState extends State<DetailPage> {
                                           final pad = (cols -
                                                   indices.length % cols) %
                                               cols;
+                                          final total =
+                                              indices.length + pad;
+                                          final rows =
+                                              (total / cols).ceil();
                                           return GlassCard(
                                             radius: 18,
                                             padding: const EdgeInsets.all(8),
                                             child: RepaintBoundary(
-                                              child: Wrap(
-                                                spacing: spacing,
-                                                runSpacing: 8,
-                                                children: [
-                                                  ...indices.map((i) =>
-                                                      _episodeCell(
-                                                          i,
-                                                          itemW,
-                                                          progress[i] ?? 0.0,
-                                                          st,
-                                                          c)),
-                                                  ...List.generate(pad,
-                                                      (_) => _placeholderCell(
-                                                          itemW)),
-                                                ],
+                                              child: SizedBox(
+                                                height: rows * cellH +
+                                                    (rows - 1) * spacing,
+                                                child: GridView.builder(
+                                                  shrinkWrap: true,
+                                                  physics:
+                                                      const NeverScrollableScrollPhysics(),
+                                                  padding: EdgeInsets.zero,
+                                                  gridDelegate:
+                                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                                    crossAxisCount: cols,
+                                                    crossAxisSpacing: spacing,
+                                                    mainAxisSpacing: spacing,
+                                                    childAspectRatio:
+                                                        itemW / cellH,
+                                                  ),
+                                                  itemCount: total,
+                                                  itemBuilder: (_, k) {
+                                                    if (k >=
+                                                        indices.length) {
+                                                      return _placeholderCell(
+                                                          itemW);
+                                                    }
+                                                    final i = indices[k];
+                                                    return _episodeCell(
+                                                        i,
+                                                        itemW,
+                                                        progress[i] ?? 0.0,
+                                                        st,
+                                                        c);
+                                                  },
+                                                ),
                                               ),
                                             ),
                                           );

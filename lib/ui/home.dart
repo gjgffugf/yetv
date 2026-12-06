@@ -467,7 +467,7 @@ class _HomePageState extends State<HomePage> {
                             child: GridView.builder(
                         key: ValueKey('$_section:$_tag'),
                         controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 34),
+                        padding: EdgeInsets.fromLTRB(12, 6, 12, 34 + dockBottomInset(context)),
                         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
                           childAspectRatio: 0.62,

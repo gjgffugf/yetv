@@ -85,6 +85,61 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 删底部模糊 / 海报到底 / 锁定双击与进度条 / 选集填满（2026-12-06 · 第二十一轮）
+
+### 一、只删底部那片模糊，海报纵向铺到手机底部
+
+上一轮加的 `DockTransitionFrost`（Dock 上方 96px 逐带递增模糊）在截图里
+把最后一排海报糊成一片，用户明确不要。**整层删除**，连
+`gradient_frost.dart` 里的类一起移除、`main.dart` 的 import 与挂载点清掉。
+
+同时 `main.dart` 原来用 `Padding(bottom: 76 + 安全区)` 把 `IndexedStack`
+的 viewport 截在 Dock 上沿 —— 这正是「海报只显示到 Dock 上面」的根因。
+现在内容 `SafeArea(bottom:false)` 全屏铺满，Dock 悬浮在海报之上；
+各页面（home / search / downloads / admin / mine）在列表尾部统一加
+`dockBottomInset(context)` 作为滚动余量，滚到底时最后一行仍能完整露出，
+静止时海报一直延伸到屏幕底部。
+
+### 二、锁定后双击不暂停，未锁照常
+
+`_PlayerSurface` 的 GestureDetector 之前无条件挂 `onDoubleTap` /
+`onLongPress` / `onTap`，锁定后双击仍会暂停。现在三者都在 `locked` 时
+置 `null`，锁按钮本身在更上层仍可点击解锁；未锁定时双击暂停/播放、
+长按 2.0x、单击切控制条全部保留。
+
+### 三、横屏锁定进度条「看不见」的根因
+
+上一轮用 `AnimatedSlide` 的 `Offset(0, 2.4)`：位移是**相对 child 自身高度**
+的倍数，4px 高的条只移动 9.6px，且贴在 `bottom:0` 的屏幕最底 —— 横屏
+`BoxFit.contain` 时那里是壁纸留边，不是视频画面，等于没显示。
+
+改法：
+- 外层 `LayoutBuilder` 按 `ctrl.value.aspectRatio` 算出 contain 后的
+  **画面下边缘 inset**，进度条贴在那里，横屏一定看得见
+- `AnimatedSlide` → `AnimatedPositioned`（Stack 官方动画）：
+  `bottom` 从 `inset + 20` 平滑下移到 `inset`，即从上往下滑到底部吸附
+- 高度 4 → 6px，衬底黑 0.58、轨道白 0.30、缓存浅白 0.72、已播主题色，
+  四层对比拉满
+
+### 四、选集右侧留一小段空白
+
+`Wrap` 按估算的 `itemW` 摆放，卡片内边距/边框吃掉几像素，最后一列右侧
+总差一小截。改用 `GridView.builder` + `SliverGridDelegateWithFixedCrossAxisCount`：
+delegate 把 cross axis **精确等分**给每格，右侧零空隙；`shrinkWrap +
+NeverScrollableScrollPhysics` 保证嵌在详情页滚动视图里不冲突，
+共享玻璃背板 + `RepaintBoundary` 仍在，169 集还是只有 1 个 backdrop layer。
+
+### 五、自检
+
+三根 0 错误。第二十轮里要求 `DockTransitionFrost` 存在的两条规则反转为
+「出现即报错」；新增第二十一轮规则：main 不得再截内容 viewport、5 个页面
+必须有 `dockBottomInset`、锁定后 `onDoubleTap` 必须为 null、进度条必须
+`AnimatedPositioned` + `videoBottomInset`、选集必须 GridView delegate。
+
+沙盒无 Flutter SDK，未实机编译；Kotlin 原版本轮未动。
+
+---
+
 ## 我的页玻璃偏上 / Dock 背后过渡 / 勋章归位 / 锁定进度条（2026-12-06 · 第二十轮）
 
 ### 一、我的页液态玻璃「偏上」的根因

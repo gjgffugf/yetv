@@ -100,7 +100,7 @@ class DownloadsPage extends StatelessWidget {
     }
 
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
+      padding: EdgeInsets.fromLTRB(14, 10, 14, 20 + dockBottomInset(context)),
       itemCount: dl.tasks.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (_, i) {

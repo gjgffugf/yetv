@@ -97,6 +97,11 @@ class ElasticIn extends StatelessWidget {
   Widget build(BuildContext context) => child;
 }
 
+/// 内容延伸到屏幕底部后，列表末尾要留给悬浮 Dock 的滚动余量。
+/// Dock 实际占 64(本体) + 12(下边距) + 系统底部安全区，再加 12 富余。
+double dockBottomInset(BuildContext context) =>
+    88.0 + MediaQuery.paddingOf(context).bottom;
+
 /// 统一的圆角与间距
 const double kCardRadius = 14.0;
 const double kGap = 10.0;

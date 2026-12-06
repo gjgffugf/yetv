@@ -183,7 +183,7 @@ class _SearchPageState extends State<SearchPage> {
                           ),
                         )
                       : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                          padding: EdgeInsets.fromLTRB(12, 8, 12, 12 + dockBottomInset(context)),
                           gridDelegate:
                               const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 3,

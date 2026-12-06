@@ -143,9 +143,8 @@ class _GlassDockState extends State<GlassDock> {
         child: SizedBox(
           height: 64,
           // Dock 内部只做一层很轻的均匀模糊 + 描边。
-          // 「由上而下递增模糊」已移到 Dock 背后（见 main.dart 的
-          // DockTransitionFrost）：它作用于影视网格的隐藏/显示过渡，
-          // 不再糊在 Dock 里部。
+          // 底部那片「由上而下递增模糊」已按用户要求整体删除，
+          // 海报网格直接延伸到手机底部，Dock 悬浮在海报之上。
           child: ClipRRect(
             borderRadius: BorderRadius.circular(22),
             child: BackdropFilter(

@@ -19,7 +19,6 @@ import 'ui/downloads.dart';
 import 'ui/mine.dart';
 import 'ui/admin.dart';
 import 'ui/floating_progress.dart';
-import 'ui/glass/gradient_frost.dart';
 import 'ui/glass/glass_widgets.dart';
 import 'luna/liquid_glass_surface.dart';
 
@@ -290,32 +289,20 @@ class _MainShellState extends State<MainShell> {
       body: Stack(
         children: [
           Positioned.fill(child: AppBackground(state: st)),
+          // 内容铺满整屏、一直延伸到手机底部：Dock 悬浮在海报之上，
+          // 不再用 Padding 把列表 viewport 截在 Dock 上沿。各页面自己在
+          // 列表尾部加 dockBottomInset(context) 作为滚动余量，滚到底时
+          // 最后一行仍能完整露出。
           SafeArea(
             bottom: false,
-            // Dock 现在叠在 body 上（不再用 bottomNavigationBar），
-            // 这里给内容留出它的高度，避免最后一行被盖住。
-            child: Padding(
-              padding: EdgeInsets.only(
-                  bottom: 76 + MediaQuery.paddingOf(context).bottom),
-              // 旧版整页 AnimatedSwitcher 的 FadeTransition/ScaleTransition 会
-              // push OpacityLayer + TransformLayer，把玻璃卡片与 AppBackground
-              // 隔开。直接用 IndexedStack，渲染树里只有 Luna 自己的层。
-              child: IndexedStack(
-                key: ValueKey(_current),
-                index: _indexOf(_current),
-                children: _pages,
-              ),
+            // 旧版整页 AnimatedSwitcher 的 FadeTransition/ScaleTransition 会
+            // push OpacityLayer + TransformLayer，把玻璃卡片与 AppBackground
+            // 隔开。直接用 IndexedStack，渲染树里只有 Luna 自己的层。
+            child: IndexedStack(
+              key: ValueKey(_current),
+              index: _indexOf(_current),
+              children: _pages,
             ),
-          ),
-          // Dock 背后的过渡渐变模糊：由上而下越糊，让影视网格平滑淡出，
-          // 不再被 Dock 上沿一条硬直线切断。它位于 body 内容之上、Dock 之下，
-          // 所以采到的是壁纸 + 海报，而不是 Dock 里部。
-          Positioned(
-            bottom: 64 + 12 + MediaQuery.paddingOf(context).bottom,
-            left: 0,
-            right: 0,
-            height: 96,
-            child: DockTransitionFrost(dark: st.darkMode),
           ),
           // 全局下载圆环：跨页面常驻，全屏播放时自动隐藏
           const FloatingProgress(),

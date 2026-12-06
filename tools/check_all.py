@@ -975,11 +975,11 @@ def check_ui_and_download_fixes():
             add("E", "luna_refraction.dart 仍取全局坐标（切页/滚动错位回归）")
     gf20 = _read(F("lib/ui/glass/gradient_frost.dart",
                    "YETVPlusFlutter/lib/ui/glass/gradient_frost.dart"))
-    if gf20 and "class DockTransitionFrost" not in gf20:
-        add("E", "gradient_frost.dart 缺 DockTransitionFrost")
+    if gf20 and "DockTransitionFrost" in gf20:
+        add("E", "gradient_frost.dart 仍残留底部渐变模糊（用户要求删除）")
     mn20 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
-    if mn20 and "DockTransitionFrost(dark:" not in mn20:
-        add("E", "main.dart 未把渐变模糊挂到 Dock 背后")
+    if mn20 and "DockTransitionFrost" in mn20:
+        add("E", "main.dart 仍挂了底部渐变模糊（用户要求删除）")
     dk20 = _read(F("lib/ui/dock.dart", "YETVPlusFlutter/lib/ui/dock.dart"))
     if dk20 and "GradientFrost(" in dk20:
         add("E", "dock.dart 仍把渐变模糊放在里部")
@@ -1006,13 +1006,45 @@ def check_ui_and_download_fixes():
     pl20 = _read(F("lib/ui/player.dart",
                    "YETVPlusFlutter/lib/ui/player.dart"))
     if pl20:
-        if "AnimatedSlide(" not in pl20:
-            add("E", "锁定进度条缺向下平移动画")
+        if "AnimatedPositioned(" not in pl20:
+            add("E", "锁定进度条缺向下平移吸附动画")
+        if "onDoubleTap: locked ? null" not in pl20:
+            add("E", "锁定后双击仍会暂停（未禁用画面手势）")
+        if "videoBottomInset" not in pl20:
+            add("E", "进度条未贴在视频画面下边缘（横屏看不见）")
         if "right: 12," not in pl20:
             add("E", "横屏锁图标未移到右侧区域")
-        if "Colors.white.withValues(alpha: 0.62)" not in pl20:
+        if "Colors.white.withValues(alpha: 0.72)" not in pl20 and \
+           "Colors.white.withValues(alpha: 0.62)" not in pl20:
             add("E", "锁定进度条缺浅白缓存层")
     info.append("第二十轮：玻璃坐标归位 / Dock 背后过渡 / 勋章归位 / 搜索角标 / 锁定进度条 检查完成")
+    # ---- 第二十一轮：删底部模糊 / 内容到底 / 锁定双击 / 进度条 / 选集填满 ----
+    th21 = _read(F("lib/ui/theme.dart", "YETVPlusFlutter/lib/ui/theme.dart"))
+    if th21 and "dockBottomInset" not in th21:
+        add("E", "theme.dart 缺 dockBottomInset（列表末尾会被 Dock 永久遮住）")
+    mn21 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn21:
+        if "bottom: 76 + MediaQuery.paddingOf(context).bottom" in mn21:
+            add("E", "main.dart 仍用 Padding 把内容截在 Dock 上沿")
+        if "IndexedStack(" not in mn21:
+            add("E", "main.dart 缺 IndexedStack")
+    for label, rel in (("home", "lib/ui/home.dart"), ("mine", "lib/ui/mine.dart"),
+                       ("downloads", "lib/ui/downloads.dart"),
+                       ("admin", "lib/ui/admin.dart"), ("search", "lib/ui/search.dart")):
+        txt = _read(F(rel, "YETVPlusFlutter/" + rel))
+        if txt and "dockBottomInset(context)" not in txt:
+            add("E", f"{label}.dart 未加 Dock 滚动余量")
+    gf21 = _read(F("lib/ui/glass/gradient_frost.dart",
+                   "YETVPlusFlutter/lib/ui/glass/gradient_frost.dart"))
+    if gf21 and "DockTransitionFrost" in gf21:
+        add("E", "底部渐变模糊未删除干净")
+    dt21 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if dt21:
+        if "SliverGridDelegateWithFixedCrossAxisCount" not in dt21:
+            add("E", "选集仍用 Wrap（右侧会留一小段空白）")
+        if "NeverScrollableScrollPhysics" not in dt21:
+            add("E", "选集 GridView 缺禁滚动（嵌套滚动会冲突）")
+    info.append("第二十一轮：删底部模糊 / 内容到底 / 锁定双击禁用 / 进度条可见 / 选集填满 检查完成")
 
 
 check_liquid_glass()

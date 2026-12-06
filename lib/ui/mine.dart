@@ -33,7 +33,7 @@ class _MinePageState extends State<MinePage> {
     final st = context.watch<AppState>();
     final c = AppColors(st.darkMode);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      padding: EdgeInsets.fromLTRB(14, 12, 14, 24 + dockBottomInset(context)),
       children: [
         // 账号卡片 + 深浅模式切换（「我的」右边）
         ElasticIn(

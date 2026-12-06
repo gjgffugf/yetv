@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -16,7 +17,7 @@ import 'glass/glass_widgets.dart';
 import 'magic_loading.dart';
 
 /// 播放页：顶部 16:9 小窗 → 点全屏按钮才横屏；控制条完全自绘；
-/// 锁定后仅显示锁定按钮 + 底部 2px 进度条（含浅白缓存层）。
+/// 锁定后仅显示锁定按钮 + 底部进度条（含浅白缓存层），双击不再暂停。
 class PlayerPage extends StatefulWidget {
   final Api api;
   final Prefs prefs;
@@ -777,12 +778,26 @@ class _PlayerSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    // BoxFit.contain 时视频画面上下会留边：进度条要贴在「画面下边缘」，
+    // 而不是屏幕最底（否则落在壁纸上，横屏几乎看不见）。
+    return LayoutBuilder(builder: (context, box) {
+      final double ar = (ctrl != null &&
+              ctrl!.value.isInitialized &&
+              ctrl!.value.aspectRatio > 0)
+          ? ctrl!.value.aspectRatio
+          : 16 / 9;
+      final double videoH =
+          math.min(box.maxHeight, box.maxWidth / ar).toDouble();
+      final double videoBottomInset =
+          ((box.maxHeight - videoH) / 2).clamp(0.0, box.maxHeight);
+      return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onToggle,
-      onDoubleTap: onDoubleTapPlayPause,
-      onLongPress: onLongPressStart,
-      onLongPressUp: onLongPressEnd,
+      // 锁定后画面手势全部禁掉：双击不再暂停 / 播放，长按不再切 2.0x，
+      // 单击也不再切换控制条。未锁定时三者照常可用。
+      onTap: locked ? null : onToggle,
+      onDoubleTap: locked ? null : onDoubleTapPlayPause,
+      onLongPress: locked ? null : onLongPressStart,
+      onLongPressUp: locked ? null : onLongPressEnd,
       child: Stack(
         children: [
           // 视频画面
@@ -988,48 +1003,48 @@ class _PlayerSurface extends StatelessWidget {
                   ),
                 ),
               ),
-            // 锁定态进度预览条：点击上锁后从上方平滑下移、吸附在底部。
-            // 三层：轨道(白22%) / 已缓存(浅白55%) / 已播放(主题色)。
-            // 做成 4px + 深色衬底，之前 2px 纯透明在亮画面上几乎看不见，
-            // 才会被误认为「没显示进度条」。
-            Positioned(
-              bottom: 0,
+            // 锁定态进度预览条：点击上锁后从上方 20px 处「向下平移」
+            // 吸附到画面底部。用 AnimatedPositioned（Stack 官方动画），
+            // 之前 AnimatedSlide 的位移相对自身高度只有几像素，叠在壁纸上
+            // 等于看不见 —— 这就是「横屏底部没显示进度条」的根因。
+            // 三层：轨道 / 已缓存(浅白) / 已播放(主题色)。
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 360),
+              curve: Curves.easeOutBack,
               left: 0,
               right: 0,
-              child: AnimatedSlide(
-                offset: locked ? Offset.zero : const Offset(0, 2.4),
-                duration: const Duration(milliseconds: 360),
-                curve: Curves.easeOutBack,
-                child: AnimatedOpacity(
-                  opacity: locked ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 240),
-                  child: IgnorePointer(
-                    child: Container(
-                      height: 4,
-                      color: Colors.black.withValues(alpha: 0.32),
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: ColoredBox(
-                              color: Colors.white.withValues(alpha: 0.22),
-                            ),
+              bottom: locked
+                  ? videoBottomInset
+                  : videoBottomInset + 20,
+              child: AnimatedOpacity(
+                opacity: locked ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 240),
+                child: IgnorePointer(
+                  child: Container(
+                    height: 6,
+                    color: Colors.black.withValues(alpha: 0.58),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: ColoredBox(
+                            color: Colors.white.withValues(alpha: 0.30),
                           ),
-                          FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor:
-                                bufRatio.clamp(0.0, 1.0).toDouble(),
-                            child: ColoredBox(
-                              color: Colors.white.withValues(alpha: 0.62),
-                            ),
+                        ),
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor:
+                              bufRatio.clamp(0.0, 1.0).toDouble(),
+                          child: ColoredBox(
+                            color: Colors.white.withValues(alpha: 0.72),
                           ),
-                          FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor:
-                                playRatio.clamp(0.0, 1.0).toDouble(),
-                            child: ColoredBox(color: brand),
-                          ),
-                        ],
-                      ),
+                        ),
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor:
+                              playRatio.clamp(0.0, 1.0).toDouble(),
+                          child: ColoredBox(color: brand),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1037,7 +1052,8 @@ class _PlayerSurface extends StatelessWidget {
             ),
         ],
       ),
-    );
+      );
+    });
   }
 }
 
