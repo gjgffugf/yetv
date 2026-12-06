@@ -173,23 +173,27 @@ class _MinePageState extends State<MinePage> {
         const SizedBox(height: kGap),
 
         // 检查更新
+        //
+        // 【第二十五轮修复】原来这两张用 InkWell / ListTile（Material 组件）
+        // + 自定义 padding，与前两张卡片的 GlassCard 结构不一致，导致
+        // LiquidGlassCard 的背板相对边框错位（浅白条浮在内容上方）。
+        // 现在和前两张完全对齐：GlassCard 默认 padding + 纯 Row，
+        // 点击走 GlassCard.onTap 的 GestureDetector，不再压 Material ink 层。
+        // 前两张卡片保持原样，一行未动。
         ElasticIn(
           delayMs: 120,
           child: GlassCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-            child: InkWell(
-              onTap: () => checkUpdate(context, widget.prefs, showNoUpdate: true),
-              child: const Row(
-                children: [
-                  Icon(Icons.system_update, color: Colors.white70, size: 20),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Text('检查更新',
-                        style: TextStyle(color: Colors.white, fontSize: 14)),
-                  ),
-                  Icon(Icons.chevron_right, color: Colors.white54, size: 18),
-                ],
-              ),
+            onTap: () => checkUpdate(context, widget.prefs, showNoUpdate: true),
+            child: const Row(
+              children: [
+                Icon(Icons.system_update, color: Colors.white70, size: 20),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text('检查更新',
+                      style: TextStyle(color: Colors.white, fontSize: 14)),
+                ),
+                Icon(Icons.chevron_right, color: Colors.white54, size: 18),
+              ],
             ),
           ),
         ),
@@ -199,16 +203,19 @@ class _MinePageState extends State<MinePage> {
         ElasticIn(
           delayMs: 180,
           child: GlassCard(
-            padding: EdgeInsets.zero,
-            child: ListTile(
-              leading: const Icon(Icons.settings, color: Colors.white70, size: 20),
-              title: const Text('应用设置',
-                  style: TextStyle(color: Colors.white, fontSize: 14)),
-              trailing: const Icon(Icons.chevron_right,
-                  color: Colors.white54, size: 18),
-              onTap: () => Navigator.of(context).push(elasticRoute(
-                SettingsPage(api: widget.api, prefs: widget.prefs),
-              )),
+            onTap: () => Navigator.of(context).push(elasticRoute(
+              SettingsPage(api: widget.api, prefs: widget.prefs),
+            )),
+            child: const Row(
+              children: [
+                Icon(Icons.settings, color: Colors.white70, size: 20),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text('应用设置',
+                      style: TextStyle(color: Colors.white, fontSize: 14)),
+                ),
+                Icon(Icons.chevron_right, color: Colors.white54, size: 18),
+              ],
             ),
           ),
         ),

@@ -1014,11 +1014,14 @@ class _PlayerSurface extends StatelessWidget {
             // TweenAnimationBuilder 做 26px 真实像素的向下滑入；条内改用
             // LayoutBuilder 手动算像素宽度，蓝色层给 3px 最小可见宽度，
             // 再加一颗蓝色 thumb 圆点，哪怕 duration 尚未就绪也能看见蓝色。
+            // 本轮：整体下移 12px、粗细 8→4、thumb 8→5，更贴底更纤细。
             if (locked)
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: videoBottomInset,
+                // 再往下贴 12px（bottom 越小越靠屏幕底边），并留出 0 下限，
+                // 避免竖屏 contain 无留边时被裁到屏幕外。
+                bottom: math.max(0.0, videoBottomInset - 12.0),
                 child: TweenAnimationBuilder<double>(
                   key: const ValueKey('locked-progress'),
                   tween: Tween<double>(begin: 26.0, end: 0.0),
@@ -1064,7 +1067,7 @@ class _LockedProgress extends StatelessWidget {
     final p = playRatio.clamp(0.0, 1.0).toDouble();
     final b = bufRatio.clamp(0.0, 1.0).toDouble();
     return Container(
-      height: 8,
+      height: 4,
       color: Colors.black.withValues(alpha: 0.72),
       child: LayoutBuilder(
         builder: (BuildContext _, BoxConstraints box) {
@@ -1096,8 +1099,8 @@ class _LockedProgress extends StatelessWidget {
               Align(
                 alignment: Alignment(-1 + 2 * p, 0),
                 child: Container(
-                  width: 8,
-                  height: 8,
+                  width: 5,
+                  height: 5,
                   decoration: BoxDecoration(
                     color: brand,
                     shape: BoxShape.circle,

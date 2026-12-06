@@ -655,7 +655,9 @@ def check_ui_and_download_fixes():
     if dk:
         if "SingleChildScrollView" not in dk or "scrollDirection: Axis.horizontal" not in dk:
             add("E", "Dock 不可左右滑动（会超出屏幕）")
-        if "BorderRadius.circular(26)" not in dk:
+        # 静止态用自绘 RRect（Radius.circular(26)），运动时才是水滴 Path
+        if "BorderRadius.circular(26)" not in dk and \
+           "Radius.circular(26.0)" not in dk:
             add("E", "Dock 选中叠层不是椭圆胶囊")
         if "GlassSurface(" in dk:
             add("E", "Dock 选中叠层里仍有硬编码玻璃按钮")
@@ -1150,6 +1152,47 @@ def check_ui_and_download_fixes():
             if k not in st24:
                 add("E", f"settings.dart 缺 {k}（缓存不可见/不可清）")
     info.append("第二十四轮：id→rate 72h 缓存 / 首页预热 / 命中零请求 / 设置页可见 检查完成")
+    # ---- 第二十五轮：跟手拖动 / 松手吸附 / 速度水滴 / 进度条 / 我的页 ----
+    dk25 = _read(F("lib/ui/dock.dart", "YETVPlusFlutter/lib/ui/dock.dart"))
+    if dk25:
+        for k in ("class _DropletPainter", "_vel", "_stretchNow",
+                  "_nearestDragIdx", "_commit(", "NeverScrollableScrollPhysics",
+                  "Listenable.merge", "clipBehavior: Clip.none"):
+            if k not in dk25:
+                add("E", f"dock.dart 缺 {k}（跟手拖动/速度水滴不完整）")
+        # 拖动时必须直接跟手：胶囊 left 由 _dragX 算出，不再边拖边切页
+        if "return _dragX - _capsuleW / 2 - _off;" not in dk25:
+            add("E", "Dock 拖动中胶囊不是跟手（会提前吸附标准位）")
+        if "_selectAt(" in dk25:
+            add("E", "Dock 仍在拖动过程中切页（旧版自动吸附回归）")
+        if "AnimatedPositioned(" in dk25:
+            add("E", "Dock 选中层仍用 AnimatedPositioned（拖动有延迟/自动吸附）")
+        if "_commit(_nearestDragIdx, fromLeft)" not in dk25:
+            add("E", "Dock 松手未吸附到最近分类")
+        if "(_vel.abs() * 0.62)" not in dk25:
+            add("E", "Dock 水滴形变未由滑动速度驱动")
+    mi25 = _read(F("lib/ui/mine.dart", "YETVPlusFlutter/lib/ui/mine.dart"))
+    if mi25:
+        # 第三/四按钮必须与前两张一样：GlassCard + Row + onTap，
+        # 不能再用 InkWell / ListTile（Material 层导致折射背板错位）
+        # 只禁「卡片 child 直接是 Material 组件」这种写法；
+        # 观看记录列表里的 list.map((r) => ListTile(...) 属于第二张卡片，
+        # 用户明确说前两张不用动，不能误伤。
+        if "child: InkWell(" in mi25 or "child: ListTile(" in mi25:
+            add("E", "我的页第 3/4 按钮仍把 Material 组件当卡片 child（折射会错位）")
+        if "onTap: () => checkUpdate(" not in mi25:
+            add("E", "我的页「检查更新」未走 GlassCard.onTap")
+        if "onTap: () => Navigator.of(context).push(" not in mi25:
+            add("E", "我的页「应用设置」未走 GlassCard.onTap")
+    pl25 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl25:
+        if "math.max(0.0, videoBottomInset - 12.0)" not in pl25:
+            add("E", "锁定进度条未再下移 12px")
+        if "height: 4," not in pl25:
+            add("E", "锁定进度条粗细未变细（应为 4px）")
+        if "width: 5,\n                  height: 5," not in pl25:
+            add("E", "锁定进度条 thumb 未同步缩小")
+    info.append("第二十五轮：跟手拖动/松手吸附/速度水滴 / 进度条下移变细 / 我的页按钮对齐 检查完成")
 
 
 check_liquid_glass()

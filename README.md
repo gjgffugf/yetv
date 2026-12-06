@@ -85,6 +85,56 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 跟手拖动 / 速度水滴 / 进度条下移 / 我的页按钮（2026-12-06 · 第二十五轮）
+
+### 一、Dock 长按拖动
+
+旧版 `_onMove` 里直接 `_selectAt()` 切页，选中层用 `AnimatedPositioned`
+以 420ms 缓动**自动吸附到按钮标准位** —— 手指在动、胶囊却在追格子，
+完全不跟手。
+
+重写 `dock.dart` 的状态机：
+
+| 阶段 | 行为 |
+|---|---|
+| 长按 350ms | 进入拖动态，`physics` 切 `NeverScrollableScrollPhysics` 避免手势竞技 |
+| 拖动中 | `Positioned(left: _dragX - capsuleW/2 - off)` **直接跟手**，零延迟；不切页、不吸附；图标只做「最近项预高亮」 |
+| 速度 | `inst = dx/dt`，EMA 平滑成 `px/ms`，`stretch = |vel|*0.62` 归一到 0~1 |
+| 松手 | 算最近分类，`_commit()` 用 `easeOutBack` 弹性吸附到标准位，此时才 `onSelect` 切页 |
+
+### 二、真实水滴形变
+
+新增 `_DropletPainter`（自绘，不引入额外 Layer）：
+
+- `stretch≈0` → 标准椭圆胶囊 `RRect(radius 26)`，和之前观感一致
+- 移动时走 4 段三次贝塞尔：**前缘凸出** `nose = cw*(0.02+0.16s)`、
+  **后缘拖尾** `tail = cw*(0.02+0.20s)`、**垂直收窄** `hh = h/2*(1-0.20s)`
+- `dir<0` 时 `canvas.scale(-1,1)` 水平镜像，左右甩动对称
+- 顶部另画一道随速度变亮的流动高光；松手后形变随 `_settle` 衰减回 0
+- 胶囊 `Positioned` 左右各留 24px 溢出空间 + `Stack(clipBehavior: none)`，
+  水滴不会被裁成方块
+
+### 三、锁定进度条
+
+`bottom` 从 `videoBottomInset` → `max(0, videoBottomInset - 12)`（再贴下 12px），
+高度 `8 → 4`，thumb `8 → 5`。蓝色最小宽度仍 3px，保证 `duration` 未就绪时也看得见。
+
+### 四、我的页第 3 / 4 按钮错位
+
+前两张卡片正常，后两张用的是 `InkWell` / `ListTile`（Material 组件）+ 自定义
+padding，和前两张 `GlassCard(child: Row)` 结构不一致，Material ink 层让
+`LiquidGlassCard` 的折射背板相对边框上移，截图中就是那条浮在内容上方的浅白横条。
+
+**前两张一行未动**；后两张改成完全相同的结构：默认 padding + 纯 `Row` +
+`GlassCard.onTap`（走 `_GlassShell` 的 `GestureDetector`），不再压 Material 层。
+
+自检新增第二十五轮规则（跟手公式、禁止拖动中切页、禁止
+`AnimatedPositioned`、速度形变、InkWell/ListTile 不得回流、进度条尺寸）。
+
+沙盒无 Flutter SDK，未实机编译；Kotlin 原版本轮未动。
+
+---
+
 ## 评分命中缓存（72 小时）（2026-12-06 · 第二十四轮）
 
 首页 `/api/douban`（含 CDN 代理直连与站点回退两条路径）本来就返回
