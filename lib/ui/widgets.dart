@@ -26,11 +26,15 @@ Future<String> pickBuiltInBg() async {
 /// 空路径也一定有兜底 —— 这就是「登录前有背景、登录后变纯色」的修复点。
 class AppBackground extends StatelessWidget {
   final AppState state;
-  const AppBackground({super.key, required this.state});
+  /// 【第二十九轮】全屏播放时由播放页传 0.85：直接替换（而不是叠加）
+  /// 用户设置值，保证精确 85% 且不会双层复合变 90%+。竖屏传 null，
+  /// 仍按设置里的「暗化程度」实时生效。
+  final double? dimOverride;
+  const AppBackground({super.key, required this.state, this.dimOverride});
 
   @override
   Widget build(BuildContext context) {
-    final dim = state.bgDim.clamp(0.0, 0.9);
+    final dim = (dimOverride ?? state.bgDim).clamp(0.0, 0.9);
     final path = state.bgPath;
     final Widget image = path.isNotEmpty && !path.startsWith('assets/')
         ? Image.file(
@@ -53,7 +57,8 @@ class AppBackground extends StatelessWidget {
             errorBuilder: (_, __, ___) => const SizedBox.shrink(),
           );
     // 默认不加整屏黑遮罩（实机反馈背景发灰）。只有用户主动把「暗化程度」
-    // 调到 > 0 时才叠加，且仍是实时生效。
+    // 调到 > 0、或调用方给了 dimOverride（全屏播放 85%）时才叠加。
+    // 用替换而非叠加，避免 0.85 与 0.35 复合成 0.90。
     return Stack(children: [
       Positioned.fill(child: image),
       if (dim > 0.001)

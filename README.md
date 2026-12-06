@@ -85,6 +85,90 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 控制栏隐藏时纯长按倍速提示（2026-12-06 · 第三十轮）
+
+### 现象与根因
+
+未锁定、控制栏 4s 自动隐藏后，纯长按 0.25s：视频确实快放了，屏幕上
+却没有任何「2.0倍播放」提示。
+
+`speedBanner` 的唯一渲染点在
+
+```dart
+if (controls) ... 顶部渐变 Row( ... if (speedBanner.isNotEmpty) Text(...) ... )
+```
+
+`controls=false` 时**整层不渲染**，而 `_onLongPressStart()` 的
+`setPlaybackSpeed(2.0)` 是独立调用的——所以「有倍速、没提示」。
+
+还叠了第二层：系统 `onLongPress` recognizer 在上一轮已移除（改用
+`Listener` 自管），GestureDetector 会把长按松手判成一次普通 `tap` →
+`_maybeToggle()` 切控制栏。而 Listener 的 `onPointerUp` 先执行、
+把 `speedBanner` 清空，tap 随后才把控制栏切出来 —— 提示依旧看不到。
+
+### 修复
+
+1. **独立提示层**：`if (!controls && speedBanner.isNotEmpty)` 挂在根
+   Stack，顶部居中胶囊。控制栏显示时仍用原 Row 里的那份，两处互斥不
+   重复；控制栏隐藏时这一层照常显示。
+2. **抑制误触 tap**：`_suppressNextTap`（永久 bool）换成带时限的
+   `_suppressTapUntil`。窗口**从松手时刻**起 400ms —— 长按可能持续
+   数秒，从 250ms 触发时刻起算早就过期了；而 tap 一定在 pointer up
+   之后判定，从 up 起算必然覆盖得到。
+3. 只在真发生过长按/拖动时抑制（`wasGesture`），普通短按仍正常切控制条；
+   时间戳到期自动失效，即使 GestureDetector 最终没发 tap 也不会吃掉
+   用户下一次真正的单击。
+
+自检新增第三十轮规则（独立提示层、时间戳抑制、松手开窗口、禁止旧 bool
+残留），并同步第二十九轮规则里的字段名。
+
+沙盒无 Flutter / Android SDK，未实机编译；Kotlin 原版本轮未动。
+
+---
+
+## 0.25s 长按精确 seek / 锁按钮跟随显隐 / 全屏 85% 暗化（2026-12-06 · 第二十九轮）
+
+### 一、长按 0.25 秒 + 左右滑动精确调进度
+
+**为什么不能用 `GestureDetector`**：系统 `onLongPress` 与
+`onHorizontalDragUpdate` 在同一个手势竞技场互斥 —— long press 胜出后
+drag 回调根本不再触发，拿不到连续 dx。改用 `Listener` 自管 raw pointer，
+不参与竞技，内层的 `onTap` / `onDoubleTap` 照常工作。
+
+| 阶段 | 行为 |
+|---|---|
+| 按下 | 启动 250ms 计时；期间移动 >10px 直接取消（普通滑动不误触） |
+| 250ms 到 | 进入待命，仍临时切 2.0x + 顶部「2.0倍播放」（保留旧行为） |
+| 开始左右滑 | 退出 2.0x、冻结当前播放位置 `_seekBaseMs`，按像素换算秒 |
+| 滑动中 | 顶部独立胶囊实时显示 `+12s` / `-8s` 及 `目标时间 / 总时长`；**不 seek** |
+| 松手 | 一次性 `seekTo(目标)`，提示**立即清空** |
+
+换算：`secPerPx = max(0.2, 总时长秒 / (屏宽 × 4))`，滑过整屏 ≈ 全片 1/4，
+短片保底 0.2s/px，保证「精确」而不是一滑到底。提示层独立于 `controls`，
+控制条 4s 自动隐藏后照样可见。`_suppressNextTap` 吃掉拖动结束时
+GestureDetector 可能误判的 tap，避免控制条被误切。锁定态全部回调置 null。
+
+### 二、全屏右侧锁按钮跟随隐藏和显示
+
+原来挂在根 Stack 的 `if (fullscreen)` 是**无条件常驻**。现在仍挂根 Stack
+（定位基准是整屏，右侧留白位置不变），但包 `AnimatedOpacity` +
+`IgnorePointer`：跟 `controls` 一起 180ms 淡入淡出，4s 后不可点。锁定时
+`_resetHideTimer` 本就不隐藏 controls，按钮保持可见以便解锁。
+
+### 三、全屏壁纸暗化 85%
+
+`AppBackground` 新增 `dimOverride`：全屏（横屏 `contain` 留边会露出壁纸）
+传 `0.85`，**替换**而不是叠加用户设置值，精确 85% 且不会
+`1-(1-0.85)(1-0.35)=0.9025` 双层复合。竖屏预览页传 null，仍按设置里的
+「暗化程度」实时生效。
+
+自检新增第二十九轮规则（状态机各阶段、Listener、禁止系统长按残留、
+松手 seek、纯长按保留 2.0x、锁按钮淡入淡出、dimOverride 替换语义）。
+
+沙盒无 Flutter / Android SDK，未实机编译；Kotlin 原版本轮未动。
+
+---
+
 ## 切分类零加载（完全修复）/ 去广告 / 多记录 / 下载全套（2026-12-06 · 第二十八轮）
 
 ### 一、「切底部分类回来还是重新加载第 2 页」—— 真根因

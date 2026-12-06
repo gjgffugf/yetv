@@ -69,12 +69,28 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _hideTimer;
   Timer? _saveTimer;
   StreamSubscription? _netSub;
-  /// 当前播放倍速；长按临时切到 2.0 倍并在顶部显示
+  /// 当前播放倍速；纯长按（不滑动）临时切到 2.0 倍并在顶部显示
   double _playbackSpeed = 1.0;
   String _speedBanner = '';
   bool _showSpeedMenu = false;
   Timer? _bannerTimer;
   static const double _longPressSpeed = 2.0;
+
+  // ---- 【第二十九轮】长按 0.25s + 左右滑动精确调进度 ----
+  // 用 Listener 自管 Pointer 状态机：GestureDetector 的 onLongPress 与
+  // onHorizontalDrag* 会互相抢手势竞技场（long press 赢了之后 drag 不再
+  // 触发），拿不到连续位移。Listener 是 raw pointer，和 tap/doubleTap 共存。
+  Timer? _longPressTimer;
+  Offset _seekDownPos = Offset.zero;
+  bool _seekArmed = false;      // 250ms 已到
+  bool _seekDragging = false;   // 已进入左右拖动
+  int _seekBaseMs = -1;         // 拖动开始时冻结的播放位置，避免边播边漂
+  Duration _seekTarget = Duration.zero;
+  String _seekBanner = '';      // 仅拖动期间显示，松手立即清空
+  /// 抑制误触 tap 的截止时间（毫秒时间戳）。用带时限的标记而不是 bool：
+  /// 若 GestureDetector 最终没把这次 pointer 判成 tap，标记会自动过期，
+  /// 不会把用户「下一次真正的单击」也吃掉。
+  int _suppressTapUntil = 0;
   static const List<double> _speedOptions = <double>[
     0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0,
   ];
@@ -272,6 +288,115 @@ class _PlayerPageState extends State<PlayerPage> {
     if (mounted) setState(() => _speedBanner = '');
   }
 
+  /// 手指按下：启动 250ms 计时；期间若移动超过 10px 就取消（普通滑动）。
+  void _onSeekDown(PointerDownEvent e) {
+    _suppressTapUntil = 0;
+    _seekBanner = '';
+    if (_locked || _ctrl == null || !_ctrl!.value.isInitialized) return;
+    _seekDownPos = e.position;
+    _seekArmed = false;
+    _seekDragging = false;
+    _seekBaseMs = -1;
+    _seekTarget = Duration.zero;
+    _longPressTimer?.cancel();
+    _longPressTimer = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted || _locked) return;
+      _seekArmed = true;
+      _onLongPressStart(); // 纯长按仍是临时 2.0x + 顶部「2.0倍播放」
+    });
+  }
+
+  /// 左右滑动：只在 250ms 已到之后进入拖动，按像素换算秒数，实时提示
+  /// +Xs / -Xs（不 seek）。松手才真正跳转。
+  void _onSeekMove(PointerMoveEvent e, double width) {
+    if (_locked) return;
+    if (!_seekArmed) {
+      if ((e.position - _seekDownPos).distance > 10) {
+        _longPressTimer?.cancel(); // 快速滑动，不算长按
+      }
+      return;
+    }
+    final c = _ctrl;
+    if (c == null || !c.value.isInitialized || width <= 0) return;
+    if (!_seekDragging) {
+      _seekDragging = true;
+      _bannerTimer?.cancel();
+      _speedBanner = '';
+      c.setPlaybackSpeed(_playbackSpeed); // 退出临时 2.0x，别边拖边快放
+    }
+    _seekBaseMs = _seekBaseMs < 0
+        ? c.value.position.inMilliseconds
+        : _seekBaseMs;
+    final Duration dur = c.value.duration;
+    // 滑过整屏 ≈ 全片 1/4；短片保底 0.2s/px，保证「精确」而不是一滑到底
+    final double secPerPx =
+        math.max(0.2, dur.inSeconds / (width * 4.0));
+    final int delta = ((e.position.dx - _seekDownPos.dx) * secPerPx).round();
+    final int targetMs =
+        (_seekBaseMs + delta * 1000).clamp(0, dur.inMilliseconds).toInt();
+    _seekTarget = Duration(milliseconds: targetMs);
+    final String sign = delta >= 0 ? '+' : '-';
+    setState(() {
+      _seekBanner = delta == 0 ? '' : '$sign${delta.abs()}s';
+    });
+  }
+
+  /// 松手：真正 seek 到目标；提示立即消失（用户要求「松手不提示」）。
+  void _onSeekUp(PointerUpEvent e) {
+    _longPressTimer?.cancel();
+    if (_seekDragging && _ctrl != null && _ctrl!.value.isInitialized) {
+      _ctrl!.seekTo(_seekTarget);
+    }
+    _finishSeekGesture();
+  }
+
+  void _onSeekCancel(PointerCancelEvent e) {
+    _longPressTimer?.cancel();
+    _finishSeekGesture();
+  }
+
+  void _finishSeekGesture() {
+    // 从「松手这一刻」开抑制窗口，而不是从 250ms 触发时刻算：
+    // 用户可能长按好几秒，固定窗口早就过期了。tap 一定在 pointer up
+    // 之后才由 GestureDetector 判定，所以从 up 起 400ms 必然覆盖得到。
+    final bool wasGesture = _seekArmed || _seekDragging;
+    if (_seekArmed && !_seekDragging) {
+      _onLongPressEnd(); // 纯长按：恢复倍速、清顶部 banner
+    } else if (_seekDragging) {
+      _ctrl?.setPlaybackSpeed(_playbackSpeed);
+    }
+    _seekBanner = '';
+    _seekArmed = false;
+    _seekDragging = false;
+    _seekBaseMs = -1;
+    // 只有真的发生过长按/拖动才抑制；普通短按仍要正常切控制条。
+    if (wasGesture) _suppressTapFor(400);
+    if (mounted) setState(() {});
+  }
+
+  /// 纯长按（250ms 已到）或拖动结束后，GestureDetector 仍可能把这次
+  /// pointer 判成 tap —— 因为系统 longPress recognizer 已被移除。
+  /// 这里吃掉，避免松手瞬间控制条被误切、也避免刚显示出来的倍速提示
+  /// 因为控制栏状态突变而闪没。400ms 后自动失效，不残留。
+  void _suppressTapFor(int ms) {
+    _suppressTapUntil =
+        DateTime.now().millisecondsSinceEpoch + ms;
+  }
+
+  void _maybeToggle() {
+    if (DateTime.now().millisecondsSinceEpoch <= _suppressTapUntil) {
+      _suppressTapUntil = 0;
+      return;
+    }
+    _toggleControls();
+  }
+
+  static String _fmtClock(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  }
+
   void _onDoubleTapPlayPause() {
     final c = _ctrl;
     if (c == null) return;
@@ -341,6 +466,8 @@ class _PlayerPageState extends State<PlayerPage> {
       context.read<AppState>().setFullscreen(false);
     } catch (_) {}
     _hideTimer?.cancel();
+    _longPressTimer?.cancel();
+    _bannerTimer?.cancel();
     _saveTimer?.cancel();
     _netSub?.cancel();
     _ctrl?.removeListener(_onTick);
@@ -506,10 +633,15 @@ class _PlayerPageState extends State<PlayerPage> {
       bufRatio: bufRatio,
       position: position,
       duration: duration,
-      onToggle: _toggleControls,
+      onToggle: _maybeToggle,
       onDoubleTapPlayPause: _onDoubleTapPlayPause,
-      onLongPressStart: _onLongPressStart,
-      onLongPressEnd: _onLongPressEnd,
+      seekBanner: _seekBanner,
+      seekTarget: _seekTarget,
+      durationForSeek: _ctrl?.value.duration ?? Duration.zero,
+      onSeekDown: _onSeekDown,
+      onSeekMove: _onSeekMove,
+      onSeekUp: _onSeekUp,
+      onSeekCancel: _onSeekCancel,
       speedBanner: _speedBanner,
       playbackSpeed: _playbackSpeed,
       showSpeedMenu: _showSpeedMenu,
@@ -570,8 +702,15 @@ class _PlayerPageState extends State<PlayerPage> {
         resizeToAvoidBottomInset: false,
         body: Stack(
           children: [
-            // 播放页背景也用自定义背景
-            Positioned.fill(child: AppBackground(state: st)),
+            // 播放页背景也用自定义背景。
+            // 【第二十九轮】全屏（横屏 contain 的上下/左右留边会露出壁纸）
+            // 时把壁纸暗化固定到 85%；竖屏预览页仍按设置里的暗化程度。
+            Positioned.fill(
+              child: AppBackground(
+                state: st,
+                dimOverride: _fullscreen ? 0.85 : null,
+              ),
+            ),
 
             // 全屏：播放器铺满整屏
             if (_fullscreen)
@@ -737,9 +876,15 @@ class _PlayerSurface extends StatelessWidget {
   final Duration duration;
   final VoidCallback onToggle;
   final VoidCallback onDoubleTapPlayPause;
-  final VoidCallback onLongPressStart;
-  final VoidCallback onLongPressEnd;
   final String speedBanner;
+  /// 长按 0.25s + 左右滑动精确调进度（仅拖动期间显示，松手清空）
+  final String seekBanner;
+  final Duration seekTarget;
+  final Duration durationForSeek;
+  final ValueChanged<PointerDownEvent> onSeekDown;
+  final void Function(PointerMoveEvent e, double width) onSeekMove;
+  final ValueChanged<PointerUpEvent> onSeekUp;
+  final ValueChanged<PointerCancelEvent> onSeekCancel;
   final double playbackSpeed;
   final bool showSpeedMenu;
   final List<double> speedOptions;
@@ -766,9 +911,14 @@ class _PlayerSurface extends StatelessWidget {
     required this.duration,
     required this.onToggle,
     required this.onDoubleTapPlayPause,
-    required this.onLongPressStart,
-    required this.onLongPressEnd,
     required this.speedBanner,
+    required this.seekBanner,
+    required this.seekTarget,
+    required this.durationForSeek,
+    required this.onSeekDown,
+    required this.onSeekMove,
+    required this.onSeekUp,
+    required this.onSeekCancel,
     required this.playbackSpeed,
     required this.showSpeedMenu,
     required this.speedOptions,
@@ -801,14 +951,22 @@ class _PlayerSurface extends StatelessWidget {
           math.min(box.maxHeight, box.maxWidth / ar).toDouble();
       final double videoBottomInset =
           ((box.maxHeight - videoH) / 2).clamp(0.0, box.maxHeight);
-      return GestureDetector(
+      // 【第二十九轮】用 Listener 自管 0.25s 长按 + 连续水平位移。
+      // GestureDetector 的 onLongPress 与 onHorizontalDrag* 会在手势竞技场
+      // 互斥（long press 胜出后 drag 不再触发），拿不到连续 dx；Listener
+      // 是 raw pointer，不参与竞技，tap / doubleTap 仍由内层识别。
+      return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: locked ? null : onSeekDown,
+      onPointerMove: locked ? null : (e) => onSeekMove(e, box.maxWidth),
+      onPointerUp: locked ? null : onSeekUp,
+      onPointerCancel: locked ? null : onSeekCancel,
+      child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      // 锁定后画面手势全部禁掉：双击不再暂停 / 播放，长按不再切 2.0x，
+      // 锁定后画面手势全部禁掉：双击不再暂停 / 播放，长按不再精确 seek，
       // 单击也不再切换控制条。未锁定时三者照常可用。
       onTap: locked ? null : onToggle,
       onDoubleTap: locked ? null : onDoubleTapPlayPause,
-      onLongPress: locked ? null : onLongPressStart,
-      onLongPressUp: locked ? null : onLongPressEnd,
       child: Stack(
         children: [
           // 视频画面
@@ -998,20 +1156,29 @@ class _PlayerSurface extends StatelessWidget {
                 ],
               ),
             ),
-            // 全屏时锁按钮常驻在根 Stack：不受 controls 自动隐藏影响。
-            // 位置改到屏幕右侧（横屏视频右边的留白区域），不再压在画面顶部中间。
+            // 【第二十九轮】全屏锁按钮改成「跟随控制条显隐、不常驻」。
+            // 仍挂在根 Stack（保证定位基准是整屏，右侧留白位置不变），
+            // 但用 AnimatedOpacity 跟 controls 一起淡入淡出；4s 自动隐藏
+            // 后不可点。锁定时 controls 恒为 true，按钮保持可见以便解锁。
             if (fullscreen)
               Positioned(
                 right: 12,
                 top: 0,
                 bottom: 0,
                 child: Center(
-                  child: SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: _plainPlayerIcon(
-                      locked ? Icons.lock : Icons.lock_open,
-                      onToggleLock,
+                  child: AnimatedOpacity(
+                    opacity: controls ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: IgnorePointer(
+                      ignoring: !controls,
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: _plainPlayerIcon(
+                          locked ? Icons.lock : Icons.lock_open,
+                          onToggleLock,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1054,8 +1221,82 @@ class _PlayerSurface extends StatelessWidget {
                   ),
                 ),
               ),
+
+            // 【第三十轮】控制栏隐藏时，纯长按的「2.0倍播放」仍要显示。
+            //
+            // 旧版 speedBanner 只画在 `if (controls)` 的顶部渐变 Row 里，
+            // 控制栏 4s 自动隐藏后整层不渲染 —— 于是 setPlaybackSpeed
+            // 确实生效（视频快放），但屏幕上看不到任何提示。
+            // 这里补一层独立提示：只在 !controls 时启用（controls 显示时
+            // 仍用原来 Row 里的，避免两处重复），且独立于控制层显隐。
+            if (!controls && speedBanner.isNotEmpty)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 14),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.66),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Text(
+                        speedBanner,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+            // 长按 0.25s 后左右滑动精确调进度：只在拖动期间显示 +Xs / -Xs，
+            // 松手 _finishSeekGesture 清空 seekBanner，提示立即消失。
+            // 独立于 controls 层，控制条自动隐藏时也看得见。
+            if (seekBanner.isNotEmpty)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      margin: const EdgeInsets.only(top: 52),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.72),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(seekBanner,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_fmt(seekTarget)} / ${_fmt(durationForSeek)}',
+                            style: const TextStyle(
+                                color: Colors.white70, fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
         ],
       ),
+        ),
       );
     });
   }

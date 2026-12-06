@@ -1356,6 +1356,52 @@ def check_ui_and_download_fixes():
     if bf28 and "class DownloadForeground" not in bf28:
         add("E", "缺下载前台服务 Dart 桥接")
     info.append("第二十八轮：切分类零加载 / 去广告 / 多记录横滑 / 2线程+重试+后台通知 / 转译修复 检查完成")
+    # ---- 第二十九轮：0.25s 长按精确 seek / 锁按钮跟随显隐 / 全屏 85% 暗化 ----
+    pl29 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl29:
+        for k in ("_onSeekDown", "_onSeekMove", "_onSeekUp", "_onSeekCancel",
+                  "_finishSeekGesture", "_maybeToggle", "_suppressTapUntil",
+                  "const Duration(milliseconds: 250)", "_seekBanner",
+                  "return Listener(", "behavior: HitTestBehavior.translucent",
+                  "onPointerMove:", "seekBanner.isNotEmpty", "_fmt(seekTarget)",
+                  "dimOverride: _fullscreen ? 0.85 : null",
+                  "opacity: controls ? 1.0 : 0.0", "ignoring: !controls"):
+            if k not in pl29:
+                add("E", f"player.dart 缺 {k}（第二十九轮修复不完整）")
+        # 系统长按与自管 250ms 长按不能共存，否则手势竞技场互斥 / 双重触发
+        if "onLongPress:" in pl29 or "onLongPressUp:" in pl29:
+            add("E", "player.dart 仍注册 GestureDetector 系统长按（与 0.25s 自管长按冲突）")
+        if "_seekArmed && !_seekDragging" not in pl29:
+            add("E", "纯长按（不滑动）未保留临时 2.0x 倍速行为")
+        if "_ctrl!.seekTo(_seekTarget)" not in pl29:
+            add("E", "松手没有真正 seek 到目标进度")
+        if "if (fullscreen && controls)" in pl29:
+            add("E", "锁按钮用条件挂载会硬切，未做淡入淡出跟随")
+    wg29 = _read(F("lib/ui/widgets.dart", "YETVPlusFlutter/lib/ui/widgets.dart"))
+    if wg29:
+        if "final double? dimOverride;" not in wg29:
+            add("E", "AppBackground 缺 dimOverride（全屏 85% 会与用户设置复合叠加）")
+        if "(dimOverride ?? state.bgDim)" not in wg29:
+            add("E", "暗化未做「替换而非叠加」")
+    info.append("第二十九轮：0.25s 长按精确 seek / 锁按钮跟随显隐 / 全屏壁纸 85% 暗化 检查完成")
+    # ---- 第三十轮：控制栏隐藏时纯长按倍速提示 ----
+    pl30 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl30:
+        if "if (!controls && speedBanner.isNotEmpty)" not in pl30:
+            add("E", "控制栏隐藏时没有独立的倍速提示层（倍速生效但看不见）")
+        for k in ("int _suppressTapUntil = 0;", "void _suppressTapFor(int ms)",
+                  "final bool wasGesture = _seekArmed || _seekDragging;",
+                  "if (wasGesture) _suppressTapFor(400);",
+                  "DateTime.now().millisecondsSinceEpoch <= _suppressTapUntil"):
+            if k not in pl30:
+                add("E", f"player.dart 缺 {k}（长按后误触 tap 的抑制不完整）")
+        if "_suppressNextTap" in pl30:
+            add("E", "仍有永久 bool 抑制标记（tap 未触发时会吃掉下一次单击）")
+        # 抑制必须从松手时刻起算，不能从 250ms 触发时刻起算
+        if "if (wasGesture) _suppressTapFor(400);" not in pl30 or \
+           "_finishSeekGesture()" not in pl30:
+            add("E", "抑制窗口未在松手时开启（长按数秒后会提前过期）")
+    info.append("第三十轮：控制栏隐藏时纯长按倍速提示 / 松手抑制误触 tap 检查完成")
 
 
 check_liquid_glass()
