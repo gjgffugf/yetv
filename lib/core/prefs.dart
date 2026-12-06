@@ -60,9 +60,9 @@ class Prefs {
 
   Future<String> get bgPath async => (await sp).getString('bg_path') ?? '';
   Future<void> setBgPath(String v) async => (await sp).setString('bg_path', v);
-  // 下载线程数：默认 4，最高 32
+  // 下载线程数：默认 2，最高 32（第二十八轮：4→2，降低源站压力）
   Future<int> get downloadThreads async =>
-      ((await sp).getInt('download_threads') ?? 4).clamp(1, 32);
+      ((await sp).getInt('download_threads') ?? 2).clamp(1, 32);
   Future<void> setDownloadThreads(int v) async =>
       (await sp).setInt('download_threads', v.clamp(1, 32));
 
@@ -159,7 +159,7 @@ class Prefs {
     }
   }
 
-  // ---- 观看记录：按片名去重，一部片只留最新一条 ----
+  // ---- 观看记录：精确去重（同一部片只留最新），最多保留 20 部 ----
   // 版本通知：我的页用 ValueListenableBuilder 监听，播放器写入后立刻刷新。
   final ValueNotifier<int> watchRecordsVersion = ValueNotifier<int>(0);
 
@@ -167,8 +167,13 @@ class Prefs {
       WatchRecord.decode((await sp).getString('watch_records') ?? '[]');
   Future<void> putWatchRecord(WatchRecord r) async {
     final list = await watchRecords;
-    list.removeWhere((e) => e.title == r.title || e.videoKey == r.videoKey);
+    // 旧版用 OR 去重：只要片名相同或 videoKey 相同就删，聚合源里
+    // videoKey 常常退化成同一个前缀，结果「只记录一个影视」。
+    // 改成 AND —— 必须同一部片（key 与标题都一致）才更新它。
+    list.removeWhere(
+        (e) => e.videoKey == r.videoKey && e.title == r.title);
     list.insert(0, r);
+    if (list.length > 20) list.removeRange(20, list.length);
     await (await sp).setString('watch_records', WatchRecord.encode(list));
     watchRecordsVersion.value++;
   }

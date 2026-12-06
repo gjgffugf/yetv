@@ -10,6 +10,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
 import '../core/download_service.dart';
+import '../core/m3u8_ad_filter.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
@@ -147,11 +148,21 @@ class _PlayerPageState extends State<PlayerPage> {
     });
     final old = _ctrl;
     _ctrl?.removeListener(_onTick);
+
+    // 【第二十八轮】在线 m3u8 默认去广告（无开关）：按网页端
+    // filterAdsFromM3U8 的规则过滤分片，写成 URL 已绝对化的本地清单
+    // 再交给播放器。_playUrl 保持原始地址，下载按钮仍拿得到源 URL。
+    String playUrl = _playUrl;
+    if (!widget.offline && playUrl.contains('.m3u8')) {
+      if (mounted) setState(() => _step = '正在去除广告分片…');
+      playUrl = await M3u8AdFilter.prepare(playUrl);
+    }
+
     // 离线播放用 file controller；在线才走 networkUrl + UA/Referer
     final c = widget.offline
         ? VideoPlayerController.file(File(widget.localPath))
         : VideoPlayerController.networkUrl(
-            Uri.parse(_playUrl),
+            Uri.parse(playUrl),
             httpHeaders: const {
               'User-Agent':
                   'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',

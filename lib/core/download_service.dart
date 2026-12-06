@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'ffmpeg_bridge.dart';
+import 'm3u8_ad_filter.dart';
+import 'download_foreground.dart';
 
 enum DownloadStatus { queued, running, paused, completed, failed, converting }
 
@@ -105,6 +107,12 @@ class DownloadTask {
         'segDone': segDone,
         'segTotal': segTotal,
         'filePath': filePath,
+        // 转译态字段必须持久化：否则重启后 outputPath/concatPath 丢失，
+        // 离线播放按钮消失、后台转译进度归零。
+        'convertPercent': convertPercent,
+        'convertMessage': convertMessage,
+        'outputPath': outputPath,
+        'concatPath': concatPath,
       };
 
   factory DownloadTask.fromJson(Map<String, dynamic> m) => DownloadTask(
@@ -174,10 +182,10 @@ class DownloadService extends ChangeNotifier {
     };
   }
 
-  /// 下载线程数（设置页 1~32，默认 4）
+  /// 下载线程数（设置页 1~32，默认 2）
   Future<int> _threads() async {
     final sp = await SharedPreferences.getInstance();
-    return ((sp.getInt('download_threads') ?? 4)).clamp(1, 32);
+    return ((sp.getInt('download_threads') ?? 2)).clamp(1, 32);
   }
 
   Future<Directory> get dir async {
@@ -213,9 +221,48 @@ class DownloadService extends ChangeNotifier {
     await sp.setString(_storeKey, DownloadTask.encode(tasks));
   }
 
+  int _lastNotiPush = 0;
+
   void _notify() {
     // 节流：下载回调很密，避免每字节都触发整页重建
     notifyListeners();
+    _pushForeground();
+  }
+
+  /// 通知刷新单独节流（800ms），内容含实时进度与实时网速。
+  void _pushForeground() {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastNotiPush < 800) return;
+    _lastNotiPush = now;
+    DownloadTask? cur;
+    bool active = false;
+    for (final DownloadTask t in tasks) {
+      if (t.status == DownloadStatus.running ||
+          t.status == DownloadStatus.converting ||
+          t.status == DownloadStatus.queued) {
+        active = true;
+        if (cur == null &&
+            (t.status == DownloadStatus.running ||
+                t.status == DownloadStatus.converting)) {
+          cur = t;
+        }
+      }
+    }
+    final bool converting = cur?.status == DownloadStatus.converting;
+    final int p = cur == null
+        ? 100
+        : (converting ? cur!.convertPercent : cur!.percent);
+    final String speed = cur == null
+        ? ''
+        : (converting
+            ? '转译 $p%'
+            : (cur!.speedBps > 0 ? formatSpeed(cur!.speedBps) : ''));
+    DownloadForeground.update(
+      title: cur == null ? 'YETV PLUS 下载' : cur!.title,
+      percent: p < 0 ? 0 : p,
+      speed: speed,
+      active: active,
+    );
   }
 
   /// 入队；返回真正新增的任务数（同 url 去重）
@@ -333,6 +380,10 @@ class DownloadService extends ChangeNotifier {
   Future<void> _pump() async {
     if (_pumping) return;
     _pumping = true;
+    // 【第二十八轮：后台下载】启动前台服务保住进程，并申请通知权限。
+    // 失败（模拟器 / 权限被拒）不影响下载本身，只是没有常驻通知。
+    await DownloadForeground.requestPermission();
+    await DownloadForeground.start();
     try {
       while (true) {
         DownloadTask? next;
@@ -347,6 +398,13 @@ class DownloadService extends ChangeNotifier {
       }
     } finally {
       _pumping = false;
+      // 队列清空：通知改成「下载完成」，不再常驻 ongoing
+      await DownloadForeground.update(
+        title: '全部任务已完成',
+        percent: 100,
+        speed: '',
+        active: false,
+      );
     }
   }
 
@@ -546,18 +604,20 @@ class DownloadService extends ChangeNotifier {
       await Future.wait(List.generate(end - base, (k) async {
         final i = base + k;
         final r = ranges[i];
-        final resp = await _dio.get<ResponseBody>(
-          t.url,
-          cancelToken: token,
-          options: Options(
-            responseType: ResponseType.stream,
-            headers: {
-              'User-Agent': _ua,
-              'Accept': '*/*',
-              'Range': 'bytes=${r[0]}-${r[1]}',
-            },
-          ),
-        );
+        final resp = await _withRetry<Response<ResponseBody>>(() async {
+          return _dio.get<ResponseBody>(
+            t.url,
+            cancelToken: token,
+            options: Options(
+              responseType: ResponseType.stream,
+              headers: {
+                'User-Agent': _ua,
+                'Accept': '*/*',
+                'Range': 'bytes=${r[0]}-${r[1]}',
+              },
+            ),
+          );
+        }, token);
         if (resp.statusCode != 206 && resp.statusCode != 200) {
           throw DioException(
               requestOptions: resp.requestOptions,
@@ -649,11 +709,19 @@ class DownloadService extends ChangeNotifier {
 
   Future<void> _downloadPlaylist(
       DownloadTask t, String playlistUrl, String text, CancelToken token) async {
+    // 【第二十八轮：下载绕过广告分片（重点）】
+    // 必须先过滤、再解析 segs：广告分片根本不进下载队列，concat 清单
+    // 和最终 MP4 里也就不会有广告。规则与网页端 filterAdsFromM3U8 一致。
+    final int removed = M3u8AdFilter.removedCount(text);
     final lines = const LineSplitter()
-        .convert(text)
+        .convert(M3u8AdFilter.filter(text))
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
+    if (removed > 0) {
+      t.message = '已跳过 $removed 个广告分片';
+      _notify();
+    }
 
     // 每个分片记录其加密信息（key 可能在清单中途变化）
     final segs = <String>[];
@@ -781,37 +849,62 @@ class DownloadService extends ChangeNotifier {
     // 分片目录要留到转译完成，concat 清单还指着它（取消任务时由 cancel 删）
   }
 
-  Future<String> _fetchText(String url, CancelToken token) async {
-    final r = await _dio.get<ResponseBody>(
-      url,
-      cancelToken: token,
-      options: Options(
-        responseType: ResponseType.stream,
-        headers: {'User-Agent': _ua, 'Accept': '*/*'},
-      ),
-    );
-    final chunks = <int>[];
-    await for (final c in r.data!.stream) {
-      chunks.addAll(c);
+  /// 失败自动重试三次（共 4 次尝试）：网络抖动 / 源站 5xx / 连接重置
+  /// 都能自愈。取消（暂停、删除任务）不重试，立即抛出让状态机收敛。
+  /// 退避 400 / 800 / 1200ms，避免瞬间把源站打爆。
+  Future<T> _withRetry<T>(Future<T> Function() fn, CancelToken token) async {
+    const int attempts = 4;
+    Object? last;
+    for (int i = 0; i < attempts; i++) {
+      try {
+        return await fn();
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel || token.isCancelled) rethrow;
+        last = e;
+      } catch (e) {
+        if (token.isCancelled) rethrow;
+        last = e;
+      }
+      if (i < attempts - 1) {
+        await Future<void>.delayed(Duration(milliseconds: 400 * (i + 1)));
+      }
     }
-    return utf8.decode(chunks);
+    throw last ?? StateError('请求失败');
   }
 
-  Future<Uint8List> _fetchBytes(String url, CancelToken token) async {
-    final r = await _dio.get<ResponseBody>(
-      url,
-      cancelToken: token,
-      options: Options(
-        responseType: ResponseType.stream,
-        headers: {'User-Agent': _ua, 'Accept': '*/*'},
-      ),
-    );
-    final builder = BytesBuilder(copy: false);
-    await for (final c in r.data!.stream) {
-      builder.add(c);
-    }
-    return builder.takeBytes();
-  }
+  Future<String> _fetchText(String url, CancelToken token) =>
+      _withRetry<String>(() async {
+        final r = await _dio.get<ResponseBody>(
+          url,
+          cancelToken: token,
+          options: Options(
+            responseType: ResponseType.stream,
+            headers: {'User-Agent': _ua, 'Accept': '*/*'},
+          ),
+        );
+        final chunks = <int>[];
+        await for (final c in r.data!.stream) {
+          chunks.addAll(c);
+        }
+        return utf8.decode(chunks, allowMalformed: true);
+      }, token);
+
+  Future<Uint8List> _fetchBytes(String url, CancelToken token) =>
+      _withRetry<Uint8List>(() async {
+        final r = await _dio.get<ResponseBody>(
+          url,
+          cancelToken: token,
+          options: Options(
+            responseType: ResponseType.stream,
+            headers: {'User-Agent': _ua, 'Accept': '*/*'},
+          ),
+        );
+        final builder = BytesBuilder(copy: false);
+        await for (final c in r.data!.stream) {
+          builder.add(c);
+        }
+        return builder.takeBytes();
+      }, token);
 
   static String _resolve(String base, String ref) {
     if (ref.startsWith('http://') || ref.startsWith('https://')) return ref;

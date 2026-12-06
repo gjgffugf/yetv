@@ -5,6 +5,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
+import '../state/home_tabs_store.dart';
 import 'widgets.dart';
 import 'rate_badge.dart';
 import 'theme.dart';
@@ -30,8 +31,8 @@ class _HomePageState extends State<HomePage> {
   // 24h 缓存也要异步解码并闪一下加载动画；而且第 2 页数据从未被保存，
   // 切回来必须重新拉。现在切走时原样留着，切回来直接拿内存里的 items
   // 和滚动位置渲染 —— 无网络、无解码、无转圈、无跳回顶部。
-  final Map<String, _TabState> _tabs = <String, _TabState>{};
-
+  // 【第二十八轮】状态不再放在 State 里：IndexedStack 换 key 会销毁
+  // 整棵子树，进程级单例才能保证「切回来零加载」。
   String _tabKey() {
     final MainSection sec = _sec;
     final String name = sec.tags.isEmpty
@@ -40,29 +41,12 @@ class _HomePageState extends State<HomePage> {
     return '${sec.type}:$name';
   }
 
-  _TabState get _s {
-    final String key = _tabKey();
-    final _TabState? hit = _tabs[key];
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    if (hit != null) {
-      hit.lastUsed = now;
-      return hit;
-    }
-    if (_tabs.length >= 12) {
-      String victim = _tabs.keys.first;
-      int oldest = 1 << 62;
-      for (final MapEntry<String, _TabState> e in _tabs.entries) {
-        if (e.value.lastUsed < oldest) {
-          oldest = e.value.lastUsed;
-          victim = e.key;
-        }
-      }
-      _tabs.remove(victim);
-    }
-    final _TabState t = _TabState()..lastUsed = now;
-    _tabs[key] = t;
-    return t;
-  }
+  HomeTabState get _s => HomeTabsStore.of(_tabKey());
+
+  // 纯内存恢复后，必须等用户真正上手滑动才允许续拉。
+  // 否则 jumpTo 自己发出的 ScrollUpdateNotification 会在恢复瞬间
+  // 又拉一页 —— 这正是「切回来还是重新加载第 2 页」的最后一层观感。
+  bool _needsUserScroll = false;
 
   // 以下 getter/setter 让原有加载逻辑一行不改地写进「当前栏目」的槽位。
   List<DoubanItem> get _items => _s.items;
@@ -94,7 +78,6 @@ class _HomePageState extends State<HomePage> {
   set _pool(List<_SourceItem>? v) => _s.pool = v;
 
   DateTime _lastLoadMoreAt = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime _restoringAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _generation = 0; // 全局竞态保护：切栏目时丢弃旧请求的结果
   final _scroll = ScrollController();
 
@@ -283,12 +266,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadMore() async {
-    // 切栏目恢复的瞬间 jumpTo 会触发一次 ScrollUpdateNotification，
-    // 不能让它立刻又拉一页（那正是「切回来又要加载」的观感来源）。
-    if (DateTime.now().difference(_restoringAt) <
-        const Duration(milliseconds: 600)) {
-      return;
-    }
+    // 恢复后没有用户主动滑动前，任何滚动通知都不允许触发续拉。
+    if (_needsUserScroll) return;
     if (_loading || _loadingMore || _error.isNotEmpty || _noMore) return;
     final now = DateTime.now();
     if (now.difference(_lastLoadMoreAt) < const Duration(milliseconds: 350)) {
@@ -385,10 +364,7 @@ class _HomePageState extends State<HomePage> {
   /// 列表根本滚不动 → scroll listener 永远不触发 → 看起来「没有续加载」。
   /// 这里在布局完成后主动补页，直到能滚动或接口返回空。
   void _maybeAutoFill() {
-    if (DateTime.now().difference(_restoringAt) <
-        const Duration(milliseconds: 600)) {
-      return;
-    }
+    if (_needsUserScroll) return;
     if (_noMore || _loading || _loadingMore || _error.isNotEmpty) {
       return;
     }
@@ -416,20 +392,19 @@ class _HomePageState extends State<HomePage> {
         _tag = tag;
       }
     });
-    final _TabState t = _s;
+    final HomeTabState t = _s;
     t.loading = false;
     t.loadingMore = false;
     t.supplementing = false;
     if (t.initialized && t.items.isNotEmpty) {
       // 3) 命中：不读缓存、不解码、不显示转圈、不发请求。
-      // 600ms 保护只在这里开 —— 首次加载分支不需要，否则会把
-      // 「数据不足一屏时自动补页」也一起拖慢。
-      _restoringAt = DateTime.now();
+      // 仅在本分支抬高门槛，首次加载分支的自动补页不受影响。
+      _needsUserScroll = true;
       setState(() {});
       _restoreScroll(t.scrollOffset);
     } else {
       // 4) 首次进入（或上次失败且为空）才正常加载
-      _restoringAt = DateTime.fromMillisecondsSinceEpoch(0);
+      _needsUserScroll = false;
       _load(reset: true);
     }
   }
@@ -474,6 +449,8 @@ class _HomePageState extends State<HomePage> {
     final state = context.watch<AppState>();
     final c = AppColors(state.darkMode);
     final base = state.baseUrl;
+    // 换服务器地址时旧榜单自动失效
+    HomeTabsStore.bind(base);
     return Column(
       children: [
         // 大栏目
@@ -567,6 +544,12 @@ class _HomePageState extends State<HomePage> {
                           Positioned.fill(
                             child: NotificationListener<ScrollNotification>(
                             onNotification: (n) {
+                              // 只有用户手指真正开始拖动，才解除恢复期保护
+                              if (n is UserScrollNotification ||
+                                  (n is ScrollUpdateNotification &&
+                                      n.dragDetails != null)) {
+                                _needsUserScroll = false;
+                              }
                               if (n is ScrollUpdateNotification ||
                                   n is ScrollEndNotification) {
                                 final m = n.metrics;
@@ -695,31 +678,5 @@ class _HomePageState extends State<HomePage> {
 }
 
 
-/// 补量池的一项（大栏目 type + 子标签 tag）。
-class _SourceItem {
-  final String type;
-  final String tag;
-  const _SourceItem(this.type, this.tag);
-}
-
-/// 单个 (大栏目, 子栏目) 的完整状态。
-/// 所有字段都是可变的普通值，切走时不销毁，切回来时整份复用。
-class _TabState {
-  final List<DoubanItem> items = <DoubanItem>[];
-  int page = 0;
-  bool loading = false;
-  bool loadingMore = false;
-  int emptyPages = 0;
-  bool noMore = false;
-  String error = '';
-  int dupPages = 0;
-  bool pagingUnsupported = false;
-  bool bigPageTried = false;
-  int supplementCursor = 0;
-  bool supplementing = false;
-  int supplementSources = 0;
-  List<_SourceItem>? pool;
-  double scrollOffset = 0.0;
-  bool initialized = false;
-  int lastUsed = 0; // LRU 淘汰用
-}
+/// 补量池项：复用进程级 store 的公开类型，避免 State 重建后类型失效。
+typedef _SourceItem = HomePoolItem;

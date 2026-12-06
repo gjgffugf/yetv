@@ -53,6 +53,16 @@ class FFmpegBridge {
     return r.length <= 70 ? cleaned : String.fromCharCodes(r.take(70));
   }
 
+  /// 从 ffmpeg 进度行里的 `time=HH:MM:SS.xx` 解析已处理时长（毫秒）
+  static int _parseTime(String line) {
+    final m = RegExp(r'time=\s*(\d+):(\d+):(\d+\.?\d*)').firstMatch(line);
+    if (m == null) return 0;
+    final h = int.tryParse(m.group(1) ?? '0') ?? 0;
+    final mi = int.tryParse(m.group(2) ?? '0') ?? 0;
+    final sec = double.tryParse(m.group(3) ?? '0') ?? 0;
+    return ((h * 3600 + mi * 60 + sec) * 1000).round();
+  }
+
   /// 从 ffmpeg 日志里的 `Duration: HH:MM:SS.xx` 解析总时长（毫秒）
   static int _parseDuration(String line) {
     final m = RegExp(r'Duration:\s*(\d+):(\d+):(\d+\.?\d*)').firstMatch(line);
@@ -118,6 +128,18 @@ class FFmpegBridge {
         if (totalMs <= 0) {
           final d = _parseDuration(msg);
           if (d > 0) totalMs = d;
+        }
+        // 【第二十八轮】statistics 回调在部分 ffmpeg-kit 版本上不触发，
+        // 这里直接从日志的 `time=` 兜底算实时百分比，保证进度条真的会动。
+        if (totalMs > 0) {
+          final t = _parseTime(msg);
+          if (t > 0) {
+            final p = (t * 100 ~/ totalMs).clamp(0, 99);
+            if (p > last) {
+              last = p;
+              onProgress(p, '正在转译… $p%');
+            }
+          }
         }
       },
       (stat) {

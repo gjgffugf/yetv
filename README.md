@@ -85,6 +85,71 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 切分类零加载（完全修复）/ 去广告 / 多记录 / 下载全套（2026-12-06 · 第二十八轮）
+
+### 一、「切底部分类回来还是重新加载第 2 页」—— 真根因
+
+上一轮把首页状态分槽放进 `_HomePageState`，方向没错，但**槽本身活不下来**：
+
+```dart
+IndexedStack(key: ValueKey(_current), index: _indexOf(_current), ...)
+```
+
+`_current` 一变，key 就变 → Flutter 销毁整棵子树 → 所有子页 State 重建 →
+HomePage 重新 `initState()` → `_load(reset: true)` → 第 2 页清空重拉。
+
+三层保险，这次是进程级的：
+
+1. **去掉 `IndexedStack` 的 key**：`index` 本身就能切页，State 不再被销毁
+2. **状态迁到 `HomeTabsStore`（进程级单例）**：即使 State 因换 key、
+   热重载、旋转、内存回收后重建，已加载的第 2 页、滚动位置、补量游标
+   全都还在；`bind(baseUrl)` 换站点自动失效，退出登录 `clear()`
+3. **恢复后必须用户上手才允许续拉**：`jumpTo` 自身会发
+   `ScrollUpdateNotification`，旧逻辑会立刻又拉一页。现在置
+   `_needsUserScroll = true`，只有收到 `UserScrollNotification` 或
+   `dragDetails != null` 才解除
+
+### 二、去广告（默认开启、无开关）
+
+`lib/core/m3u8_ad_filter.dart` 逐条照搬网页端 `filterAdsFromM3U8`：
+删 `#EXT-X-DISCONTINUITY`；`#EXTINF:` 后下一行 URL 命中
+`sponsor / /ad/ / /ads/ / advert / advertisement / /adjump / redtraffic`
+就连两行一起跳过。
+
+- **下载（重点）**：`_downloadPlaylist` **先过滤再解析 segs**，广告分片
+  根本不进队列，`concat.txt` 与最终 MP4 都不含广告，任务里显示跳过数
+- **播放**：`prepare()` 抓清单 → 过滤 → 把相对分片 / KEY URI / 子清单
+  URL 全部绝对化 → 写本地 m3u8 交给播放器；master playlist 会自己抓
+  子清单再过滤，避免播放器回源拿到未过滤清单。失败静默回退原始 URL
+
+### 三、观看记录多影视横滑
+
+`putWatchRecord` 旧版用 **OR** 去重（片名相同或 videoKey 相同就删），
+聚合源里 videoKey 常退化成同一前缀，结果只剩一部片。改成 **AND** 精确
+去重，最多保留 20 部；「我的」页换成 `PageView.builder` 横向卡片，
+带海报 / 集数 / 删除 / 点击续看与「共 N 部 · 左右滑动查看」提示。
+
+### 四、下载
+
+| 项 | 实现 |
+|---|---|
+| 默认线程 | **2**（双版同步），设置仍可调 1~32 |
+| 失败重试 | `_withRetry`：首次 + 自动重试 3 次，退避 400/800/1200ms；取消不重试 |
+| 后台下载 | Android 前台服务 `DownloadForegroundService` + `POST_NOTIFICATIONS` 运行时申请；通知常驻显示进度与**实时网速** |
+| 实时速度 | 下载页 `formatSpeed` + 通知栏 800ms 节流刷新 |
+| 转译 100% 仍转圈 | 旧版 `convertMessage` 非空就恒显示 `CircularProgressIndicator`；现在只有 `converting && <100` 才转，完成态静态绿勾 |
+| 转译实时进度条 | 进度条加粗到 6px；`ffmpeg_bridge` 增加日志 `time=` 兜底解析，statistics 回调不触发时进度照样动 |
+| 持久化 | `toJson()` 补回 `convertPercent/outputPath/concatPath`，重启后离线播放按钮不再消失 |
+
+自检新增第二十八轮规则（IndexedStack 禁止动态 key、store 结构、
+7 个广告关键字、下载侧过滤、重试、前台服务 Manifest/Kotlin/Dart、
+默认 2、观看记录 AND 去重 + PageView、转译动画条件、ffmpeg 兜底）。
+
+沙盒无 Flutter / Android / Rust SDK，未实机编译；Kotlin 原版本轮只同步
+了「默认 2 线程」，去广告与后台通知为 Flutter 版实现。
+
+---
+
 ## 选集不凑数 / 首页栏目切回零加载（2026-12-06 · 第二十七轮）
 
 ### 一、只有 1 集却多出 4 个空壳

@@ -427,7 +427,8 @@ class _SettingsPageState extends State<SettingsPage> {
                           activeColor: st.brand,
                           onChanged: (v) => st.setDownloadThreads(v.round()),
                         ),
-                        Text('m3u8 分片并发数 / 直链分段数；服务器不支持 Range 时自动回退单线程。',
+                        Text('默认 2 线程；m3u8 分片并发 / 直链分段并行。失败自动重试 3 次，'
+                            '支持后台下载与通知栏实时网速。',
                             style: TextStyle(
                                 color: c.textSecondary, fontSize: 10)),
                       ]),

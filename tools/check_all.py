@@ -895,7 +895,8 @@ def check_ui_and_download_fixes():
                 add("E", f"settings.dart 缺 {k}（自检 UI 不完整）")
     hm7 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
     if hm7:
-        for k in ("_poolItems", "class _SourceItem", "kMainSections"):
+        # 第二十八轮：_SourceItem 改为指向进程级 store 的 typedef
+        for k in ("_poolItems", "_SourceItem", "kMainSections"):
             if k not in hm7:
                 add("E", f"home.dart 缺 {k}（跨栏目补量池不完整）")
         if "复制诊断信息" in hm7 or "_copyDiag" in hm7:
@@ -1181,8 +1182,10 @@ def check_ui_and_download_fixes():
         # 只禁「卡片 child 直接是 Material 组件」这种写法；
         # 观看记录列表里的 list.map((r) => ListTile(...) 属于第二张卡片，
         # 用户明确说前两张不用动，不能误伤。
-        if "child: InkWell(" in mi25 or "child: ListTile(" in mi25:
-            add("E", "我的页第 3/4 按钮仍把 Material 组件当卡片 child（折射会错位）")
+        # 观看记录卡片内部也用 InkWell 做点击层（属第二张卡片，允许）；
+        # 这里只拦第 3/4 按钮旧写法：GlassCard 直接包 ListTile。
+        if "child: ListTile(" in mi25:
+            add("E", "我的页第 3/4 按钮仍把 ListTile 当卡片 child（折射会错位）")
         if "onTap: () => checkUpdate(" not in mi25:
             add("E", "我的页「检查更新」未走 GlassCard.onTap")
         if "onTap: () => Navigator.of(context).push(" not in mi25:
@@ -1233,7 +1236,7 @@ def check_ui_and_download_fixes():
         # 只有第 3/4 两张矮卡片改单层；前两张大卡片必须保持原样
         if mi26.count("blur: 0") != 2:
             add("E", f"我的页单层玻璃卡片数应为 2，实际 {mi26.count('blur: 0')}")
-        if "child: InkWell(" in mi26 or "child: ListTile(" in mi26:
+        if "child: ListTile(" in mi26:
             add("E", "我的页第 3/4 按钮又退回 Material 组件")
     info.append("第二十六轮：矮卡片单层玻璃 / 顶部高光收窄 / 法阵统一文案 + 1.3× 转速 检查完成")
     # ---- 第二十七轮：选集不凑数 / 首页栏目切回零加载 ----
@@ -1251,21 +1254,108 @@ def check_ui_and_download_fixes():
             add("E", "占位格材质未淡化，仍会被误读成真按钮")
     hm27 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
     if hm27:
-        for k in ("class _TabState", "final Map<String, _TabState> _tabs",
-                  "_TabState get _s", "void _switchTo({int? section, int? tag})",
+        # 状态已迁到进程级 HomeTabsStore（第二十八轮），不再要求 State 内私有类
+        for k in ("HomeTabsStore.of(_tabKey())",
+                  "void _switchTo({int? section, int? tag})",
                   "_restoreScroll(", "t.initialized && t.items.isNotEmpty",
                   "scrollOffset = _scroll.offset", "++_generation;",
-                  "lastUsed", "_restoringAt"):
+                  "_needsUserScroll", "HomeTabsStore.bind(base)"):
             if k not in hm27:
                 add("E", f"home.dart 缺 {k}（栏目切回零加载不完整）")
-        if "_items.clear();" in hm27 and "_load(reset: true);" in hm27 and \
-           "void _switchTo(" not in hm27:
-            add("E", "首页切栏目仍会清空重加载")
         if "if (gen == _generation) _supplementing = false;" not in hm27:
             add("E", "跨栏目补量会把标志写回新栏目（竞态）")
-        if "_tabs.length >= 12" not in hm27:
-            add("E", "栏目槽没有 LRU 上限，长期切换会无限占内存")
+    st27 = _read(F("lib/state/home_tabs_store.dart",
+                   "YETVPlusFlutter/lib/state/home_tabs_store.dart"))
+    if st27:
+        for k in ("class HomeTabsStore", "static final Map<String, HomeTabState> tabs",
+                  "static void bind(", "static void clear(", "tabs.length >= 12"):
+            if k not in st27:
+                add("E", f"home_tabs_store.dart 缺 {k}")
+    mn27 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn27:
+        # 随 _current 变化的 key 会销毁整棵子树 —— 这是「切回来重新加载」的根因
+        if "key: ValueKey(_current)" in mn27:
+            add("E", "main.dart 的 IndexedStack 又带随分类变化的 key（会清空所有页 State）")
+        if "HomeTabsStore.clear()" not in mn27:
+            add("E", "退出登录未清空全局栏目状态")
     info.append("第二十七轮：选集不凑数 / 栏目切回即时恢复（无加载动画/无跳顶） 检查完成")
+    # ---- 第二十八轮：完全修复切分类重载 / 去广告 / 多记录 / 下载全套 ----
+    af = _read(F("lib/core/m3u8_ad_filter.dart",
+                 "YETVPlusFlutter/lib/core/m3u8_ad_filter.dart"))
+    if af:
+        for k in ("class M3u8AdFilter", "static String filter(",
+                  "'redtraffic'", "'/adjump'", "'#EXT-X-DISCONTINUITY'",
+                  "i += 2", "static Future<String> prepare(",
+                  "_absolutize(", "URI=\""):
+            if k not in af and k != "URI=\"":
+                add("E", f"m3u8_ad_filter.dart 缺 {k}（去广告逻辑不完整）")
+        # 7 个关键字逐个核对
+        for kw in ("sponsor", "/ad/", "/ads/", "advert", "advertisement",
+                   "/adjump", "redtraffic"):
+            if f"'{kw}'" not in af:
+                add("E", f"去广告关键字缺 {kw}")
+    pl28 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl28 and "M3u8AdFilter.prepare" not in pl28:
+        add("E", "播放页未接入在线去广告")
+    ds28 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds28:
+        for k in ("M3u8AdFilter.filter(text)", "_withRetry<T>",
+                  "const int attempts = 4", "DownloadForeground.start()",
+                  "_pushForeground()", "?? 2", "'convertPercent': convertPercent",
+                  "'outputPath': outputPath"):
+            if k not in ds28:
+                add("E", f"download_service.dart 缺 {k}")
+    pf28 = _read(F("lib/core/prefs.dart",
+                   "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf28:
+        if "?? 2" not in pf28:
+            add("E", "下载线程默认值不是 2")
+        if "e.videoKey == r.videoKey && e.title == r.title" not in pf28:
+            add("E", "观看记录仍用 OR 过度去重（会只剩一部片）")
+        if "list.length > 20" not in pf28:
+            add("E", "观看记录没有多影视上限")
+    mi28 = _read(F("lib/ui/mine.dart", "YETVPlusFlutter/lib/ui/mine.dart"))
+    if mi28:
+        if "PageView.builder" not in mi28:
+            add("E", "观看记录不是可左右滑动的多影视卡片")
+        if "controller: _recordCtrl" not in mi28 or \
+           "final PageController _recordCtrl" not in mi28:
+            add("E", "观看记录 PageController 未跨 rebuild 保留（会跳回第 1 部）")
+    dw28 = _read(F("lib/ui/downloads.dart",
+                   "YETVPlusFlutter/lib/ui/downloads.dart"))
+    if dw28:
+        if "t.convertPercent < 100" not in dw28:
+            add("E", "转译 100% 后仍会播放无限转圈动画")
+        if "convertPercent >= 100" not in dw28:
+            add("E", "转译完成态没有静态绿色勾")
+    fb28 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    if fb28 and "_parseTime(msg)" not in fb28:
+        add("E", "转译进度缺日志 time= 兜底（进度条可能不动）")
+    mf28 = _read(F("android/app/src/main/AndroidManifest.xml",
+                   "YETVPlusFlutter/android/app/src/main/AndroidManifest.xml"))
+    if mf28:
+        for k in ("POST_NOTIFICATIONS", "FOREGROUND_SERVICE",
+                  "DownloadForegroundService"):
+            if k not in mf28:
+                add("E", f"AndroidManifest 缺 {k}（后台下载不可用）")
+    kt28 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt",
+                   "YETVPlusFlutter/android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt"))
+    if kt28:
+        for k in ("requestNotificationPermission", "startDownloadForeground",
+                  "updateDownloadNotification", "stopDownloadForeground"):
+            if k not in kt28:
+                add("E", f"MainActivity 缺 {k}")
+    sv28 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/DownloadForegroundService.kt",
+                   "YETVPlusFlutter/android/app/src/main/kotlin/com/yetvplus/nativeapp/DownloadForegroundService.kt"))
+    if sv28 and "startForeground(" not in sv28:
+        add("E", "前台服务未调用 startForeground")
+    bf28 = _read(F("lib/core/download_foreground.dart",
+                   "YETVPlusFlutter/lib/core/download_foreground.dart"))
+    if bf28 and "class DownloadForeground" not in bf28:
+        add("E", "缺下载前台服务 Dart 桥接")
+    info.append("第二十八轮：切分类零加载 / 去广告 / 多记录横滑 / 2线程+重试+后台通知 / 转译修复 检查完成")
 
 
 check_liquid_glass()

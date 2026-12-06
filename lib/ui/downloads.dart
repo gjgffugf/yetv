@@ -163,7 +163,9 @@ class DownloadsPage extends StatelessWidget {
                               color: c.textSecondary, fontSize: 11)),
                       const SizedBox(height: 8),
 
-                      // 进度条：转译阶段显示转译进度
+                      // 进度条：下载 / 转译两个阶段都显示实时百分比。
+                      // 转译未拿到总时长时 convertPercent=0 → 用 null
+                      // 走不确定态；一旦 ffmpeg 回报 time= 立刻变确定值。
                       ClipRRect(
                         borderRadius: BorderRadius.circular(2),
                         child: LinearProgressIndicator(
@@ -176,31 +178,51 @@ class DownloadsPage extends StatelessWidget {
                                       : t.percent) /
                                   100
                               : null,
-                          minHeight: 4,
+                          minHeight: t.status == DownloadStatus.converting ? 6 : 4,
                           backgroundColor: Colors.white.withOpacity(0.18),
                           color: t.status == DownloadStatus.converting
                               ? Colors.lightBlueAccent
                               : st.brand,
                         ),
                       ),
+                      // 【第二十八轮】转译 100% 后不再播放无限转圈加载动画。
+                      // 旧版只要 convertMessage 非空就恒显示
+                      // CircularProgressIndicator，完成态文案仍是「转译完成」，
+                      // 于是永远在转。现在只有 converting 且 <100 才转，
+                      // 完成态换成静态绿色对勾。
                       if (t.convertMessage.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 5),
                           child: Row(
                             children: [
-                              const SizedBox(
-                                width: 10,
-                                height: 10,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 1.5,
-                                    color: Colors.lightBlueAccent),
-                              ),
+                              if (t.status == DownloadStatus.converting &&
+                                  t.convertPercent >= 0 &&
+                                  t.convertPercent < 100)
+                                const SizedBox(
+                                  width: 10,
+                                  height: 10,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 1.5,
+                                      color: Colors.lightBlueAccent),
+                                )
+                              else
+                                Icon(
+                                  t.convertPercent >= 100
+                                      ? Icons.check_circle
+                                      : Icons.info_outline,
+                                  size: 11,
+                                  color: t.convertPercent >= 100
+                                      ? Colors.greenAccent
+                                      : Colors.white54,
+                                ),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
                                   '${t.convertMessage}${t.convertPercent > 0 ? ' ${t.convertPercent}%' : ''}',
-                                  style: const TextStyle(
-                                      color: Colors.lightBlueAccent,
+                                  style: TextStyle(
+                                      color: t.convertPercent >= 100
+                                          ? Colors.greenAccent
+                                          : Colors.lightBlueAccent,
                                       fontSize: 11),
                                 ),
                               ),

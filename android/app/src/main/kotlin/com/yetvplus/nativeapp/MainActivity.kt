@@ -78,6 +78,31 @@ class MainActivity : FlutterActivity() {
                         startActivity(i)
                         result.success(true)
                     }
+                    "requestNotificationPermission" -> {
+                        result.success(requestNotificationPermission())
+                    }
+                    "startDownloadForeground" -> {
+                        result.success(startDownloadForeground())
+                    }
+                    "updateDownloadNotification" -> {
+                        DownloadForegroundService.update(
+                            this,
+                            call.argument<String>("title") ?: "",
+                            call.argument<Int>("percent") ?: 0,
+                            call.argument<String>("speed") ?: "",
+                            call.argument<Boolean>("active") ?: true
+                        )
+                        result.success(true)
+                    }
+                    "stopDownloadForeground" -> {
+                        try {
+                            stopService(
+                                Intent(this, DownloadForegroundService::class.java)
+                            )
+                        } catch (_: Exception) {
+                        }
+                        result.success(true)
+                    }
                     "setOrientation" -> {
                         val landscape = call.argument<Boolean>("landscape") ?: false
                         requestedOrientation = if (landscape)
@@ -89,6 +114,35 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** Android 13+ 通知权限；进入下载流程时申请，未授权只是看不到通知，不影响下载。 */
+    private fun requestNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        val granted = checkSelfPermission(
+            android.Manifest.permission.POST_NOTIFICATIONS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            try {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    1001
+                )
+            } catch (_: Exception) {
+            }
+        }
+        return granted
+    }
+
+    private fun startDownloadForeground(): Boolean = try {
+        val i = Intent(this, DownloadForegroundService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            startForegroundService(i)
+        else
+            startService(i)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     /** Android 11+ 写公共 Download 需要「所有文件访问」；10 及以下走 legacy 权限 */

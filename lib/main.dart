@@ -8,6 +8,7 @@ import 'core/download_service.dart';
 import 'core/update.dart';
 import 'core/ffmpeg_bridge.dart';
 import 'state/app_state.dart';
+import 'state/home_tabs_store.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'ui/dock.dart';
@@ -239,7 +240,10 @@ class _MainShellState extends State<MainShell> {
       MinePage(
         api: widget.api,
         prefs: widget.prefs,
-        onLogout: widget.onLogout,
+        onLogout: () {
+          HomeTabsStore.clear();
+          widget.onLogout();
+        },
       ),
     ];
     // 刷新率设置改变时应用到窗口
@@ -298,8 +302,10 @@ class _MainShellState extends State<MainShell> {
             // 旧版整页 AnimatedSwitcher 的 FadeTransition/ScaleTransition 会
             // push OpacityLayer + TransformLayer，把玻璃卡片与 AppBackground
             // 隔开。直接用 IndexedStack，渲染树里只有 Luna 自己的层。
+            // 【第二十八轮】不要给 IndexedStack 加随 _current 变化的 key：
+            // key 一变 Flutter 就销毁整棵子树，所有子页 State 重建，
+            // 首页已加载的第 2 页会被清空重新拉。index 本身就能切页。
             child: IndexedStack(
-              key: ValueKey(_current),
               index: _indexOf(_current),
               children: _pages,
             ),

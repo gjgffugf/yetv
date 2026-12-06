@@ -14,7 +14,7 @@ class AppState extends ChangeNotifier {
   String role = '';
   int refreshRate = 60;
   bool mergeSearch = true;
-  int downloadThreads = 4;
+  int downloadThreads = 2;
   int rateBadgeStyle = 0; // 0 锦旗 / 1 勋章 / 2 圆点
   bool doubanProxyEnabled = true;
   String doubanProxyBase = Prefs.defaultDoubanProxy;

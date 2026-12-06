@@ -28,6 +28,16 @@ class MinePage extends StatefulWidget {
 }
 
 class _MinePageState extends State<MinePage> {
+  /// 观看记录横向页码必须跨 rebuild 保留：每次 ValueListenableBuilder
+  /// 通知都新建 PageController 会让用户滑到第 3 部时瞬间跳回第 1 部。
+  final PageController _recordCtrl = PageController(viewportFraction: 0.93);
+
+  @override
+  void dispose() {
+    _recordCtrl.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
@@ -118,50 +128,115 @@ class _MinePageState extends State<MinePage> {
                                 color: c.textSecondary, fontSize: 12)),
                       );
                     }
+                    // 【第二十八轮】多影视横向滑动：每部片一张卡片，
+                    // 不再纵向堆 ListTile。用轻量单层描边卡片，避免
+                    // 玻璃嵌玻璃在矮卡片上出现折射错位。
                     return Column(
-                      children: list.map((r) => ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child: SizedBox(
-                                width: 46,
-                                height: 64,
-                                child: PosterImage(
-                                  url: r.poster,
-                                  baseUrl: st.baseUrl,
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
-                            ),
-                            title: Text(r.title,
-                                maxLines: 1,
-                                style: TextStyle(
-                                    color: c.textPrimary, fontSize: 13)),
-                            subtitle: Text('观看至第 ${r.episode} 集',
-                                style: TextStyle(
-                                    color: c.textSecondary, fontSize: 11)),
-                            trailing: GlassIconButton(
-                              icon: const Icon(Icons.delete_outline, size: 18),
-                              onPressed: () async {
-                                await widget.prefs
-                                    .removeWatchRecord(r.videoKey);
-                                setState(() {});
-                              },
-                            ),
-                            onTap: () {
-                              st.openDetail(
-                                video: VideoItem(
-                                  key: r.videoKey,
-                                  title: r.title,
-                                  poster: r.poster,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          height: 96,
+                          child: PageView.builder(
+                            controller: _recordCtrl,
+                            itemCount: list.length,
+                            itemBuilder: (_, i) {
+                              final WatchRecord r = list[i];
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.055),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                        color: Colors.white
+                                            .withOpacity(0.14)),
+                                  ),
+                                  child: InkWell(
+                                    borderRadius:
+                                        BorderRadius.circular(14),
+                                    onTap: () {
+                                      st.openDetail(
+                                        video: VideoItem(
+                                          key: r.videoKey,
+                                          title: r.title,
+                                          poster: r.poster,
+                                        ),
+                                      );
+                                      Navigator.of(context).push(
+                                          elasticRoute(DetailPage(
+                                              api: widget.api,
+                                              prefs: widget.prefs)));
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Row(
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            child: SizedBox(
+                                              width: 46,
+                                              height: 72,
+                                              child: PosterImage(
+                                                url: r.poster,
+                                                baseUrl: st.baseUrl,
+                                                fit: BoxFit.cover,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(r.title,
+                                                    maxLines: 2,
+                                                    overflow: TextOverflow
+                                                        .ellipsis,
+                                                    style: TextStyle(
+                                                        color:
+                                                            c.textPrimary,
+                                                        fontSize: 13,
+                                                        fontWeight:
+                                                            FontWeight
+                                                                .bold)),
+                                                const SizedBox(height: 5),
+                                                Text('观看至第 ${r.episode} 集',
+                                                    style: TextStyle(
+                                                        color:
+                                                            c.textSecondary,
+                                                        fontSize: 11)),
+                                              ],
+                                            ),
+                                          ),
+                                          GlassIconButton(
+                                            icon: const Icon(
+                                                Icons.delete_outline,
+                                                size: 18),
+                                            onPressed: () async {
+                                              await widget.prefs
+                                                  .removeWatchRecord(
+                                                      r.videoKey);
+                                              if (mounted) setState(() {});
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               );
-                              Navigator.of(context).push(elasticRoute(
-                                DetailPage(
-                                    api: widget.api, prefs: widget.prefs),
-                              ));
                             },
-                          )).toList(),
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text('共 ${list.length} 部 · 左右滑动查看',
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 10)),
+                      ],
                     );
                   },
                 ),
