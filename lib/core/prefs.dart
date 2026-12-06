@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
@@ -201,6 +202,81 @@ class Prefs {
     for (final k in p.getKeys().toList()) {
       if (k.startsWith('cache_')) p.remove(k);
     }
+  }
+
+  // ---- 评分缓存（72 小时）----
+  // 首页榜单本来就带 id + rate，预热后搜索按 douban_id 补分命中即零请求。
+  // 结构：{ "id:37472452": {"r":"8.6","t":1700000000000}, "t:仙逆": {...} }
+  static const int rateCacheTtlMs = 72 * 60 * 60 * 1000;
+  static const int _rateCacheMax = 1000;
+  static String rateCacheKeyById(String id) => 'id:${id.trim()}';
+  static String rateCacheKeyByTitle(String title) => 't:${title.trim()}';
+
+  static int _rateCacheTs(dynamic e) =>
+      (e is Map && e['t'] is int) ? e['t'] as int : 0;
+
+  Future<Map<String, Map<String, dynamic>>> _rateCacheRaw() async {
+    final raw = (await sp).getString('rate_cache') ?? '{}';
+    try {
+      final j = jsonDecode(raw);
+      if (j is! Map) return <String, Map<String, dynamic>>{};
+      return j.map((k, v) => MapEntry('$k',
+          v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{}));
+    } catch (_) {
+      return <String, Map<String, dynamic>>{};
+    }
+  }
+
+  bool _rateEntryValid(Map<String, dynamic> e) {
+    final ts = e['t'];
+    if (ts is! int) return false;
+    if (DateTime.now().millisecondsSinceEpoch - ts >= rateCacheTtlMs) {
+      return false;
+    }
+    final v = double.tryParse('${e['r'] ?? ''}');
+    return v != null && v > 0 && v <= 10;
+  }
+
+  Future<String?> cachedRate(String key) async {
+    final m = await _rateCacheRaw();
+    final e = m[key];
+    if (e == null || !_rateEntryValid(e)) return null;
+    return '${e['r']}';
+  }
+
+  /// 一次读出全部有效条目，批量命中时避免重复解析 JSON。
+  Future<Map<String, String>> get rateCacheSnapshot async {
+    final m = await _rateCacheRaw();
+    m.removeWhere((_, e) => !_rateEntryValid(e));
+    return m.map((k, v) => MapEntry(k, '${v['r']}'));
+  }
+
+  Future<void> putCachedRates(Map<String, String> pairs) async {
+    if (pairs.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final m = await _rateCacheRaw();
+    m.removeWhere((_, e) => !_rateEntryValid(e));
+    for (final kv in pairs.entries) {
+      final k = kv.key.trim();
+      final v = double.tryParse(kv.value.trim());
+      if (k.isEmpty || v == null || v <= 0 || v > 10) continue;
+      m[k] = <String, dynamic>{'r': v.toStringAsFixed(1), 't': now};
+    }
+    // 防止长期积累无限膨胀：超过上限按写入时间保留最新
+    if (m.length > _rateCacheMax) {
+      final keys = m.keys.toList()
+        ..sort((a, b) => _rateCacheTs(m[b]).compareTo(_rateCacheTs(m[a])));
+      for (final k in keys.skip(_rateCacheMax)) m.remove(k);
+    }
+    await (await sp).setString('rate_cache', jsonEncode(m));
+  }
+
+  Future<int> get rateCacheCount async =>
+      (await rateCacheSnapshot).length;
+
+  Future<void> clearRateCache() async {
+    final p = await sp;
+    await p.remove('rate_cache');
   }
 
   Future<void> logout() async {

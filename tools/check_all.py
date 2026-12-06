@@ -1077,7 +1077,10 @@ def check_ui_and_download_fixes():
     sc22 = _read(F("lib/ui/search.dart",
                    "YETVPlusFlutter/lib/ui/search.dart"))
     if sc22:
-        if "_extraRates" not in sc22 or "lookupRates(" not in sc22:
+        if "_extraRates" not in sc22 or (
+            "lookupRates(" not in sc22 and
+            "lookupRatesForGroups(" not in sc22
+        ):
             add("E", "搜索页缺异步评分补全")
         if "badgeAllowEmpty: true" in sc22:
             add("E", "搜索页仍画「只有星星没数字」的空角标")
@@ -1089,6 +1092,64 @@ def check_ui_and_download_fixes():
         if "Alignment(-1 + 2 * p, 0)" not in pl22:
             add("E", "缺蓝色 thumb 圆点")
     info.append("第二十二轮：Luna 全局坐标折射 / 搜索真实评分 / 蓝色进度条可见 检查完成")
+    # ---- 第二十三轮：/api/search 实测 douban_id 精确补分 ----
+    md23 = _read(F("lib/core/models.dart",
+                   "YETVPlusFlutter/lib/core/models.dart"))
+    if md23:
+        if "final String doubanId;" not in md23:
+            add("E", "VideoItem 未保存采集源的 douban_id")
+        if "List<String> get doubanIds" not in md23:
+            add("E", "SearchGroup 缺 doubanIds 聚合（合并组多源会漏 id）")
+    ap23 = _read(F("lib/core/api.dart",
+                   "YETVPlusFlutter/lib/core/api.dart"))
+    if ap23:
+        for k in ("_extractDoubanId(", "lookupRateById(",
+                  "lookupRatesForGroups(", "'douban_id'", "_rateFromMap("):
+            if k not in ap23:
+                add("E", f"api.dart 缺 {k}（未用 douban_id 精确补分）")
+        if "doubanId: _extractDoubanId(m)" not in ap23:
+            add("E", "search() 未把 douban_id 写进 VideoItem")
+    sc23 = _read(F("lib/ui/search.dart",
+                   "YETVPlusFlutter/lib/ui/search.dart"))
+    if sc23:
+        if "lookupRatesForGroups(groups)" not in sc23:
+            add("E", "搜索页仍按片名模糊补分（应优先 douban_id）")
+        if "lookupRates(missing)" in sc23:
+            add("E", "搜索页仍走旧的按片名批量补全")
+    info.append("第二十三轮：douban_id 实测解析 / id 精确补分 / 标题回退 检查完成")
+    # ---- 第二十四轮：id→rate 命中缓存（72 小时）----
+    pf24 = _read(F("lib/core/prefs.dart",
+                   "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf24:
+        if "import 'dart:convert';" not in pf24:
+            add("E", "prefs.dart 缺 dart:convert（评分缓存 JSON 无法编解码）")
+        for k in ("rateCacheTtlMs = 72 * 60 * 60 * 1000",
+                  "rateCacheKeyById(", "rateCacheKeyByTitle(",
+                  "Future<String?> cachedRate(", "get rateCacheSnapshot",
+                  "putCachedRates(", "get rateCacheCount",
+                  "clearRateCache("):
+            if k not in pf24:
+                add("E", f"prefs.dart 缺 {k}")
+        if "rateCacheTtlMs = 24" in pf24:
+            add("E", "评分缓存 TTL 不是 72 小时")
+    ap24 = _read(F("lib/core/api.dart",
+                   "YETVPlusFlutter/lib/core/api.dart"))
+    if ap24:
+        for k in ("_warmRateCache(direct)", "_warmRateCache(out)",
+                  "_warmRateCacheFromSearch(out)",
+                  "prefs.cachedRate(key)", "prefs.rateCacheSnapshot",
+                  "prefs.putCachedRates(<String, String>{key: rate})"):
+            if k not in ap24:
+                add("E", f"api.dart 缺 {k}（未接入评分缓存）")
+        if "final pending = <SearchGroup>[];" not in ap24:
+            add("E", "lookupRatesForGroups 未做批量缓存命中分流")
+    st24 = _read(F("lib/ui/settings.dart",
+                   "YETVPlusFlutter/lib/ui/settings.dart"))
+    if st24:
+        for k in ("_rateCacheCount", "clearRateCache()", "72 小时内命中不发请求"):
+            if k not in st24:
+                add("E", f"settings.dart 缺 {k}（缓存不可见/不可清）")
+    info.append("第二十四轮：id→rate 72h 缓存 / 首页预热 / 命中零请求 / 设置页可见 检查完成")
 
 
 check_liquid_glass()

@@ -68,16 +68,13 @@ class _SearchPageState extends State<SearchPage> {
       final groups = await widget.api.searchGrouped(query, merge: st.mergeSearch);
       st.setSearchResult(query, groups);
       setState(() => _loading = false);
-      // 采集源普遍不带评分：异步去豆瓣 CDN 代理按片名补一个真实分数。
-      // 补到就把角标里的数字填上；补不到就不画空角标（不编造数字）。
+      // /api/search 实测：每条都带 douban_id，但 rate 为空。
+      // 优先用 id 精确查豆瓣评分，查不到再退回按片名搜；补不到就不画
+      // 空角标（不编造数字）。异步执行，不阻塞列表展示。
       final gen = ++_rateGen;
-      final missing = groups
-          .where((g) => g.rate.isEmpty)
-          .map((g) => g.title)
-          .toList();
-      if (missing.isNotEmpty) {
+      if (groups.any((g) => g.rate.isEmpty)) {
         // ignore: unawaited_futures
-        widget.api.lookupRates(missing).then((m) {
+        widget.api.lookupRatesForGroups(groups).then((m) {
           if (!mounted || gen != _rateGen || m.isEmpty) return;
           setState(() => _extraRates.addAll(m));
         });

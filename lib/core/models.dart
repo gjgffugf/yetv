@@ -11,6 +11,9 @@ class VideoItem {
   final String rate;
   final String desc;
   final List<String> episodes;
+  /// 采集源自带的豆瓣条目号（/api/search 实测字段 `douban_id`）。
+  /// 用它按 id 精确查评分，比按片名模糊搜索准得多。
+  final String doubanId;
 
   const VideoItem({
     this.key = '',
@@ -22,6 +25,7 @@ class VideoItem {
     this.rate = '',
     this.desc = '',
     this.episodes = const [],
+    this.doubanId = '',
   });
 
   VideoItem copyWith({
@@ -39,6 +43,7 @@ class VideoItem {
         rate: rate,
         desc: desc,
         episodes: episodes ?? this.episodes,
+        doubanId: doubanId,
       );
 
   /// 播放页往观看记录/下载任务里写的唯一标识
@@ -82,6 +87,19 @@ class SearchGroup {
       if (v.rate.isNotEmpty) return v.rate;
     }
     return '';
+  }
+
+  /// 同名合并后可能来自多个采集源，去重收集所有 douban_id。
+  /// 评分补全时逐个尝试，命中一个即可，避免某个源的 id 失效。
+  List<String> get doubanIds {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final VideoItem v in variants) {
+      if (v.doubanId.isNotEmpty && seen.add(v.doubanId)) {
+        out.add(v.doubanId);
+      }
+    }
+    return out;
   }
 }
 

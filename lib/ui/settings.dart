@@ -27,6 +27,18 @@ class _SettingsPageState extends State<SettingsPage> {
       text: context.read<AppState>().doubanProxyBase);
   bool _probing = false;
   List<DoubanProbe> _probes = <DoubanProbe>[];
+  int _rateCacheCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshRateCacheCount();
+  }
+
+  Future<void> _refreshRateCacheCount() async {
+    final n = await widget.prefs.rateCacheCount;
+    if (mounted) setState(() => _rateCacheCount = n);
+  }
 
   @override
   void dispose() {
@@ -60,6 +72,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _probing = false;
       _probes = res;
     });
+    await _refreshRateCacheCount();
     _showProbeDialog(st);
   }
 
@@ -534,6 +547,27 @@ class _SettingsPageState extends State<SettingsPage> {
                           '结果可直接复制发开发者，也可一键套用分页生效的代理',
                           style: TextStyle(
                               color: c.textSecondary, fontSize: 10),
+                        ),
+                        const SizedBox(height: 8),
+                        // 评分缓存：首页榜单预热，搜索按 douban_id 命中即零请求
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '评分缓存 $_rateCacheCount 条 · 72 小时内命中不发请求',
+                                style: TextStyle(
+                                    color: c.textSecondary, fontSize: 10),
+                              ),
+                            ),
+                            GlassTextButton(
+                              onPressed: () async {
+                                await widget.prefs.clearRateCache();
+                                await _refreshRateCacheCount();
+                              },
+                              child: const Text('清除',
+                                  style: TextStyle(fontSize: 11)),
+                            ),
+                          ],
                         ),
                         if (_probes.isNotEmpty)
                           Padding(

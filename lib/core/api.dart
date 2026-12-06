@@ -258,19 +258,38 @@ class Api {
           poster: _s(m, ['poster', 'Poster', 'vod_pic']),
           year: _s(m, ['year', 'Year']),
           rate: _extractRate(m),
+          doubanId: _extractDoubanId(m),
           desc: _s(m, ['desc', 'Desc', 'vod_content']),
           episodes: _episodes(m),
         ));
       }
     }
+    await _warmRateCacheFromSearch(out);
     return out;
+  }
+
+  /// 采集源返回的 `douban_id` 是精确豆瓣条目号。
+  /// 截图实测（/api/search?q=仙逆）：37472452 / 36999840 / ...，
+  /// 而 `rate` 全为空、`vod_remarks` 只是 "HD国语" 这类清晰度标记。
+  /// 所以评分不该靠片名猜，直接用这个 id 查豆瓣最准。
+  static String _extractDoubanId(Map<String, dynamic> m) {
+    for (final k in <String>[
+      'douban_id', 'doubanId', 'vod_douban_id', 'dbid', 'db_id',
+    ]) {
+      final v = m[k];
+      if (v == null) continue;
+      final t = '$v'.trim();
+      if (RegExp(r'^\d{5,12}$').hasMatch(t)) return t;
+    }
+    return '';
   }
 
   /// 采集源的评分字段名五花八门，且常把「豆瓣8.6」塞进备注。
   /// 这里只提取真实存在的数值，绝不编造分数。
   static String _extractRate(Map<String, dynamic> m) {
+    final String direct = _rateFromMap(m);
+    if (direct.isNotEmpty) return direct;
     for (final k in <String>[
-      'rate', 'Rate',
       'vod_score', 'score', 'douban_score',
       'rating_value', 'vod_douban_score',
       'doubanRating', 'dbScore',
@@ -289,15 +308,12 @@ class Api {
         }
       }
     }
-    // rating 可能是 {value: 8.6} 结构
-    final r = m['rating'];
-    if (r is Map) {
-      final v = Map<String, dynamic>.from(r)['value'];
-      if (v is num && v > 0 && v <= 10) return v.toDouble().toStringAsFixed(1);
-    }
-    // 兜底：从备注/简介里找「x.x 分」「豆瓣 x.x」
+    // 兜底：从备注/简介里找「x.x 分」「豆瓣 x.x」。
+    // 要求带小数点，所以 "HD国语" / "2026" / "第148集" 都不会误判。
     final note = <String>[
-      for (final k in <String>['vod_remarks', 'remarks', 'note', 'vod_content', 'desc'])
+      for (final k in <String>[
+        'vod_remarks', 'remarks', 'note', 'vod_content', 'desc'
+      ])
         if (m[k] != null) m[k].toString(),
     ].join(' ');
     final mm = RegExp(r'(?:豆瓣|评分|评分[:：]?\s*)?(\d{1,2}\.\d{1,2})\s*分?')
@@ -309,22 +325,98 @@ class Api {
     return '';
   }
 
-  /// 按片名从豆瓣 CDN 代理补一个真实评分（搜索结果只有采集源、无评分时用）。
-  /// 失败/超时一律返回空，绝不影响主流程，也绝不编造数字。
-  Future<String> lookupRate(String title) async {
-    if (title.trim().isEmpty) return '';
+  /// 从豆瓣返回的条目 Map 里取评分（兼容 rate / rating.value / score）。
+  static String _rateFromMap(Map<String, dynamic> m) {
+    final dynamic rating = m['rating'];
+    final dynamic v = m['rate'] ??
+        m['score'] ??
+        (rating is Map ? Map<String, dynamic>.from(rating)['value'] : null) ??
+        (rating is num ? rating : null);
+    if (v == null) return '';
+    final d = v is num ? v.toDouble() : double.tryParse('$v'.trim());
+    if (d == null || d <= 0 || d > 10) return '';
+    return d.toStringAsFixed(1);
+  }
+
+  Future<Map<String, String>> _doubanHeaders() async => <String, String>{
+        'User-Agent': _doubanUa,
+        'Accept': 'application/json, text/plain, */*',
+        'Referer': 'https://m.douban.com/',
+      };
+
+  /// 首页榜单（代理 / 站点回退两条路径）都自带 id + rate，顺手预热缓存。
+  /// 之后搜索按同一个 douban_id 补分时直接命中，连网络请求都省掉。
+  Future<void> _warmRateCache(List<DoubanItem> items) async {
+    final pairs = <String, String>{};
+    for (final d in items) {
+      final id = d.id.trim();
+      final r = double.tryParse(d.rate.trim());
+      if (id.isEmpty || r == null || r <= 0 || r > 10) continue;
+      pairs[Prefs.rateCacheKeyById(id)] = r.toStringAsFixed(1);
+    }
+    if (pairs.isNotEmpty) await prefs.putCachedRates(pairs);
+  }
+
+  /// /api/search 里若某源自带 rate，也按 douban_id 预热一条。
+  Future<void> _warmRateCacheFromSearch(List<VideoItem> items) async {
+    final pairs = <String, String>{};
+    for (final v in items) {
+      final r = double.tryParse(v.rate.trim());
+      if (r == null || r <= 0 || r > 10 || v.doubanId.isEmpty) continue;
+      pairs[Prefs.rateCacheKeyById(v.doubanId)] = r.toStringAsFixed(1);
+    }
+    if (pairs.isNotEmpty) await prefs.putCachedRates(pairs);
+  }
+
+  /// 按豆瓣条目 id 精确查评分（首选路径）。
+  /// rexxar subject 详情返回 `rating.value`；个别代理只给 `rate`。
+  /// 72h 内命中缓存直接返回，不请求网络；查到后写回缓存。
+  Future<String> lookupRateById(String id) async {
+    if (!RegExp(r'^\d{5,12}$').hasMatch(id)) return '';
+    final key = Prefs.rateCacheKeyById(id);
+    final hit = await prefs.cachedRate(key);
+    if (hit != null && hit.isNotEmpty) return hit;
     final base = (await prefs.doubanProxyBase).replaceAll(RegExp(r'/+$'), '');
-    final url = '$base/rexxar/api/v2/subject/search'
-        '?q=${Uri.encodeComponent(title.trim())}&count=1';
+    final url = '$base/rexxar/api/v2/subject/$id';
     try {
       final resp = await _dio.get(
         url,
         options: Options(
-          headers: <String, String>{
-            'User-Agent': _doubanUa,
-            'Accept': 'application/json, text/plain, */*',
-            'Referer': 'https://m.douban.com/',
-          },
+          headers: await _doubanHeaders(),
+          receiveTimeout: const Duration(seconds: 5),
+          sendTimeout: const Duration(seconds: 5),
+        ),
+      );
+      if (resp.statusCode == null ||
+          resp.statusCode! < 200 ||
+          resp.statusCode! >= 300) {
+        return '';
+      }
+      final dynamic j = jsonDecode('${resp.data}');
+      if (j is! Map) return '';
+      final rate = _rateFromMap(Map<String, dynamic>.from(j));
+      if (rate.isNotEmpty) await prefs.putCachedRates(<String, String>{key: rate});
+      return rate;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 按片名模糊查评分（id 查不到时的回退路径），同样走 72h 缓存。
+  Future<String> lookupRate(String title) async {
+    final t = title.trim();
+    if (t.isEmpty) return '';
+    final key = Prefs.rateCacheKeyByTitle(t);
+    final hit = await prefs.cachedRate(key);
+    if (hit != null && hit.isNotEmpty) return hit;
+    final base = (await prefs.doubanProxyBase).replaceAll(RegExp(r'/+$'), '');
+    final url = '$base/rexxar/api/v2/subject/search'
+        '?q=${Uri.encodeComponent(t)}&count=1';
+    try {
+      final resp = await _dio.get(
+        url,
+        options: Options(
+          headers: await _doubanHeaders(),
           receiveTimeout: const Duration(seconds: 5),
           sendTimeout: const Duration(seconds: 5),
         ),
@@ -338,26 +430,64 @@ class Api {
       if (j is! Map) return '';
       final dynamic arr = j['subjects'] ?? j['items'] ?? j['data'];
       if (arr is! List || arr.isEmpty || arr.first is! Map) return '';
-      final m = Map<String, dynamic>.from(arr.first as Map);
-      final dynamic rating = m['rating'];
-      final dynamic v = m['rate'] ??
-          (rating is Map ? Map<String, dynamic>.from(rating)['value'] : null);
-      if (v == null) return '';
-      final d = v is num ? v.toDouble() : double.tryParse('$v');
-      if (d == null || d <= 0 || d > 10 || d.toString() == '0.0') return '';
-      return d.toStringAsFixed(1);
+      final rate = _rateFromMap(Map<String, dynamic>.from(arr.first as Map));
+      if (rate.isNotEmpty) await prefs.putCachedRates(<String, String>{key: rate});
+      return rate;
     } catch (_) {
       return '';
     }
   }
 
-  /// 批量补全（最多 12 个，并发），返回 title → 评分。
+  /// 按片名批量补全（兼容旧调用点），最多 12 个、并发。
   Future<Map<String, String>> lookupRates(List<String> titles) async {
     final out = <String, String>{};
     final list = titles.where((t) => t.trim().isNotEmpty).take(12).toList();
     await Future.wait(list.map((t) async {
       final r = await lookupRate(t);
       if (r.isNotEmpty) out[t] = r;
+    }));
+    return out;
+  }
+
+  /// 【截图实测后新增】搜索结果优先用采集源自带的 douban_id 精确补分，
+  /// 同一个合并组可能有多个源、多个 id，逐个试；全失败再退回按片名搜。
+  /// 返回 title → 真实评分，供搜索页角标使用。
+  ///
+  /// 【72h 缓存】先一次性读快照批量命中，命中的组完全不发网络请求；
+  /// 只有未命中的组才走网络，查到后由 lookupRateById / lookupRate 写回。
+  Future<Map<String, String>> lookupRatesForGroups(
+      List<SearchGroup> groups) async {
+    final out = <String, String>{};
+    final targets = groups
+        .where((g) => g.rate.isEmpty && g.title.trim().isNotEmpty)
+        .take(12)
+        .toList();
+    if (targets.isEmpty) return out;
+    final snapshot = await prefs.rateCacheSnapshot;
+    final pending = <SearchGroup>[];
+    for (final g in targets) {
+      String? hit;
+      for (final id in g.doubanIds) {
+        hit = snapshot[Prefs.rateCacheKeyById(id)];
+        if (hit != null && hit.isNotEmpty) break;
+      }
+      hit ??= snapshot[Prefs.rateCacheKeyByTitle(g.title.trim())];
+      if (hit != null && hit.isNotEmpty) {
+        out[g.title] = hit;
+      } else {
+        pending.add(g);
+      }
+    }
+    await Future.wait(pending.map((g) async {
+      for (final id in g.doubanIds.take(2)) {
+        final r = await lookupRateById(id);
+        if (r.isNotEmpty) {
+          out[g.title] = r;
+          return;
+        }
+      }
+      final r = await lookupRate(g.title);
+      if (r.isNotEmpty) out[g.title] = r;
     }));
     return out;
   }
@@ -654,7 +784,10 @@ class Api {
       try {
         final direct = await _doubanViaProxy(type, tag,
             limit: limit, start: start);
-        if (direct.isNotEmpty) return direct;
+        if (direct.isNotEmpty) {
+          await _warmRateCache(direct);
+          return direct;
+        }
       } catch (_) {
         // 代理不可用 → 回退站点接口
       }
@@ -700,6 +833,7 @@ class Api {
         ));
       }
     }
+    await _warmRateCache(out);
     return out;
   }
 
