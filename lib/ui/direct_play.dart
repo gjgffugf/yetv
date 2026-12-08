@@ -1,0 +1,184 @@
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
+import '../core/api.dart';
+import '../core/models.dart';
+import '../core/prefs.dart';
+import '../state/app_state.dart';
+import 'glass/glass_widgets.dart';
+import 'player.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+/// 直链播放（【第三十一轮】Dock「管理」让位）。
+///
+/// 完全本地：填 m3u8 / mp4 直链或选一个本地视频，直接进播放页，
+/// 不调用站点任何后端接口（不做搜索、不解析、不依赖 /api/*）。
+/// 在线 m3u8 仍会走播放页自带的「去广告分片」，那是对直链本身
+/// 的清单做过滤，不是服务器解析。
+class DirectPlayPage extends StatefulWidget {
+  final Api api;
+  final Prefs prefs;
+  const DirectPlayPage({super.key, required this.api, required this.prefs});
+
+  @override
+  State<DirectPlayPage> createState() => _DirectPlayPageState();
+}
+
+class _DirectPlayPageState extends State<DirectPlayPage> {
+  final TextEditingController _url = TextEditingController();
+  final TextEditingController _title = TextEditingController();
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _title.dispose();
+    super.dispose();
+  }
+
+  void _tip(String s) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(s)));
+
+  Future<void> _pickLocal() async {
+    try {
+      final x = await ImagePicker().pickVideo(source: ImageSource.gallery);
+      if (x == null) return;
+      _url.text = x.path;
+      if (_title.text.trim().isEmpty) {
+        _title.text = x.name.replaceAll(RegExp(r'\.[^.]+$'), '');
+      }
+      if (mounted) setState(() {});
+    } catch (e) {
+      _tip('选择本地视频失败：$e');
+    }
+  }
+
+  void _play() {
+    final raw = _url.text.trim();
+    if (raw.isEmpty) {
+      _tip('请先填入直链地址或选择本地视频');
+      return;
+    }
+    final bool local = raw.startsWith('/') ||
+        raw.startsWith('file://') ||
+        raw.startsWith('content://');
+    final String path =
+        raw.startsWith('file://') ? raw.substring(7) : raw;
+    final String title = _title.text.trim().isEmpty
+        ? (local ? path.split(RegExp(r'[/\\]')).last : '直链播放')
+        : _title.text.trim();
+    Navigator.of(context).push(elasticRoute(PlayerPage(
+      api: widget.api,
+      prefs: widget.prefs,
+      title: title,
+      poster: '',
+      videoKey: 'direct:${raw.hashCode}',
+      source: '直链',
+      episodes: local ? const <String>[] : <String>[raw],
+      index: 0,
+      variants: const <VideoItem>[],
+      variantIndex: 0,
+      offline: local,
+      localPath: local ? path : '',
+    )));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = context.watch<AppState>();
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          Positioned.fill(child: AppBackground(state: st)),
+          SafeArea(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(14, 10, 14, 20 + dockBottomInset(context)),
+              children: [
+                GlassCard(
+                  radius: 16,
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 8),
+                      const Icon(Icons.link_rounded, color: Colors.white, size: 20),
+                      const SizedBox(width: 10),
+                      const Text('直链播放',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold)),
+                      const Spacer(),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                GlassCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('视频地址',
+                          style: TextStyle(color: Colors.white70, fontSize: 13)),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _url,
+                        maxLines: 3,
+                        minLines: 1,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        decoration: const InputDecoration.collapsed(
+                          hintText: 'https://…/index.m3u8 或 .mp4\n也支持 /storage/… 本地路径',
+                          hintStyle: TextStyle(color: Colors.white38, fontSize: 12),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('标题（可选）',
+                          style: TextStyle(color: Colors.white70, fontSize: 13)),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _title,
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        decoration: const InputDecoration.collapsed(
+                          hintText: '留空则自动取文件名',
+                          hintStyle: TextStyle(color: Colors.white38, fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: GlassOutlinedButton(
+                        onPressed: _pickLocal,
+                        child: const Text('选择本地视频'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: GlassOutlinedButton(
+                        onPressed: _play,
+                        child: const Text('立即播放'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    '不经过站点后端：填好地址后直接进入播放器。\n'
+                    '在线 m3u8 会自动去除广告分片；本地文件走离线通道。',
+                    style: TextStyle(
+                        color: AppColors(st.darkMode).textSecondary, fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

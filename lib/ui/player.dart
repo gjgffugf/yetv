@@ -480,6 +480,9 @@ class _PlayerPageState extends State<PlayerPage> {
   // ---------------- 下载弹窗 ----------------
   void _openDownloadSheet() {
     final selected = <int>{_index};
+    // 【第三十一轮】选多集时才出现的「整合下载」勾选：多集合并为一个
+    // 下载任务，完成后自动打包成 {剧集名}(01-12集).zip。
+    bool mergeBundle = false;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -514,8 +517,36 @@ class _PlayerPageState extends State<PlayerPage> {
                               fontSize: 16,
                               fontWeight: FontWeight.bold)),
                     ),
+                    if (selected.length > 1)
+                      GestureDetector(
+                        onTap: () =>
+                            setSheet(() => mergeBundle = !mergeBundle),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('整合下载',
+                                style: TextStyle(
+                                    color: mergeBundle
+                                        ? context.read<AppState>().brand
+                                        : Colors.white60,
+                                    fontSize: 12)),
+                            SizedBox(
+                              width: 26,
+                              height: 26,
+                              child: Checkbox(
+                                value: mergeBundle,
+                                activeColor: context.read<AppState>().brand,
+                                side: const BorderSide(color: Colors.white38),
+                                onChanged: (v) =>
+                                    setSheet(() => mergeBundle = v ?? false),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     GlassTextButton(
                       onPressed: () => setSheet(() {
+                        if (selected.isEmpty && mergeBundle) mergeBundle = false;
                         if (selected.length == _episodes.length) {
                           selected.clear();
                         } else {
@@ -549,6 +580,7 @@ class _PlayerPageState extends State<PlayerPage> {
                       onTap: () => setSheet(() {
                         if (on) {
                           selected.remove(i);
+                          if (selected.length < 2) mergeBundle = false;
                         } else {
                           selected.add(i);
                         }
@@ -588,7 +620,8 @@ class _PlayerPageState extends State<PlayerPage> {
                         ? null
                         : () {
                             final dl = context.read<DownloadService>();
-                            final items = selected.map((i) => NewDownload(
+                            final sorted = selected.toList()..sort();
+                            final items = sorted.map((i) => NewDownload(
                                   videoKey: widget.videoKey,
                                   title: widget.title,
                                   poster: widget.poster,
@@ -597,11 +630,23 @@ class _PlayerPageState extends State<PlayerPage> {
                                   episodeName: '第 ${i + 1} 集',
                                   url: _episodes[i],
                                 )).toList();
-                            final added = dl.enqueue(items);
+                            final bool useBundle = mergeBundle && items.length > 1;
+                            String pad2(int n) =>
+                                n.toString().padLeft(2, '0');
+                            final zipName = useBundle
+                                ? '${widget.title}('
+                                    '${pad2(sorted.first + 1)}-'
+                                    '${pad2(sorted.last + 1)}集).zip'
+                                : '';
+                            final added = useBundle
+                                ? dl.enqueueBundle(items, zipName: zipName)
+                                : dl.enqueue(items);
                             Navigator.pop(ctx);
                             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                               content: Text(added > 0
-                                  ? '已加入 $added 个下载任务，可在底部「下载」页查看进度'
+                                  ? (useBundle
+                                      ? '已创建整合下载任务：$zipName'
+                                      : '已加入 $added 个下载任务，可在底部「下载」页查看进度')
                                   : '所选剧集均已在下载列表中'),
                             ));
                           },

@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
+import 'admin.dart';
 import 'theme.dart';
 import 'glass/glass_widgets.dart';
 
@@ -22,6 +23,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  /// 0 = App 设置（原有全部项），1 = 网页设置（原管理面板，仅站长可见）
+  int _settingsTab = 0;
   final _picker = ImagePicker();
   late final TextEditingController _proxyCtrl = TextEditingController(
       text: context.read<AppState>().doubanProxyBase);
@@ -226,7 +229,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           onPressed: () => Navigator.of(context).maybePop(),
                         ),
                         const SizedBox(width: 8),
-                        const Text('应用设置',
+                        const Text('设置',
                             style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 17,
@@ -236,8 +239,43 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ),
                 ),
+                // 【第三十一轮】原管理面板集成进设置页。只有 owner / admin
+                // 才显示「网页设置」入口，非站长只能看到 App 设置。
+                if (st.isManager)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: GlassCard(
+                            radius: 12,
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            color: _settingsTab == 0
+                                ? st.brand.withOpacity(0.24)
+                                : null,
+                            onTap: () => setState(() => _settingsTab = 0),
+                            child: const Center(child: Text('App 设置')),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: GlassCard(
+                            radius: 12,
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            color: _settingsTab == 1
+                                ? st.brand.withOpacity(0.24)
+                                : null,
+                            onTap: () => setState(() => _settingsTab = 1),
+                            child: const Center(child: Text('网页设置')),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 Expanded(
-                  child: ListView(
+                  child: _settingsTab == 1
+                      ? AdminPage(api: widget.api, prefs: widget.prefs)
+                      : ListView(
                     padding: const EdgeInsets.fromLTRB(14, 8, 14, 30),
                     children: [
                       // 个性化：软件默认色（横向滑动）
@@ -400,11 +438,12 @@ class _SettingsPageState extends State<SettingsPage> {
 
                       const SizedBox(height: kGap),
 
-                      // 下载设置
+                      // 下载设置：【第三十一轮】普通下载固定 1 线程（无开关），
+                      // 原滑块位置改成「整合下载并发数」，默认 2。
                       _card(c, '下载', [
                         Row(
                           children: [
-                            Text('下载线程数',
+                            Text('整合下载并发数',
                                 style: TextStyle(
                                     color: c.textSecondary, fontSize: 12)),
                             const Spacer(),
@@ -412,23 +451,23 @@ class _SettingsPageState extends State<SettingsPage> {
                               radius: 8,
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 10, vertical: 4),
-                              child: Text('${st.downloadThreads} 线程',
+                              child: Text('${st.bundleConcurrency} 并发',
                                   style: TextStyle(
                                       color: st.brand, fontSize: 12)),
                             ),
                           ],
                         ),
                         GlassSlider(
-                          value: st.downloadThreads.toDouble(),
+                          value: st.bundleConcurrency.toDouble(),
                           min: 1,
-                          max: 32,
-                          divisions: 31,
-                          label: '${st.downloadThreads}',
+                          max: 8,
+                          divisions: 7,
+                          label: '${st.bundleConcurrency}',
                           activeColor: st.brand,
-                          onChanged: (v) => st.setDownloadThreads(v.round()),
+                          onChanged: (v) => st.setBundleConcurrency(v.round()),
                         ),
-                        Text('默认 2 线程；m3u8 分片并发 / 直链分段并行。失败自动重试 3 次，'
-                            '支持后台下载与通知栏实时网速。',
+                        Text('普通下载固定 1 线程；整合下载把多集合并为一个 ZIP 任务，'
+                            '默认同时下 2 集。失败自动重试 3 次，支持后台下载与通知栏实时网速。',
                             style: TextStyle(
                                 color: c.textSecondary, fontSize: 10)),
                       ]),

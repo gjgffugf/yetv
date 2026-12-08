@@ -18,7 +18,7 @@ import 'ui/home.dart';
 import 'ui/search.dart';
 import 'ui/downloads.dart';
 import 'ui/mine.dart';
-import 'ui/admin.dart';
+import 'ui/direct_play.dart';
 import 'ui/floating_progress.dart';
 import 'ui/glass/glass_widgets.dart';
 import 'luna/liquid_glass_surface.dart';
@@ -79,7 +79,6 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   bool _ready = false;
   bool _showSplash = true;
   bool _loggedIn = false;
-  Timer? _sessionTimer;
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
 
   @override
@@ -106,7 +105,9 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     }
 
     _loggedIn = (await prefs.cookie).isNotEmpty;
-    _showSplash = !(await prefs.splashValid);
+    // 【第三十一轮 · 方案 C】每次冷启动都展示纯法阵开屏；
+    // 不再依赖 24h 缓存、也不在开屏里发任何网络请求。
+    _showSplash = true;
 
     // 刷新率
     try {
@@ -124,22 +125,41 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
       if (mounted) checkUpdate(context, prefs);
     });
 
-    // 401 令牌过期 → 强制退出登录
-    _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (!mounted || !api.sessionExpired) return;
-      // 未登录时（如登录接口自身 401）不应触发退出流程
-      if (!_loggedIn) {
-        api.sessionExpired = false;
-        return;
-      }
-      api.sessionExpired = false;
-      await api.logout();
-      if (!mounted) return;
-      context.read<AppState>().clearSession();
-      setState(() => _loggedIn = false);
-    });
+    // 【第三十一轮】开屏在前台显示法阵时，后台静默加载站点配置 /
+    // 公告 / 角色。失败全部静默，用上次缓存兜底，绝不阻塞进入首页。
+    Future.microtask(() => _backgroundLoad(st));
 
+    // 旧版这里有个每秒轮询：任何接口 401 都会 api.logout() 清空 cookie。
+    // 开屏里的 /api/admin/config 对普通用户必然 401，于是每 24 小时
+    // 开屏一次就被踢一次登录。已整体移除；401 不再影响登录态。
     if (mounted) setState(() => _ready = true);
+  }
+
+  /// 后台静默加载（方案 C）：不阻塞 UI，结果增量刷新。
+  /// 公告内容 hash 变化时才通过 AppState 通知 MainShell 弹一次。
+  Future<void> _backgroundLoad(AppState st) async {
+    try {
+      final cfg = await api.serverConfig();
+      await prefs.setRegisterEnabled(cfg.enableRegister);
+      await prefs.setRegisterNeedInvite(cfg.requireInvite);
+      if (mounted) {
+        await st.setSite(cfg.siteName, st.announcement);
+        await st.setRegister(cfg.enableRegister);
+      }
+    } catch (_) {}
+    try {
+      final adm = await api.adminConfig();
+      if (adm.role.isNotEmpty && mounted) await st.setRole(adm.role);
+      final ann = adm.announcement.trim();
+      if (ann.isNotEmpty) {
+        if (mounted) await st.setSite(st.siteName, ann);
+        final h = ann.hashCode.toString();
+        if (h != await prefs.announcementHash) {
+          await prefs.setAnnouncementHash(h);
+          if (mounted) st.showAnnouncement(ann);
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -155,7 +175,6 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _sessionTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -174,6 +193,16 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
       // 之前滑到顶/底时列表被拉出屏幕，露出一帧底层深色 canvas，
       // 观感上就是「界面短暂变回黑色主题」。
       scrollBehavior: const _NoOverscrollBehavior(),
+      // 【第三十一轮】下载圆环提到 Navigator 之上：详情 / 播放页也是
+      // push 出来的新路由，挂在 MainShell 的 body 里会被新页面盖住。
+      // FloatingProgress 内部仍按 fullscreenActive 在横屏播放时隐藏。
+      builder: (BuildContext context, Widget? child) => Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          if (child != null) child,
+          const FloatingProgress(),
+        ],
+      ),
       // 旧版启动/登录切换的 AnimatedSwitcher 会把整个 app 放进
       // OpacityLayer + TransformLayer，玻璃从此采不到壁纸。直接条件渲染。
       home: !_ready
@@ -236,7 +265,7 @@ class _MainShellState extends State<MainShell> {
       HomePage(api: widget.api, prefs: widget.prefs),
       SearchPage(api: widget.api, prefs: widget.prefs),
       DownloadsPage(api: widget.api, prefs: widget.prefs),
-      AdminPage(api: widget.api, prefs: widget.prefs),
+      DirectPlayPage(api: widget.api, prefs: widget.prefs),
       MinePage(
         api: widget.api,
         prefs: widget.prefs,
@@ -250,7 +279,25 @@ class _MainShellState extends State<MainShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         context.read<AppState>().addListener(_applyRefresh);
+        context.read<AppState>().addListener(_onAnnouncement);
+        _onAnnouncement(); // 后台加载可能早于本页创建就已完成
       }
+    });
+  }
+
+  /// 后台读到「内容有变化」的公告 → 弹一次，内容缺省不弹。
+  void _onAnnouncement() {
+    if (!mounted) return;
+    final st = context.read<AppState>();
+    final ann = st.pendingAnnouncement;
+    if (ann.isEmpty) return;
+    st.clearAnnouncement();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (_) => _AnnouncementDialog(text: ann),
+      );
     });
   }
 
@@ -265,6 +312,7 @@ class _MainShellState extends State<MainShell> {
   @override
   void dispose() {
     context.read<AppState>().removeListener(_applyRefresh);
+    context.read<AppState>().removeListener(_onAnnouncement);
     super.dispose();
   }
 
@@ -310,8 +358,6 @@ class _MainShellState extends State<MainShell> {
               children: _pages,
             ),
           ),
-          // 全局下载圆环：跨页面常驻，全屏播放时自动隐藏
-          const FloatingProgress(),
           // Dock 直接叠在 body 上：AppBackground 与影视网格都在它背后，
           // 渐变模糊能采到壁纸，而不是露出一截黑色 bottomNavigationBar。
           Positioned(
@@ -327,6 +373,60 @@ class _MainShellState extends State<MainShell> {
           ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+
+/// 公告弹窗（【第三十一轮】）：内容直接取服务端
+/// `/api/admin/config` 的 `Config.Announcement`，与网页端同源。
+class _AnnouncementDialog extends StatelessWidget {
+  final String text;
+  const _AnnouncementDialog({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final st = context.watch<AppState>();
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      child: GlassCard(
+        radius: 20,
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.campaign_outlined, color: st.brand, size: 20),
+                const SizedBox(width: 8),
+                const Text('站点公告',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 340),
+              child: SingleChildScrollView(
+                child: Text(text,
+                    style: const TextStyle(
+                        color: Colors.white, fontSize: 13, height: 1.5)),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerRight,
+              child: GlassOutlinedButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('知道了'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

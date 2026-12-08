@@ -1,12 +1,16 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
-import 'glass/glass_widgets.dart';
 import 'magic_loading.dart';
 
-/// 启动加载页：依次完成「正在连接服务器」「加载注册配置」，
-/// 24 小时内不再显示；失败显示真实原因（Connection Reset / 超时…）+ 重试 / 跳过。
+/// 启动加载页：【第三十一轮 · 方案 C】纯品牌法阵，不再连接服务器。
+///
+/// 旧版在这里请求 /api/server-config 与 /api/admin/config，后者对普通用户
+/// 返回 401 会被 `_checkCode` 记成登录态过期 → 每 24 小时开屏一次就把
+/// cookie 清掉（用户反馈「不到一天就要重新登录」的真正原因）。
+/// 现在所有网络配置改由主壳起来后后台静默加载，本页只做 1.4s 法阵动画。
 class SplashPage extends StatefulWidget {
   final AppState state;
   final Prefs prefs;
@@ -26,70 +30,27 @@ class SplashPage extends StatefulWidget {
 }
 
 class _SplashPageState extends State<SplashPage> {
-  static const _steps = ['正在连接服务器', '加载注册配置'];
-  int _step = 0;
-  double _progress = 0.15;
-  String _fail = '';
+  static const _showFor = Duration(milliseconds: 1400);
+  Timer? _timer;
+  double _progress = 0.12;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  String _describe(Object e) {
-    final m = e.toString().toLowerCase();
-    if (m.contains('connection reset') || m.contains('connectionreset')) {
-      return '连接被重置（Connection Reset）：服务器主动断开了连接';
-    }
-    if (m.contains('timeout') || m.contains('timed out')) {
-      return '连接超时：服务器在规定时间内没有响应';
-    }
-    if (m.contains('failed to connect') || m.contains('unknownhost') ||
-        m.contains('unable to resolve') || m.contains('enamenotfound')) {
-      return '无法连接：域名解析失败或服务器不可达';
-    }
-    if (m.contains('403')) return '访问被拒绝（403）：可能被网关策略拦截';
-    if (m.contains('401')) return '未授权（401）：登录态可能已失效';
-    if (m.contains('404')) return '接口不存在（404）：站点地址可能填错了';
-    if (m.contains('ssl') || m.contains('certificate')) {
-      return '证书错误：HTTPS 校验未通过';
-    }
-    return '连接失败：${e.runtimeType} — $e';
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _fail = '';
-      _step = 0;
-      _progress = 0.15;
-    });
-    try {
-      final cfg = await widget.api.serverConfig();
-      setState(() {
-        _progress = 0.55;
-        _step = 1;
-      });
-      await widget.prefs.setRegisterEnabled(cfg.enableRegister);
-      await widget.prefs.setRegisterNeedInvite(cfg.requireInvite);
-      await widget.state.setSite(cfg.siteName, widget.state.announcement);
-      await widget.state.setRegister(cfg.enableRegister);
-      try {
-        final adm = await widget.api.adminConfig();
-        if (adm.announcement.isNotEmpty) {
-          await widget.state.setSite(cfg.siteName, adm.announcement);
-        }
-      } catch (_) {}
-      await widget.prefs.setSplashLoadedAt(DateTime.now().millisecondsSinceEpoch);
-      setState(() => _progress = 1.0);
-      await Future.delayed(const Duration(milliseconds: 280));
+    // 前台只跑品牌动画；网络配置由 _RootState._backgroundLoad() 在后台做。
+    _timer = Timer(_showFor, () {
       if (mounted) widget.onDone();
-    } catch (e) {
-      setState(() {
-        _fail = _describe(e);
-        _progress = 0.15;
-      });
-    }
+    });
+    // 让底部流光条在 1.4s 内平滑走满，不依赖任何网络耗时。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _progress = 1.0);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -103,23 +64,14 @@ class _SplashPageState extends State<SplashPage> {
             child: Column(
               children: [
                 const Spacer(),
-                // 中间：符阵加载动效（MoonTVPlus LoadingStyle 复刻）
-                // 两步「连接服务器 → 注册配置」对应卦位逐格点亮；
-                // 失败切换坏死阵（深紫 + 余烬绿 + 停止动画）。
                 MagicTalismanLoader(
                   size: 190,
                   accent: widget.state.brand,
                   dark: true,
-                  dead: _fail.isNotEmpty,
-                  activeStepIdx: _step,
-                  stepCount: _steps.length,
-                  icon: _fail.isNotEmpty
-                      ? TalismanIcon.alert
-                      : (_step == 0
-                          ? TalismanIcon.spinner
-                          : TalismanIcon.play),
-                  // 失败态下方已有具体原因 + 重试按钮，不再显示「正在加载」
-                  message: _fail.isEmpty ? kLoadingCaption : '',
+                  activeStepIdx: 1,
+                  stepCount: 2,
+                  icon: TalismanIcon.spinner,
+                  message: kLoadingCaption,
                 ),
                 const SizedBox(height: 16),
                 const Text(
@@ -146,27 +98,10 @@ class _SplashPageState extends State<SplashPage> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      if (_fail.isEmpty)
-                        Text(
-                          _steps[_step],
-                          style: const TextStyle(color: Colors.white60, fontSize: 12),
-                        )
-                      else ...[
-                        Text(
-                          _fail,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Color(0xFFFF8A80), fontSize: 12),
-                        ),
-                        const SizedBox(height: 10),
-                        GlassOutlinedButton(
-                          onPressed: _load,
-                          child: const Text('重试'),
-                        ),
-                        GlassTextButton(
-                          onPressed: widget.onDone,
-                          child: const Text('跳过', style: TextStyle(color: Colors.white60)),
-                        ),
-                      ],
+                      const Text(
+                        'YETVPLUS正在加载中',
+                        style: TextStyle(color: Colors.white60, fontSize: 12),
+                      ),
                     ],
                   ),
                 ),

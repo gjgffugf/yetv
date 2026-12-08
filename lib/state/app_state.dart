@@ -14,7 +14,10 @@ class AppState extends ChangeNotifier {
   String role = '';
   int refreshRate = 60;
   bool mergeSearch = true;
-  int downloadThreads = 2;
+  int downloadThreads = 1;
+  int bundleConcurrency = 2;
+  /// 后台读到新公告时置入，MainShell 弹窗后清空。
+  String pendingAnnouncement = '';
   int rateBadgeStyle = 0; // 0 锦旗 / 1 勋章 / 2 圆点
   bool doubanProxyEnabled = true;
   String doubanProxyBase = Prefs.defaultDoubanProxy;
@@ -51,6 +54,7 @@ class AppState extends ChangeNotifier {
     refreshRate = await prefs.refreshRate;
     mergeSearch = await prefs.mergeSearch;
     downloadThreads = await prefs.downloadThreads;
+    bundleConcurrency = await prefs.bundleConcurrency;
     rateBadgeStyle = await prefs.rateBadgeStyle;
     doubanProxyEnabled = await prefs.doubanProxyEnabled;
     doubanProxyBase = await prefs.doubanProxyBase;
@@ -124,6 +128,23 @@ class AppState extends ChangeNotifier {
   Future<void> setDownloadThreads(int v) async {
     downloadThreads = v.clamp(1, 32);
     await prefs.setDownloadThreads(downloadThreads);
+    notifyListeners();
+  }
+
+  Future<void> setBundleConcurrency(int v) async {
+    bundleConcurrency = v.clamp(1, 8);
+    await prefs.setBundleConcurrency(bundleConcurrency);
+    notifyListeners();
+  }
+
+  void showAnnouncement(String text) {
+    pendingAnnouncement = text;
+    notifyListeners();
+  }
+
+  void clearAnnouncement() {
+    if (pendingAnnouncement.isEmpty) return;
+    pendingAnnouncement = '';
     notifyListeners();
   }
 

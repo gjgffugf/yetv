@@ -12,18 +12,19 @@ class DockTab {
   const DockTab(this.route, this.label, this.icon);
 }
 
-/// 底部顺序：首页 → 搜索 → 下载 → 管理 → 我的
+/// 【第三十一轮】底部顺序：首页 → 搜索 → 下载 → 直链播放 → 我的。
+/// 原「管理」整体迁到「我的 → 设置 → 网页设置」，Dock 腾出的位置给
+/// 所有人可用的「直链播放」（本地直连，不依赖站点后端解析）。
 const List<DockTab> kAllTabs = [
   DockTab('home', '首页', Icons.home_rounded),
   DockTab('search', '搜索', Icons.search_rounded),
   DockTab('download', '下载', Icons.download_rounded),
-  DockTab('admin', '管理', Icons.admin_panel_settings_rounded),
+  DockTab('direct', '直链播放', Icons.link_rounded),
   DockTab('mine', '我的', Icons.person_rounded),
 ];
 
-List<DockTab> visibleTabs(AppState state) => state.isManager
-    ? kAllTabs
-    : kAllTabs.where((t) => t.route != 'admin').toList();
+/// 直链播放对所有角色可见；网页设置的站长判显逻辑在 SettingsPage 里。
+List<DockTab> visibleTabs(AppState state) => kAllTabs;
 
 /// 液态玻璃 Dock。
 ///

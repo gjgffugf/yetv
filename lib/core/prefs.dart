@@ -60,11 +60,21 @@ class Prefs {
 
   Future<String> get bgPath async => (await sp).getString('bg_path') ?? '';
   Future<void> setBgPath(String v) async => (await sp).setString('bg_path', v);
-  // 下载线程数：默认 2，最高 32（第二十八轮：4→2，降低源站压力）
-  Future<int> get downloadThreads async =>
-      ((await sp).getInt('download_threads') ?? 2).clamp(1, 32);
-  Future<void> setDownloadThreads(int v) async =>
-      (await sp).setInt('download_threads', v.clamp(1, 32));
+  // 【第三十一轮】普通下载固定 1 线程（设置页不再暴露该开关）。
+  Future<int> get downloadThreads async => 1;
+  Future<void> setDownloadThreads(int _) async {}
+
+  /// 整合下载并发数：一个 ZIP 任务同时下几集，默认 2，范围 1~8。
+  Future<int> get bundleConcurrency async =>
+      ((await sp).getInt('bundle_concurrency') ?? 2).clamp(1, 8);
+  Future<void> setBundleConcurrency(int v) async =>
+      (await sp).setInt('bundle_concurrency', v.clamp(1, 8));
+
+  /// 公告内容 hash：内容变化才弹一次，避免每次进 App 都打扰。
+  Future<String> get announcementHash async =>
+      (await sp).getString('announcement_hash') ?? '';
+  Future<void> setAnnouncementHash(String v) async =>
+      (await sp).setString('announcement_hash', v);
 
   /// 默认 0：不再给背景蒙灰。只有用户在设置里拖过「暗化程度」才存值。
   Future<double> get bgDim async {

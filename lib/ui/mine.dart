@@ -289,7 +289,7 @@ class _MinePageState extends State<MinePage> {
                 Icon(Icons.settings, color: Colors.white70, size: 20),
                 SizedBox(width: 12),
                 Expanded(
-                  child: Text('应用设置',
+                  child: Text('设置',
                       style: TextStyle(color: Colors.white, fontSize: 14)),
                 ),
                 Icon(Icons.chevron_right, color: Colors.white54, size: 18),

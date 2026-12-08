@@ -34,9 +34,10 @@ if ! command -v cargo-ndk >/dev/null 2>&1; then
   cargo install cargo-ndk --locked
 fi
 
-# 三个主流 ABI（与 Luna release 一致；arm64 覆盖绝大多数真机）
-TARGETS=(arm64-v8a armeabi-v7a x86_64)
-RUST_TARGETS=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
+# 【第三十一轮】与 build.gradle.kts 的 abiFilters 保持一致：只编 arm64-v8a。
+# 少编两套 .so，既缩小包体也省约 2/3 的 Rust 编译时间。
+TARGETS=(arm64-v8a)
+RUST_TARGETS=(aarch64-linux-android)
 
 for t in "${RUST_TARGETS[@]}"; do
   rustup target add "$t" >/dev/null 2>&1 || true
@@ -45,7 +46,7 @@ done
 mkdir -p "$JNI"
 cd "$CRATE"
 cargo ndk \
-  -t arm64-v8a -t armeabi-v7a -t x86_64 \
+  -t arm64-v8a \
   -o "$JNI" \
   build --release
 

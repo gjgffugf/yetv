@@ -115,8 +115,12 @@ class Api {
   }
 
   void _checkCode(Response resp) {
+    // 【第三十一轮】只记录，不再把 401 直接判成「登录态过期」。
+    // /api/admin/config 用于公告、采集源/豆瓣代理偶发 401 都是常态，
+    // 旧版任何一次 401 都会触发 main.dart 的轮询 logout()，导致
+    // 不到一天就被踢回登录页。现在登录态只由用户主动退出或本地
+    // cookie 被清空才会失效；sessionExpired 保留为显式信号备用。
     lastUnauthorized = resp.statusCode == 401;
-    if (lastUnauthorized && !sessionExpired) sessionExpired = true;
   }
 
   /// 带状态码/原始文本的诊断请求（原版 getRaw）

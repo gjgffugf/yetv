@@ -1203,10 +1203,11 @@ def check_ui_and_download_fixes():
     mg26 = _read(F("lib/ui/magic_loading.dart",
                    "YETVPlusFlutter/lib/ui/magic_loading.dart"))
     if mg26:
-        if "const String kLoadingCaption = 'YETVPLUS正在为您加载中';" not in mg26:
-            add("E", "法阵统一文案不是 YETVPLUS正在为您加载中")
-        if "'正', '在', '为', '您', '加', '载', '中'" not in mg26:
-            add("E", "法阵卦位字未换成统一文案")
+        # 【第三十一轮】顺序固定 YETVPLUS 在前、正在加载中在后。
+        if "const String kLoadingCaption = 'YETVPLUS正在加载中';" not in mg26:
+            add("E", "法阵文案不是「YETVPLUS在前 + 正在加载中」")
+        if "'正', '在', '加', '载', '中'" not in mg26:
+            add("E", "法阵卦位字未换成新文案")
         for k in ("const double kSpinSpeed = 1.3;",
                   "const double kCycleSec = kBaseCycleSec / kSpinSpeed;",
                   "duration: Duration(milliseconds: (kCycleSec * 1000).round())",
@@ -1331,8 +1332,9 @@ def check_ui_and_download_fixes():
             add("E", "转译完成态没有静态绿色勾")
     fb28 = _read(F("lib/core/ffmpeg_bridge.dart",
                    "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
-    if fb28 and "_parseTime(msg)" not in fb28:
-        add("E", "转译进度缺日志 time= 兜底（进度条可能不动）")
+    # 【第三十一轮】统一走 _parseProgressMs（内部仍兼容 time= 日志）。
+    if fb28 and "_parseProgressMs(msg)" not in fb28:
+        add("E", "转译进度缺真实时长解析（进度条可能不动）")
     mf28 = _read(F("android/app/src/main/AndroidManifest.xml",
                    "YETVPlusFlutter/android/app/src/main/AndroidManifest.xml"))
     if mf28:
@@ -1402,6 +1404,112 @@ def check_ui_and_download_fixes():
            "_finishSeekGesture()" not in pl30:
             add("E", "抑制窗口未在松手时开启（长按数秒后会提前过期）")
     info.append("第三十轮：控制栏隐藏时纯长按倍速提示 / 松手抑制误触 tap 检查完成")
+    # ---- 第三十一轮：A+C 包体/启动、cookie、整合下载、直链、公告 ----
+    ap31 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap31 and "if (lastUnauthorized && !sessionExpired) sessionExpired = true;" in ap31:
+        add("E", "api.dart 仍把任意 401 判成登录态过期（会踢掉 cookie）")
+    sp31 = _read(F("lib/ui/splash.dart", "YETVPlusFlutter/lib/ui/splash.dart"))
+    if sp31:
+        for k in ("import 'dart:async';", "Timer(_showFor",
+                  "MagicTalismanLoader(", "kLoadingCaption"):
+            if k not in sp31:
+                add("E", f"splash.dart 缺 {k}（纯法阵开屏不完整）")
+        if "serverConfig()" in sp31 or "adminConfig()" in sp31:
+            add("E", "开屏页仍在连接服务器（cookie 会被误踢）")
+        if "GlassOutlinedButton(" in sp31:
+            add("E", "开屏页仍保留失败重试 UI（已不联网）")
+    mn31 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn31:
+        for k in ("_backgroundLoad(st)", "_showSplash = true;",
+                  "builder: (BuildContext context, Widget? child) => Stack(",
+                  "fit: StackFit.expand", "const FloatingProgress()",
+                  "DirectPlayPage(", "_onAnnouncement",
+                  "class _AnnouncementDialog"):
+            if k not in mn31:
+                add("E", f"main.dart 缺 {k}（方案 C / 全局圆环 / 公告缺失）")
+        if "Timer.periodic(const Duration(seconds: 1)" in mn31:
+            add("E", "main.dart 仍保留 401 轮询登出")
+        if "const FloatingProgress(),\n" in mn31 and "builder:" not in mn31:
+            add("E", "圆环没有挂到全局 builder")
+    bg31 = _read(F("android/app/build.gradle.kts",
+                   "YETVPlusFlutter/android/app/build.gradle.kts"))
+    if bg31 and 'abiFilters += listOf("arm64-v8a")' not in bg31:
+        add("E", "build.gradle.kts 未做 ABI 瘦身（APK 仍会 230MB）")
+    rb31 = _read(F("rust_builder/build_android.sh",
+                   "YETVPlusFlutter/rust_builder/build_android.sh"))
+    if rb31 and "TARGETS=(arm64-v8a)" not in rb31:
+        add("E", "Rust 引擎仍编三套 ABI")
+    dk31 = _read(F("lib/ui/dock.dart", "YETVPlusFlutter/lib/ui/dock.dart"))
+    if dk31:
+        if "DockTab('direct', '直链播放'" not in dk31:
+            add("E", "Dock 未换成直链播放")
+        if "t.route != 'admin'" in dk31:
+            add("E", "Dock 仍有按角色过滤管理的逻辑")
+    dp31 = _read(F("lib/ui/direct_play.dart",
+                   "YETVPlusFlutter/lib/ui/direct_play.dart"))
+    if dp31 and "PlayerPage(" not in dp31:
+        add("E", "直链播放页没有直接进播放页")
+    se31 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
+    if se31:
+        for k in ("网页设置", "App 设置", "AdminPage(", "bundleConcurrency",
+                  "整合下载并发数"):
+            if k not in se31:
+                add("E", f"settings.dart 缺 {k}")
+        if "下载线程数" in se31:
+            add("E", "设置页仍有下载线程开关")
+        if "st.isManager" not in se31:
+            add("E", "网页设置没有保留站长判显逻辑")
+    pf31 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf31:
+        if "Future<int> get downloadThreads async => 1;" not in pf31:
+            add("E", "普通下载默认不是 1 线程")
+        if "'bundle_concurrency') ?? 2" not in pf31:
+            add("E", "整合下载并发默认不是 2")
+    ds31 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds31:
+        for k in ("enqueueBundle(", "_runBundle(", "_syncBundle(",
+                  "ZipWriter.writeStore", "Future<int> _threads() async => 1;",
+                  "knownDurationMs: t.durationMs", "totalDurationMs",
+                  "enum DownloadStatus", "zipping"):
+            if k not in ds31:
+                add("E", f"download_service.dart 缺 {k}")
+    zw31 = _read(F("lib/core/zip_writer.dart",
+                   "YETVPlusFlutter/lib/core/zip_writer.dart"))
+    if zw31:
+        for k in ("_crcTable", "writeStore(", "onProgress(", "_sigEnd"):
+            if k not in zw31:
+                add("E", f"zip_writer.dart 缺 {k}")
+    fb31 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    if fb31:
+        for k in ("knownDurationMs", "_parseProgressMs", "-progress pipe:1",
+                  "正在转译… 0%"):
+            if k not in fb31:
+                add("E", f"ffmpeg_bridge.dart 缺 {k}（转译进度仍不真实）")
+    pl31 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl31:
+        for k in ("mergeBundle", "整合下载", "enqueueBundle(", "集).zip"):
+            if k not in pl31:
+                add("E", f"player.dart 缺 {k}（整合下载勾选）")
+    dw31 = _read(F("lib/ui/downloads.dart",
+                   "YETVPlusFlutter/lib/ui/downloads.dart"))
+    if dw31:
+        for k in ("bundleChildren.map", "DownloadStatus.zipping",
+                  "formatSpeed(t.speedBps)", "已打包到 Download"):
+            if k not in dw31:
+                add("E", f"downloads.dart 缺 {k}")
+    gw31 = _read(F("lib/ui/glass/glass_widgets.dart",
+                   "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
+    if gw31 and "fontSize: 15," not in gw31:
+        add("E", "按钮字号未放大")
+    st31 = _read(F("lib/state/app_state.dart",
+                   "YETVPlusFlutter/lib/state/app_state.dart"))
+    if st31:
+        for k in ("bundleConcurrency", "showAnnouncement(", "pendingAnnouncement"):
+            if k not in st31:
+                add("E", f"app_state.dart 缺 {k}")
+    info.append("第三十一轮：ABI 瘦身/纯法阵后台加载/cookie/整合下载ZIP/直链/公告/真实转译 检查完成")
 
 
 check_liquid_glass()

@@ -295,7 +295,8 @@ class _GlassShellState extends State<_GlassShell>
         style: TextStyle(
           color: widget.textColor,
           fontWeight: widget.boldText ? FontWeight.w700 : FontWeight.w600,
-          fontSize: 13,
+          // 【第三十一轮】按钮文字整体放大一档，玻璃卡片上更易读。
+          fontSize: 15,
         ),
         child: inner,
       );

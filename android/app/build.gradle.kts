@@ -19,6 +19,11 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "1.0.2"
+        // 【第三十一轮 · 方案 A】只保留 arm64-v8a。
+        // ffmpeg-kit full 的 .so 每个 ABI 约 35~45MB，三 ABI 全打是
+        // 230MB APK 的主因；AGP 的 abiFilters 会同时过滤依赖 AAR 内的
+        // jniLibs，无需改插件。真机几乎全为 arm64，x86_64 仅模拟器用。
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     // 签名库随仓库提交，保证与原生版签名一致、可覆盖升级

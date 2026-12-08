@@ -85,6 +85,71 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## A+C 包体与启动优化 / cookie / 整合下载 / 直链播放（2026-12-08 · 第三十一轮）
+
+### 方案 A：ABI 瘦身（230MB → 约 85~95MB）
+
+`android/app/build.gradle.kts` 加 `ndk { abiFilters += listOf("arm64-v8a") }`。
+AGP 会同时过滤依赖 AAR 内的 jniLibs，所以 `ffmpeg_kit_flutter_new` full 版
+的三套 `.so` 只留一套，无需改插件。`rust_builder/build_android.sh` 与两份
+工作流的 Rust targets 同步收敛到 `aarch64-linux-android`，省约 2/3 编译时间。
+代价：x86_64 模拟器装不上（真机几乎全为 arm64）。
+
+### 方案 C：法阵前台 + 后台静默加载
+
+`SplashPage` 重写为 1.4s 纯品牌法阵（每次冷启动显示），**不发任何网络请求**；
+`_RootState._backgroundLoad()` 在主壳起来后静默拉 `server-config` /
+`admin/config` / 公告 / 角色，失败全部静默，用上次缓存兜底。开屏期间
+`checkUpdate`、权限申请也在后台并行。冷启动不再等两个网络 RTT。
+
+### cookie 被踢的真因（不是 24h TTL）
+
+`api._checkCode` 旧版对**任意** 401 都置 `sessionExpired`，main.dart 每秒轮询
+到就 `api.logout()` 清空 cookie。而开屏里 `/api/admin/config` 对普通用户必然
+401，于是每 24 小时开屏一次就被踢一次。现在：
+
+- 开屏不联网（拔掉触发源）
+- `_checkCode` 只记录 `lastUnauthorized`，不再判登录态过期
+- 移除 main.dart 的 401 轮询登出
+
+登录态只由用户主动退出或本地 cookie 被清空才失效。
+
+### 公告弹窗
+
+直接读服务端 `Config.Announcement`（与网页端同源），内容 hash 变化才弹一次，
+弹窗为 Luna 玻璃卡片，非站长不显示「网页设置」入口。
+
+### 直链播放 / 设置分栏
+
+Dock「管理」→「直链播放」：填 m3u8/mp4 直链或选本地视频，直接 `PlayerPage`，
+不调用站点任何 `/api/*`。原管理面板整体迁入「我的 → 设置 → 网页设置」，
+仅 `isManager` 可见可改；Dock 直链播放对所有角色可见。
+
+### 下载
+
+- 普通下载固定 **1 线程**（设置页移除该开关），整合下载并发数默认 **2**（原滑块位置改绑 `bundleConcurrency`，1~8）
+- 播放页下载弹窗选多集后右上角出现「整合下载」勾选；提交后下载页**只显示一个任务**但带**多条子进度条**
+- 全部完成自动打包 `剧集名(01-12集).zip` 到手机公共 Download 目录。自写零依赖 ZIP store 写入器（`lib/core/zip_writer.dart`，CRC32 + UTF-8 文件名），MP4 已压缩不再 deflate，进度按已写入字节真实计算
+- 下载页任何有速度的状态都显示 `formatSpeed`，压缩阶段显示真实 %
+
+### 转译进度不真实的修复
+
+分母改为**过滤广告后 m3u8 的 `#EXTINF` 累加值**（`DownloadTask.durationMs`），
+不再苦等 ffmpeg 日志里的 `Duration:`；命令加 `-progress pipe:1`，
+`_parseProgressMs` 兼容 `out_time_ms` / `out_time_us` / `time=` 三种来源。
+初始即显示 `正在转译… 0%` 且进度条走确定态，不会再「解析时长半天然后直接成功」。
+
+### 其他
+
+全局下载圆环提到 `MaterialApp.builder` 的 Stack（详情页 / 播放页也显示，
+仍只在 `fullscreenActive` 横屏时隐藏）；玻璃按钮字号 13→15、下载页按钮 11→13；
+法阵文案统一 `YETVPLUS正在加载中`（品牌在前）；清理无用 import 与轮询 timer。
+
+Kotlin 原版本轮同步「默认 1 线程 + 移除设置项」，其余 Flutter 架构特有功能未动。
+沙盒无 Flutter / Android SDK，未实机编译。
+
+---
+
 ## 控制栏隐藏时纯长按倍速提示（2026-12-06 · 第三十轮）
 
 ### 现象与根因

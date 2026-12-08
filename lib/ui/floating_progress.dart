@@ -42,6 +42,7 @@ class _FloatingProgressState extends State<FloatingProgress> {
                   t.status == DownloadStatus.running ||
                   t.status == DownloadStatus.queued ||
                   t.status == DownloadStatus.converting ||
+                  t.status == DownloadStatus.zipping ||
                   t.status == DownloadStatus.paused)
               .toList();
           // 没有任何活跃任务、且列表里全是已完成 → 绿色「已完成」态
@@ -53,8 +54,17 @@ class _FloatingProgressState extends State<FloatingProgress> {
           } else if (active.isNotEmpty) {
             double sum = 0;
             for (final t in active) {
-              sum += t.status == DownloadStatus.converting
-                  ? (t.convertPercent > 0 ? t.convertPercent / 100 : 0)
+              sum += (t.status == DownloadStatus.converting ||
+                      t.status == DownloadStatus.zipping)
+                  ? ((t.status == DownloadStatus.zipping
+                              ? t.zipPercent
+                              : t.convertPercent) >
+                          0
+                      ? (t.status == DownloadStatus.zipping
+                              ? t.zipPercent
+                              : t.convertPercent) /
+                          100
+                      : 0)
                   : (t.percent > 0 ? t.percent / 100 : 0);
             }
             ratio = sum / active.length;

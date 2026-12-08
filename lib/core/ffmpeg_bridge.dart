@@ -63,6 +63,17 @@ class FFmpegBridge {
     return ((h * 3600 + mi * 60 + sec) * 1000).round();
   }
 
+  /// 从 `-progress pipe:1` 的 `out_time_ms` / `out_time_us` 解析已处理时长。
+  /// ffmpeg-kit 有些版本把 stdout 也送进 log 回调，有些只给 stderr 的
+  /// `time=` 统计行；这里三条都兼容，取第一条命中的。
+  static int _parseProgressMs(String line) {
+    final ms = RegExp(r'out_time_ms=\s*(\d+)').firstMatch(line);
+    if (ms != null) return int.tryParse(ms.group(1) ?? '0') ?? 0;
+    final us = RegExp(r'out_time_us=\s*(\d+)').firstMatch(line);
+    if (us != null) return (int.tryParse(us.group(1) ?? '0') ?? 0) ~/ 1000;
+    return _parseTime(line);
+  }
+
   /// 从 ffmpeg 日志里的 `Duration: HH:MM:SS.xx` 解析总时长（毫秒）
   static int _parseDuration(String line) {
     final m = RegExp(r'Duration:\s*(\d+):(\d+):(\d+\.?\d*)').firstMatch(line);
@@ -81,6 +92,11 @@ class FFmpegBridge {
     String input, {
     String? concatList,
     required String title,
+    // 【第三十一轮】由过滤后的 m3u8 清单 #EXTINF 累加而来，精确且立即可用。
+    // 旧版只能等 ffmpeg 打印 `Duration:` 才知道分母，而 `-c copy` 常在一行
+    // 日志都没打完时就结束 → 界面长时间停在「正在解析时长…」然后直接
+    // 跳「转译成功」，中间完全没有百分比。
+    int knownDurationMs = 0,
     required void Function(int percent, String message) onProgress,
   }) async {
     final f = File(input);
@@ -95,15 +111,18 @@ class FFmpegBridge {
     // -y 覆盖同名；-c copy 不重编码，编码/分辨率/帧率/音轨全部原样保留。
     // concat demuxer 是修复「片尾出现片头画面」的关键：每个 TS 分片自己的
     // PCR/PTS 都从 0 开始，按字节拼接后 ffmpeg -c copy 会按回绕时间戳排序。
+    // -progress pipe:1 输出 `out_time_ms=`，配合已知分母直接算真实 %。
+    // 不关 -nostats：stderr 的 `time=` 仍是 log 回调的兜底来源。
     final cmd = useConcat
-        ? '-y -f concat -safe 0 -i "$concatList" -c copy '
+        ? '-y -progress pipe:1 -f concat -safe 0 -i "$concatList" -c copy '
             '-bsf:a aac_adtstoasc -movflags +faststart "$out"'
-        : '-y -fflags +genpts -avoid_negative_ts make_zero -i "$input" '
-            '-c copy -bsf:a aac_adtstoasc -movflags +faststart "$out"';
+        : '-y -progress pipe:1 -fflags +genpts -avoid_negative_ts make_zero '
+            '-i "$input" -c copy -bsf:a aac_adtstoasc '
+            '-movflags +faststart "$out"';
 
-    onProgress(0, '正在解析时长…');
-    int totalMs = 0;
+    int totalMs = knownDurationMs > 0 ? knownDurationMs : 0;
     int last = 0;
+    onProgress(0, totalMs > 0 ? '正在转译… 0%' : '正在转译…');
 
     // 用 completion 回调拿返回码，不依赖 executeAsync 的返回类型
     final done = Completer<int>();
@@ -132,7 +151,7 @@ class FFmpegBridge {
         // 【第二十八轮】statistics 回调在部分 ffmpeg-kit 版本上不触发，
         // 这里直接从日志的 `time=` 兜底算实时百分比，保证进度条真的会动。
         if (totalMs > 0) {
-          final t = _parseTime(msg);
+          final t = _parseProgressMs(msg);
           if (t > 0) {
             final p = (t * 100 ~/ totalMs).clamp(0, 99);
             if (p > last) {

@@ -63,12 +63,14 @@ class DownloadsPage extends StatelessWidget {
         DownloadStatus.running => '下载中',
         DownloadStatus.paused => '已暂停',
         DownloadStatus.converting => '正在转译',
+        DownloadStatus.zipping => '正在压缩',
         DownloadStatus.completed => '已完成',
         DownloadStatus.failed => '失败',
       };
 
   Color _color(DownloadStatus s, Color brand) => switch (s) {
         DownloadStatus.converting => Colors.lightBlueAccent,
+        DownloadStatus.zipping => Colors.amberAccent,
         DownloadStatus.completed => Colors.greenAccent,
         DownloadStatus.failed => Colors.redAccent,
         DownloadStatus.paused => Colors.orangeAccent,
@@ -166,23 +168,85 @@ class DownloadsPage extends StatelessWidget {
                       // 进度条：下载 / 转译两个阶段都显示实时百分比。
                       // 转译未拿到总时长时 convertPercent=0 → 用 null
                       // 走不确定态；一旦 ffmpeg 回报 time= 立刻变确定值。
+                      // 整合下载：一个任务里显示「多集进度条」，每集一条。
+                      if (t.isBundle && t.bundleChildren.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Column(
+                            children: t.bundleChildren.map((bc) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 62,
+                                        child: Text(
+                                          bc.episodeName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              color: c.textSecondary,
+                                              fontSize: 10),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(2),
+                                          child: LinearProgressIndicator(
+                                            value: (bc.percent.clamp(0, 100)) /
+                                                100,
+                                            minHeight: 3,
+                                            backgroundColor:
+                                                Colors.white.withOpacity(0.16),
+                                            color: bc.failed
+                                                ? Colors.redAccent
+                                                : (bc.done
+                                                    ? Colors.greenAccent
+                                                    : st.brand),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      SizedBox(
+                                        width: 32,
+                                        child: Text(
+                                          '${bc.percent}%',
+                                          textAlign: TextAlign.right,
+                                          style: TextStyle(
+                                              color: c.textSecondary,
+                                              fontSize: 10),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )).toList(),
+                          ),
+                        ),
+
                       ClipRRect(
                         borderRadius: BorderRadius.circular(2),
                         child: LinearProgressIndicator(
+                          // 【第三十一轮】转译从 0% 起就是确定值：旧版
+                          // convertPercent=0 走 null 不确定态，界面一直转圈
+                          // 然后直接跳「转译成功」，中间看不到任何百分比。
                           value: (t.status == DownloadStatus.converting
-                                  ? t.convertPercent
-                                  : t.percent) >
-                                0
-                              ? (t.status == DownloadStatus.converting
                                       ? t.convertPercent
-                                      : t.percent) /
-                                  100
-                              : null,
-                          minHeight: t.status == DownloadStatus.converting ? 6 : 4,
+                                      : (t.status == DownloadStatus.zipping
+                                          ? t.zipPercent
+                                          : t.percent))
+                                  .clamp(0, 100) /
+                              100,
+                          minHeight: (t.status == DownloadStatus.converting ||
+                                  t.status == DownloadStatus.zipping)
+                              ? 6
+                              : 4,
                           backgroundColor: Colors.white.withOpacity(0.18),
                           color: t.status == DownloadStatus.converting
                               ? Colors.lightBlueAccent
-                              : st.brand,
+                              : (t.status == DownloadStatus.zipping
+                                  ? Colors.amberAccent
+                                  : st.brand),
                         ),
                       ),
                       // 【第二十八轮】转译 100% 后不再播放无限转圈加载动画。
@@ -190,7 +254,14 @@ class DownloadsPage extends StatelessWidget {
                       // CircularProgressIndicator，完成态文案仍是「转译完成」，
                       // 于是永远在转。现在只有 converting 且 <100 才转，
                       // 完成态换成静态绿色对勾。
-                      if (t.convertMessage.isNotEmpty)
+                      if (t.zipMessage.isNotEmpty && t.isBundle)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: Text(t.zipMessage,
+                              style: const TextStyle(
+                                  color: Colors.amberAccent, fontSize: 11)),
+                        ),
+                      if (t.convertMessage.isNotEmpty && !t.isBundle)
                         Padding(
                           padding: const EdgeInsets.only(top: 5),
                           child: Row(
@@ -218,7 +289,7 @@ class DownloadsPage extends StatelessWidget {
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  '${t.convertMessage}${t.convertPercent > 0 ? ' ${t.convertPercent}%' : ''}',
+                                  '${t.convertMessage}${t.convertPercent > 0 && !t.convertMessage.contains('%') ? ' ${t.convertPercent}%' : ''}',
                                   style: TextStyle(
                                       color: t.convertPercent >= 100
                                           ? Colors.greenAccent
@@ -243,14 +314,17 @@ class DownloadsPage extends StatelessWidget {
                                 color: c.textPrimary, fontSize: 11),
                           ),
                           const SizedBox(width: 10),
-                          Text(
-                            t.status == DownloadStatus.running
-                                ? formatSpeed(t.speedBps)
-                                : (t.message.isNotEmpty ? t.message : ''),
-                            style: TextStyle(
-                                color: c.textSecondary, fontSize: 11),
+                          Expanded(
+                            child: Text(
+                              t.speedBps > 0
+                                  ? '${formatSpeed(t.speedBps)} · ${t.message}'
+                                  : (t.message.isNotEmpty ? t.message : ''),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: c.textSecondary, fontSize: 11),
+                            ),
                           ),
-                          const Spacer(),
                           if (t.totalBytes > 0)
                             Text(
                               '${formatBytes(t.downloadedBytes)} / ${formatBytes(t.totalBytes)}',
@@ -274,27 +348,52 @@ class DownloadsPage extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          if (t.status == DownloadStatus.running)
+                          if (!t.isBundle &&
+                              t.status == DownloadStatus.running)
                             _miniBtn(Icons.pause, '暂停', () => dl.pause(t.id)),
-                          if (t.status == DownloadStatus.paused ||
-                              t.status == DownloadStatus.failed ||
-                              t.status == DownloadStatus.queued)
+                          if (!t.isBundle &&
+                              (t.status == DownloadStatus.paused ||
+                                  t.status == DownloadStatus.failed ||
+                                  t.status == DownloadStatus.queued))
                             _miniBtn(Icons.play_arrow, '继续', () => dl.resume(t.id)),
+                          if (t.isBundle && t.status == DownloadStatus.completed)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.folder_zip_outlined,
+                                      size: 14, color: Colors.greenAccent),
+                                  const SizedBox(width: 4),
+                                  Text('已打包到 Download',
+                                      style: TextStyle(
+                                          color: c.textSecondary,
+                                          fontSize: 11)),
+                                ],
+                              ),
+                            ),
                           if (t.status == DownloadStatus.completed) ...[
-                            Builder(builder: (ctx) => _miniBtn(
-                                  Icons.play_circle_outline,
-                                  '离线播放',
-                                  () => _playOffline(ctx, t, _playablePath(t)),
-                                )),
+                            if (!t.isBundle)
+                              Builder(builder: (ctx) => _miniBtn(
+                                    Icons.play_circle_outline,
+                                    '离线播放',
+                                    () => _playOffline(ctx, t, _playablePath(t)),
+                                  )),
                             _miniBtn(Icons.delete_outline, '移除',
                                 () => dl.removeCompleted(t.id)),
                           ],
-                          if (t.status == DownloadStatus.converting)
-                            const Padding(
-                              padding: EdgeInsets.only(left: 6),
-                              child: Text('转译中…',
+                          if (t.status == DownloadStatus.converting ||
+                              t.status == DownloadStatus.zipping)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Text(
+                                t.status == DownloadStatus.zipping
+                                    ? '压缩中… ${t.zipPercent}%'
+                                    : '转译中…',
                                   style: TextStyle(
-                                      color: Colors.lightBlueAccent,
+                                      color: t.status == DownloadStatus.zipping
+                                          ? Colors.amberAccent
+                                          : Colors.lightBlueAccent,
                                       fontSize: 11)),
                             ),
                           _miniBtn(Icons.close, '取消', () => dl.cancel(t.id)),
@@ -324,7 +423,7 @@ class DownloadsPage extends StatelessWidget {
                 Icon(icon, size: 14, color: Colors.white70),
                 const SizedBox(width: 3),
                 Text(label,
-                    style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
               ],
             ),
           ),

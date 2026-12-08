@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -11,8 +12,43 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'ffmpeg_bridge.dart';
 import 'm3u8_ad_filter.dart';
 import 'download_foreground.dart';
+import 'zip_writer.dart';
 
-enum DownloadStatus { queued, running, paused, completed, failed, converting }
+enum DownloadStatus {
+  queued, running, paused, completed, failed, converting, zipping
+}
+
+/// 整合下载里的单集子进度（下载页一个任务里显示多条进度条）。
+class BundleChild {
+  final String episodeName;
+  int percent;
+  int speedBps;
+  String message;
+  bool done;
+  bool failed;
+  BundleChild({
+    required this.episodeName,
+    this.percent = 0,
+    this.speedBps = 0,
+    this.message = '',
+    this.done = false,
+    this.failed = false,
+  });
+  Map<String, dynamic> toJson() => {
+        'episodeName': episodeName,
+        'percent': percent,
+        'message': message,
+        'done': done,
+        'failed': failed,
+      };
+  factory BundleChild.fromJson(Map<String, dynamic> m) => BundleChild(
+        episodeName: m['episodeName'] ?? '',
+        percent: m['percent'] ?? 0,
+        message: m['message'] ?? '',
+        done: m['done'] ?? false,
+        failed: m['failed'] ?? false,
+      );
+}
 
 /// 播放页「立即下载」提交的一条
 class NewDownload {
@@ -60,6 +96,15 @@ class DownloadTask {
   String outputPath;
   /// ffmpeg concat demuxer 清单（m3u8 分片），转译完成后随分片目录一起删除
   String concatPath;
+  /// 【第三十一轮】过滤广告后清单的 #EXTINF 累加时长（毫秒）。
+  /// 交给 ffmpeg 作为转译进度分母，不再等日志里的 Duration: 行。
+  int durationMs;
+  /// 整合下载（多集 → 一个 ZIP 任务）
+  bool isBundle;
+  List<BundleChild> bundleChildren;
+  String zipPath;
+  int zipPercent;
+  String zipMessage;
 
   DownloadTask({
     required this.id,
@@ -83,12 +128,19 @@ class DownloadTask {
     this.convertMessage = '',
     this.outputPath = '',
     this.concatPath = '',
-  });
+    this.durationMs = 0,
+    this.isBundle = false,
+    List<BundleChild>? bundleChildren,
+    this.zipPath = '',
+    this.zipPercent = 0,
+    this.zipMessage = '',
+  }) : bundleChildren = bundleChildren ?? <BundleChild>[];
 
   bool get active =>
       status == DownloadStatus.running ||
       status == DownloadStatus.queued ||
-      status == DownloadStatus.converting;
+      status == DownloadStatus.converting ||
+      status == DownloadStatus.zipping;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -113,6 +165,12 @@ class DownloadTask {
         'convertMessage': convertMessage,
         'outputPath': outputPath,
         'concatPath': concatPath,
+        'durationMs': durationMs,
+        'isBundle': isBundle,
+        'bundleChildren': bundleChildren.map((e) => e.toJson()).toList(),
+        'zipPath': zipPath,
+        'zipPercent': zipPercent,
+        'zipMessage': zipMessage,
       };
 
   factory DownloadTask.fromJson(Map<String, dynamic> m) => DownloadTask(
@@ -139,6 +197,15 @@ class DownloadTask {
         convertMessage: m['convertMessage'] ?? '',
         outputPath: m['outputPath'] ?? '',
         concatPath: m['concatPath'] ?? '',
+        durationMs: m['durationMs'] ?? 0,
+        isBundle: m['isBundle'] ?? false,
+        bundleChildren: (m['bundleChildren'] as List<dynamic>? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(BundleChild.fromJson)
+            .toList(),
+        zipPath: m['zipPath'] ?? '',
+        zipPercent: m['zipPercent'] ?? 0,
+        zipMessage: m['zipMessage'] ?? '',
       );
 
   static String encode(List<DownloadTask> list) =>
@@ -182,10 +249,14 @@ class DownloadService extends ChangeNotifier {
     };
   }
 
-  /// 下载线程数（设置页 1~32，默认 2）
-  Future<int> _threads() async {
+  /// 【第三十一轮】普通下载固定 1 线程（设置页已移除线程开关）。
+  /// 多集并发只用于「整合下载」，由 bundleConcurrency 单独控制。
+  Future<int> _threads() async => 1;
+
+  /// 整合下载并发数（默认 2，设置页可调 1~8）。
+  Future<int> _bundleConcurrency() async {
     final sp = await SharedPreferences.getInstance();
-    return ((sp.getInt('download_threads') ?? 2)).clamp(1, 32);
+    return ((sp.getInt('bundle_concurrency') ?? 2)).clamp(1, 8);
   }
 
   Future<Directory> get dir async {
@@ -202,7 +273,17 @@ class DownloadService extends ChangeNotifier {
     tasks
       ..clear()
       ..addAll(list.map((t) {
-        if (t.status == DownloadStatus.running || t.status == DownloadStatus.queued) {
+        // 整合任务是「一次性的多集 + 打包」流程，重启后子任务上下文已丢，
+        // 直接标记为中断，避免卡在永远跑不动的 running / zipping。
+        if (t.isBundle &&
+            (t.status == DownloadStatus.running ||
+                t.status == DownloadStatus.queued ||
+                t.status == DownloadStatus.converting ||
+                t.status == DownloadStatus.zipping)) {
+          t.status = DownloadStatus.failed;
+          t.speedBps = 0;
+          t.message = '整合下载已中断，请重新创建任务';
+        } else if (t.status == DownloadStatus.running || t.status == DownloadStatus.queued) {
           t.status = DownloadStatus.paused;
           t.speedBps = 0;
           t.message = '已暂停（重启恢复）';
@@ -239,6 +320,7 @@ class DownloadService extends ChangeNotifier {
     for (final DownloadTask t in tasks) {
       if (t.status == DownloadStatus.running ||
           t.status == DownloadStatus.converting ||
+          t.status == DownloadStatus.zipping ||
           t.status == DownloadStatus.queued) {
         active = true;
         if (cur == null &&
@@ -297,6 +379,180 @@ class DownloadService extends ChangeNotifier {
     return added;
   }
 
+  /// 【第三十一轮】整合下载：多集 → 下载页只显示「一个任务」，
+  /// 内部按 bundleConcurrency（默认 2）并发下载，全部完成后自动打包成
+  /// `{剧集名}(01-12集).zip` 放到手机公共 Download 目录。
+  int enqueueBundle(List<NewDownload> items, {required String zipName}) {
+    if (items.isEmpty) return 0;
+    final known = tasks.map((t) => t.url).toSet();
+    final use = items
+        .where((n) => n.url.isNotEmpty && !known.contains(n.url))
+        .toList();
+    if (use.isEmpty) return 0;
+    final id = 'bundle_${DateTime.now().millisecondsSinceEpoch}';
+    final t = DownloadTask(
+      id: id,
+      videoKey: use.first.videoKey,
+      title: zipName,
+      poster: use.first.poster,
+      source: use.first.source,
+      episodeIndex: use.first.episodeIndex,
+      episodeName: '共 ${use.length} 集',
+      url: 'bundle://$id',
+      status: DownloadStatus.running,
+      isBundle: true,
+      bundleChildren: use
+          .map((n) => BundleChild(episodeName: n.episodeName))
+          .toList(),
+      message: '正在整合下载…',
+    );
+    tasks.insert(0, t);
+    _persist();
+    _notify();
+    unawaited(_runBundle(t, use));
+    return use.length;
+  }
+
+  void _syncBundle(DownloadTask t) {
+    if (!tasks.contains(t)) return;
+    final cs = t.bundleChildren;
+    if (cs.isEmpty) return;
+    int sum = 0;
+    int speed = 0;
+    int done = 0;
+    for (final c in cs) {
+      sum += c.percent;
+      speed += c.speedBps;
+      if (c.done) done++;
+    }
+    t.percent = (sum / cs.length).round().clamp(0, 99);
+    t.speedBps = speed;
+    t.message = '整合下载 $done/${cs.length} 集';
+    _notify();
+  }
+
+  Future<void> _runBundle(DownloadTask t, List<NewDownload> items) async {
+    await DownloadForeground.requestPermission();
+    await DownloadForeground.start();
+    final int conc = (await _bundleConcurrency())
+        .clamp(1, math.max(1, items.length));
+    final files = List<String?>.filled(items.length, null);
+    int next = 0;
+    final timers = <Timer>[];
+
+    Future<void> worker() async {
+      while (true) {
+        final int i = next++;
+        if (i >= items.length || !tasks.contains(t)) break;
+        final n = items[i];
+        final child = DownloadTask(
+          id: '${t.id}_c$i',
+          videoKey: n.videoKey,
+          title: n.title,
+          poster: n.poster,
+          source: n.source,
+          episodeIndex: n.episodeIndex,
+          episodeName: n.episodeName,
+          url: n.url,
+          status: DownloadStatus.queued,
+          message: '等待中',
+        );
+        // 子任务不在 tasks 里，它的 _notify() 不会刷新下载页；
+        // 这里用轻量定时器把实时进度/网速同步到主任务的子进度条。
+        final tm = Timer.periodic(const Duration(milliseconds: 300), (_) {
+          if (!tasks.contains(t)) return;
+          final c = t.bundleChildren[i];
+          c.percent = child.status == DownloadStatus.completed
+              ? 100
+              : child.percent.clamp(0, 100);
+          c.speedBps = child.speedBps;
+          c.message = child.message;
+          _syncBundle(t);
+        });
+        timers.add(tm);
+        try {
+          await _run(child);
+        } catch (_) {}
+        tm.cancel();
+        final c = t.bundleChildren[i];
+        c.done = child.status == DownloadStatus.completed;
+        c.failed = child.status == DownloadStatus.failed;
+        c.percent = c.done ? 100 : c.percent;
+        c.speedBps = 0;
+        c.message = child.message;
+        final p = child.outputPath.isNotEmpty ? child.outputPath : child.filePath;
+        files[i] = (p.isNotEmpty && File(p).existsSync()) ? p : null;
+        _syncBundle(t);
+      }
+    }
+
+    final workers = List<Future<void>>.generate(conc, (_) => worker());
+    await Future.wait(workers);
+    for (final tm in timers) {
+      tm.cancel();
+    }
+    if (!tasks.contains(t)) return; // 已被取消
+
+    final entries = <ZipEntry>[];
+    for (var i = 0; i < files.length; i++) {
+      final p = files[i];
+      if (p == null) continue;
+      entries.add(ZipEntry(path: p, name: '${items[i].episodeName}.mp4'));
+    }
+    if (entries.isEmpty) {
+      t.status = DownloadStatus.failed;
+      t.message = '整合下载失败：没有可用的视频文件';
+      await _persist();
+      _notify();
+      return;
+    }
+
+    t.status = DownloadStatus.zipping;
+    t.percent = 0;
+    t.zipPercent = 0;
+    t.zipMessage = '正在压缩… 0%';
+    t.message = t.zipMessage;
+    await _persist();
+    _notify();
+
+    try {
+      final dlDir = await FFmpegBridge.downloadDir();
+      final outPath = '$dlDir/${ZipWriter.safeName(t.title)}';
+      await ZipWriter.writeStore(
+        outPath: outPath,
+        entries: entries,
+        onProgress: (p) {
+          if (!tasks.contains(t)) return;
+          t.zipPercent = p;
+          t.percent = p;
+          t.zipMessage = '正在压缩… $p%';
+          t.message = t.zipMessage;
+          _notify();
+        },
+      );
+      t.zipPath = outPath;
+      t.outputPath = outPath;
+      t.zipPercent = 100;
+      t.zipMessage = '压缩完成';
+      t.percent = 100;
+      t.status = DownloadStatus.completed;
+      t.message = '已打包 ${entries.length} 集 → ${t.title}';
+    } catch (e) {
+      t.status = DownloadStatus.failed;
+      t.zipMessage = '压缩失败：$e';
+      t.message = t.zipMessage;
+    } finally {
+      await _persist();
+      _notify();
+      await DownloadForeground.update(
+        title: '整合下载完成',
+        percent: 100,
+        speed: '',
+        active: false,
+      );
+    }
+  }
+
   void pause(String id) {
     final t = _byId(id);
     if (t == null) return;
@@ -322,6 +578,11 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> cancel(String id) async {
+    // 整合下载：把所有 `${id}_cN` 子任务的 CancelToken 一并取消，
+    // 否则主任务从列表移除后子任务还会继续下载、继续压缩。
+    for (final k in _tokens.keys.toList()) {
+      if (k.startsWith('${id}_c')) _tokens[k]?.cancel('bundle-canceled');
+    }
     _tokens[id]?.cancel('canceled');
     _tokens.remove(id);
     final t = _byId(id);
@@ -473,6 +734,7 @@ class DownloadService extends ChangeNotifier {
         t.filePath,
         concatList: t.concatPath.isEmpty ? null : t.concatPath,
         title: '${t.title}_${t.episodeIndex + 1}',
+        knownDurationMs: t.durationMs,
         onProgress: (p, msg) {
           t.convertPercent = p;
           t.convertMessage = msg;
@@ -728,6 +990,7 @@ class DownloadService extends ChangeNotifier {
     final segKeyUrls = <String?>[];
     final segIvOverrides = <Uint8List?>[];
     int mediaSeq = 0;
+    int totalDurationMs = 0;
     String? keyUrl;
     Uint8List? ivBytes;
     final keyCache = <String, Uint8List>{};
@@ -746,6 +1009,11 @@ class DownloadService extends ChangeNotifier {
           keyUrl = null;
           ivBytes = null;
         }
+      } else if (l.startsWith('#EXTINF:')) {
+        // 【第三十一轮】广告已过滤，累加保留下来的分片时长，作为
+        // ffmpeg 转译进度的分母（不再苦等日志里的 Duration: 行）。
+        final v = double.tryParse(l.substring(8).split(',').first.trim()) ?? 0;
+        totalDurationMs += (v * 1000).round();
       } else if (!l.startsWith('#')) {
         segs.add(l);
         segKeyUrls.add(keyUrl);
@@ -761,6 +1029,7 @@ class DownloadService extends ChangeNotifier {
     }
 
     if (segs.isEmpty) throw StateError('m3u8 中没有分片');
+    t.durationMs = totalDurationMs;
     t.segTotal = segs.length;
     t.message = '共 ${segs.length} 个分片';
 
