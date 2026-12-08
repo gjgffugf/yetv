@@ -1525,8 +1525,16 @@ def check_ui_and_download_fixes():
         add("E", "找不到 Flutter 构建工作流")
     for rel, txt in wf32:
         if "--target-platform android-arm64" not in txt:
-            add("E", f"{rel} 缺 --target-platform android-arm64"
-                     "（Flutter 插件会覆盖 gradle 的 abiFilters，APK 仍三 ABI 全打）")
+            add("E", f"{rel} 缺 --target-platform android-arm64")
+        # 【第三十三轮】target-platform 只管 Flutter 自身产物，必须再开
+        # --split-per-abi 才能让 AGP 过滤第三方 AAR 的 jniLibs。
+        if "--split-per-abi" not in txt:
+            add("E", f"{rel} 缺 --split-per-abi"
+                     "（仅 target-platform 时 ffmpeg AAR 三套 .so 仍全打，实测 201.6MB）")
+        if "app-arm64-v8a-release.apk" not in txt:
+            add("E", f"{rel} 未适配 split 产物路径")
+        if "cp build/app/outputs/flutter-apk/app-release.apk" in txt:
+            add("E", f"{rel} 仍在 cp 旧的 fat APK 路径")
         for k in ("===== APK 体积 / ABI 清单 =====",
                   "grep -vc '^arm64-v8a$'", "SIZE_MB",
                   "::error::APK 仍含非 arm64-v8a"):
@@ -1534,9 +1542,9 @@ def check_ui_and_download_fixes():
                 add("E", f"{rel} 缺 ABI 自证校验：{k}")
     bg32 = _read(F("android/app/build.gradle.kts",
                    "YETVPlusFlutter/android/app/build.gradle.kts"))
-    if bg32 and "覆盖（是赋值不是追加）" not in bg32:
-        add("E", "build.gradle.kts 未说明 abiFilters 会被 Flutter 覆盖")
-    info.append("第三十二轮：单 ABI target-platform / APK 内 ABI 自证校验 检查完成")
+    if bg32 and "第三方 AAR" not in bg32:
+        add("E", "build.gradle.kts 未说明 target-platform 管不到第三方 AAR")
+    info.append("第三十三轮：--split-per-abi / split 产物路径 / APK 内 ABI 自证 检查完成")
 
 
 check_liquid_glass()

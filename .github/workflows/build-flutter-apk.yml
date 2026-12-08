@@ -189,11 +189,21 @@ jobs:
         run: |
           set -e
           set -o pipefail
-          flutter build apk --release --no-pub --target-platform android-arm64 2>&1 | tee /tmp/flutter-build.log
-          # 【第三十二轮】自证 ABI 瘦身真的生效：
-          # Flutter Gradle 插件会按 --target-platform 覆盖 build.gradle.kts
-          # 里的 abiFilters，所以光看 gradle 文件没用，必须查 APK 内的 .so。
-          APK="build/app/outputs/flutter-apk/app-release.apk"
+          flutter build apk --release --no-pub --target-platform android-arm64 --split-per-abi 2>&1 | tee /tmp/flutter-build.log
+          # 【第三十三轮】--target-platform 只过滤 Flutter 自身产物，
+          # 第三方 AAR（ffmpeg-kit）的 .so 仍三套全进；--split-per-abi
+          # 让 AGP 在打包阶段按 ABI 切分，对所有 merged jniLibs 生效。
+          APK_DIR="build/app/outputs/flutter-apk"
+          echo "产物目录清单:"; ls -lh "$APK_DIR"/*.apk || true
+          APK="$(ls -1 "$APK_DIR"/app-arm64-v8a-release.apk 2>/dev/null | head -1 || true)"
+          [ -n "$APK" ] || APK="$(ls -1 "$APK_DIR"/app-release.apk 2>/dev/null | head -1 || true)"
+          if [ -z "$APK" ]; then
+            echo "::error::未找到任何 APK 产物"
+            exit 1
+          fi
+          echo "使用产物: $APK"
+          # 自证 ABI 瘦身真的生效：解包 APK 查 lib/ 下实际 .so。
+          # 若仍出现非 arm64 的 .so，说明 split 没生效，直接失败不静默发胖包。
           echo "===== APK 体积 / ABI 清单 ====="
           ls -lh "$APK"
           ABIS="$(unzip -Z1 "$APK" | grep '^lib/[^/]*/' | cut -d/ -f2 | sort -u | tr '\n' ' ' || true)"
@@ -202,7 +212,7 @@ jobs:
           echo "各 ABI .so 数量:"
           (unzip -Z1 "$APK" | grep '^lib/[^/]*/' || true) | cut -d/ -f2 | sort | uniq -c
           if [ "$(unzip -Z1 "$APK" | grep '^lib/[^/]*/' | cut -d/ -f2 | sort -u | grep -vc '^arm64-v8a$' || true)" -gt 0 ]; then
-            echo "::error::APK 仍含非 arm64-v8a 的 .so，target-platform 未生效"
+            echo "::error::APK 仍含非 arm64-v8a 的 .so，--split-per-abi 未生效"
             exit 1
           fi
           # 体积硬阈值：单 ABI full ffmpeg 约 85~100MB，超过 130MB 说明又打胖了
@@ -215,8 +225,10 @@ jobs:
       - name: 校验 Release 签名
         run: |
           set -e
-          APK="build/app/outputs/flutter-apk/app-release.apk"
-          if [ ! -f "$APK" ]; then
+          APK_DIR="build/app/outputs/flutter-apk"
+          APK="$(ls -1 "$APK_DIR"/app-arm64-v8a-release.apk 2>/dev/null | head -1 || true)"
+          [ -n "$APK" ] || APK="$(ls -1 "$APK_DIR"/app-release.apk 2>/dev/null | head -1 || true)"
+          if [ -z "$APK" ] || [ ! -f "$APK" ]; then
             echo "::error::未产出 release APK"
             exit 1
           fi
@@ -250,7 +262,11 @@ jobs:
           set -e
           mkdir -p out
           VER="$(grep -oP '^version:\s*\K[^+]+' pubspec.yaml | head -1 || echo 1.0.2)"
-          cp build/app/outputs/flutter-apk/app-release.apk "out/YETVPlus-Flutter-v${VER}-release.apk" 2>/dev/null || true
+          APK="$(ls -1 build/app/outputs/flutter-apk/app-arm64-v8a-release.apk 2>/dev/null | head -1 || true)"
+          [ -n "$APK" ] || APK="$(ls -1 build/app/outputs/flutter-apk/app-release.apk 2>/dev/null | head -1 || true)"
+          if [ -n "$APK" ]; then
+            cp "$APK" "out/YETVPlus-Flutter-v${VER}-release.apk"
+          fi
           ls -lh out/
 
       - name: 上传 APK

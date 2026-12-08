@@ -85,6 +85,58 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 为什么 201.6MB 仍是三套 ABI（2026-12-08 · 第三十三轮）
+
+### 日志铁证
+
+```
+✓ Built .../app-release.apk (201.6MB)
+打包 ABI: arm64-v8a armeabi-v7a x86_64
+ABI 数量: 3
+15 arm64-v8a / 20 armeabi-v7a / 12 x86_64
+```
+
+`.so` 数量**不等**（15/20/12）是关键：说明 `--target-platform android-arm64`
+确实生效了——它只减掉了 **Flutter 自身**的引擎 / `libapp.so`（所以 227→201.6MB），
+但 `ffmpeg_kit_flutter_new` 的 AAR 自带的三套 `.so` 仍全部进包。
+
+**结论**：`--target-platform` 只控制 Flutter 自己的产物，且 Flutter 插件会
+**重新赋值** `defaultConfig.ndk.abiFilters`（覆盖我们写的 `+=`）；无论哪种，
+都没让 AGP 过滤 merged jniLibs 里的第三方 AAR。
+
+### 修复：加 `--split-per-abi`
+
+```
+flutter build apk --release --no-pub \
+    --target-platform android-arm64 --split-per-abi
+```
+
+`--split-per-abi` 让 Flutter 插件启用 AGP 的 `splits.abi`，**在打包阶段**
+按 ABI 切分，对所有 merged jniLibs（含 AAR 依赖）强制过滤，不再受
+`abiFilters` 被覆盖的影响。只给一个 target-platform 时只产出一个：
+
+```
+build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+```
+
+### 工作流同步改的点
+
+- 构建命令加 `--split-per-abi`
+- 编译后校验 / 签名校验 / 整理产物三处 APK 路径改为**优先探测
+  `app-arm64-v8a-release.apk`，回退 `app-release.apk`**，并先打印产物目录清单
+- 校验段仍严格解包查 `lib/`：出现非 arm64 的 `.so` → `::error::` + `exit 1`
+- 裸 `cp .../app-release.apk` 全部移除
+
+`build.gradle.kts` 的 `abiFilters` 保留作为非 flutter 构建路径的兜底，
+启用 splits 时 AGP 会忽略它，最多一条无害 warning。
+
+**预期**：单 ABI + full ffmpeg 约 **85~100MB**。若重跑日志仍显示 3 套 ABI，
+说明该 Flutter/AGP 组合忽略了 splitPerAbi，请把「产物目录清单」和
+「各 ABI .so 数量」发来，改走方案 B（换轻量 ffmpeg 变体）或构建后
+按 ABI 重打包重签名。
+
+---
+
 ## 为什么加了 abiFilters 还是 227MB（2026-12-08 · 第三十二轮）
 
 ### 真因
