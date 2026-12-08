@@ -85,6 +85,55 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 为什么加了 abiFilters 还是 227MB（2026-12-08 · 第三十二轮）
+
+### 真因
+
+`build.gradle.kts` 里的 `ndk { abiFilters += listOf("arm64-v8a") }` **被
+Flutter Gradle 插件覆盖了**。工作流跑的是：
+
+```
+flutter build apk --release --no-pub
+```
+
+`flutter build apk` 不传 `--target-platform` 时默认
+`android-arm,android-arm64,android-x64` 三套，Flutter 插件在
+`flutter.gradle` 里按它**重新赋值** `defaultConfig.ndk.abiFilters`（赋值，
+不是追加）。于是 ffmpeg-kit full 的三套 `.so` 照旧全打进 APK，
+体积与优化前一模一样（227MB ≈ 230MB）。
+
+### 修复
+
+两份 Flutter 工作流统一改为：
+
+```
+flutter build apk --release --no-pub --target-platform android-arm64
+```
+
+不带 `--split-per-abi` 时产物仍是 `app-release.apk`（只是只含 arm64），
+上传路径不变。`rust_builder` 与 Rust targets 上一轮已收敛到 arm64，一致。
+
+### CI 自证（避免再靠猜）
+
+构建后新增校验段，解包 APK 打印：
+
+- `===== APK 体积 / ABI 清单 =====`
+- `打包 ABI:` / `ABI 数量:` / 各 ABI 的 `.so` 数量
+- `APK 体积: N MB`
+
+若 `lib/` 下出现非 `arm64-v8a` 的 `.so` → `::error::` 并 `exit 1`；
+体积仍 >130MB → `::warning::`（提示检查 ffmpeg 变体）。
+本地用假 APK 做过正反测试：只含 arm64 通过，混入 x86_64 准确报错。
+
+预期单 ABI + full ffmpeg 约 **85~100MB**；若重跑仍明显偏大，说明大头
+不在 ABI 数量，需要走方案 B（换轻量 ffmpeg 变体 / MediaMuxer），
+届时直接把 CI 日志里的 ABI 清单和体积发来即可判断。
+
+`build.gradle.kts` 的 abiFilters 保留，作为直接 `./gradlew assembleRelease`
+（不经 flutter tool）路径的兜底，注释已写明真正生效的是 target-platform。
+
+---
+
 ## A+C 包体与启动优化 / cookie / 整合下载 / 直链播放（2026-12-08 · 第三十一轮）
 
 ### 方案 A：ABI 瘦身（230MB → 约 85~95MB）

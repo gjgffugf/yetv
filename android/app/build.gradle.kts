@@ -19,10 +19,13 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "1.0.2"
-        // 【第三十一轮 · 方案 A】只保留 arm64-v8a。
-        // ffmpeg-kit full 的 .so 每个 ABI 约 35~45MB，三 ABI 全打是
-        // 230MB APK 的主因；AGP 的 abiFilters 会同时过滤依赖 AAR 内的
-        // jniLibs，无需改插件。真机几乎全为 arm64，x86_64 仅模拟器用。
+        // 【第三十一/三十二轮 · 方案 A】只保留 arm64-v8a。
+        // 注意：这条会被 Flutter Gradle 插件按 --target-platform 整体
+        // 覆盖（是赋值不是追加），**真正生效的是工作流里的
+        // `flutter build apk --target-platform android-arm64`**。
+        // 这里保留作为非 Flutter 构建路径（直接 ./gradlew assembleRelease）
+        // 的兜底。CI 会解包 APK 校验 lib/ 下只有 arm64-v8a。
+        // ffmpeg-kit full 三套 .so 全打是 227MB 的主因；只留一套约 90MB。
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

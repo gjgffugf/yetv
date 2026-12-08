@@ -187,8 +187,30 @@ jobs:
           dart analyze lib/ --no-fatal-warnings 2>&1 | tee /tmp/dart-analyze.log
       - name: 编译 Release APK（唯一构建 · 内置固定签名）
         run: |
+          set -e
           set -o pipefail
-          flutter build apk --release --no-pub 2>&1 | tee /tmp/flutter-build.log
+          flutter build apk --release --no-pub --target-platform android-arm64 2>&1 | tee /tmp/flutter-build.log
+          # 【第三十二轮】自证 ABI 瘦身真的生效：
+          # Flutter Gradle 插件会按 --target-platform 覆盖 build.gradle.kts
+          # 里的 abiFilters，所以光看 gradle 文件没用，必须查 APK 内的 .so。
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          echo "===== APK 体积 / ABI 清单 ====="
+          ls -lh "$APK"
+          ABIS="$(unzip -Z1 "$APK" | grep '^lib/[^/]*/' | cut -d/ -f2 | sort -u | tr '\n' ' ' || true)"
+          echo "打包 ABI: ${ABIS:-<无 .so>}"
+          echo "ABI 数量: $(unzip -Z1 "$APK" | grep '^lib/[^/]*/' | cut -d/ -f2 | sort -u | wc -l || true)"
+          echo "各 ABI .so 数量:"
+          (unzip -Z1 "$APK" | grep '^lib/[^/]*/' || true) | cut -d/ -f2 | sort | uniq -c
+          if [ "$(unzip -Z1 "$APK" | grep '^lib/[^/]*/' | cut -d/ -f2 | sort -u | grep -vc '^arm64-v8a$' || true)" -gt 0 ]; then
+            echo "::error::APK 仍含非 arm64-v8a 的 .so，target-platform 未生效"
+            exit 1
+          fi
+          # 体积硬阈值：单 ABI full ffmpeg 约 85~100MB，超过 130MB 说明又打胖了
+          SIZE_MB=$(( $(stat -c%s "$APK") / 1024 / 1024 ))
+          echo "APK 体积: ${SIZE_MB} MB"
+          if [ "$SIZE_MB" -gt 130 ]; then
+            echo "::warning::APK 仍为 ${SIZE_MB} MB（预期 ~90MB），请检查 ffmpeg 变体"
+          fi
 
       - name: 校验 Release 签名
         run: |

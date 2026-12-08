@@ -1510,6 +1510,33 @@ def check_ui_and_download_fixes():
             if k not in st31:
                 add("E", f"app_state.dart 缺 {k}")
     info.append("第三十一轮：ABI 瘦身/纯法阵后台加载/cookie/整合下载ZIP/直链/公告/真实转译 检查完成")
+    # ---- 第三十二轮：ABI 瘦身真正生效（Flutter 覆盖 abiFilters） ----
+    wf32 = []
+    for rel in (".github/workflows/build-flutter-apk.yml",
+                "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml",
+                ".github/workflows/build-both.yml"):
+        txt = _read(F(rel))
+        if txt and "flutter build apk" in txt:
+            wf32.append((rel, txt))
+    # Kotlin 单仓根里没有 Flutter 工程，不应误报；只有确实是 Flutter
+    # 工程（或双目录根含 YETVPlusFlutter/）才要求工作流存在。
+    flutter_root = _read(F("pubspec.yaml", "YETVPlusFlutter/pubspec.yaml"))
+    if not wf32 and flutter_root:
+        add("E", "找不到 Flutter 构建工作流")
+    for rel, txt in wf32:
+        if "--target-platform android-arm64" not in txt:
+            add("E", f"{rel} 缺 --target-platform android-arm64"
+                     "（Flutter 插件会覆盖 gradle 的 abiFilters，APK 仍三 ABI 全打）")
+        for k in ("===== APK 体积 / ABI 清单 =====",
+                  "grep -vc '^arm64-v8a$'", "SIZE_MB",
+                  "::error::APK 仍含非 arm64-v8a"):
+            if k not in txt:
+                add("E", f"{rel} 缺 ABI 自证校验：{k}")
+    bg32 = _read(F("android/app/build.gradle.kts",
+                   "YETVPlusFlutter/android/app/build.gradle.kts"))
+    if bg32 and "覆盖（是赋值不是追加）" not in bg32:
+        add("E", "build.gradle.kts 未说明 abiFilters 会被 Flutter 覆盖")
+    info.append("第三十二轮：单 ABI target-platform / APK 内 ABI 自证校验 检查完成")
 
 
 check_liquid_glass()
