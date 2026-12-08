@@ -85,6 +85,47 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## BUILD FAILED：abiFilters 与 splits.abi 冲突（2026-12-08 · 第三十四轮）
+
+### 日志
+
+```
+FAILURE: Build failed with an exception.
+* Where: Build file '.../android/build.gradle.kts' line: 12
+* What went wrong:
+A problem occurred configuring project ':app'.
+> Conflicting configuration : 'arm64-v8a' in ndk abiFilters
+  cannot be present when splits abi filters are set : arm64-v8a
+BUILD FAILED in 1m 54s
+```
+
+`Where` 指向根 `android/build.gradle.kts:12` 是因为该文件里有
+`subprojects { project.evaluationDependsOn(":app") }`，配置阶段提前触发了
+`:app` 的评估；**冲突源在 `app/build.gradle.kts` 的
+`ndk { abiFilters += listOf("arm64-v8a") }`**。
+
+### 原因
+
+`flutter build apk --split-per-abi` 让 Flutter 插件启用了
+`android.splits.abi`（`enable=true; reset(); include(arm64);`），
+而 AGP 规定：**`splits.abi` 与 `defaultConfig.ndk.abiFilters` 不能同时
+声明同一个 ABI**。第三十三轮为了「非 Flutter 路径兜底」保留了后者，
+结果配置阶段直接失败，连 Gradle task 都没真正跑起来。
+
+### 修复
+
+删掉 `app/build.gradle.kts` 里的 `ndk { abiFilters ... }` 整块，ABI 完全
+交给 `--split-per-abi`。这个兜底本来就不需要：CI 里 YETVPlusFlutter 工程
+只经 `flutter build apk` 构建，双目录工作流的 Kotlin job 用的是 moontv
+工程，互不相关。
+
+最终保险仍是构建后的 ABI 自证：解包 APK 查 `lib/`，出现非 arm64 的
+`.so` 直接 `::error::` + `exit 1`，不会静默发出 200MB 胖包。
+
+自检加了硬规则：注释以外的代码里出现 `abiFilters` 直接报错，防止改回去。
+
+---
+
 ## 为什么 201.6MB 仍是三套 ABI（2026-12-08 · 第三十三轮）
 
 ### 日志铁证

@@ -19,18 +19,21 @@ android {
         targetSdk = 36
         versionCode = 3
         versionName = "1.0.2"
-        // 【第三十一~三十三轮 · 方案 A】只保留 arm64-v8a。
-        // 实测结论（CI 日志 201.6MB / 3 套 ABI）：
-        //   * 这条会被 Flutter Gradle 插件按 --target-platform 覆盖（赋值不是追加）
-        //   * 而 --target-platform 只过滤 **Flutter 自身**的引擎/AOT .so，
-        //     第三方 AAR（ffmpeg-kit）自带的三套 .so 仍全部进包
-        //   * 真正对所有 merged jniLibs 生效的是工作流里的
-        //     `flutter build apk --target-platform android-arm64 --split-per-abi`
-        //     —— AGP 在打包阶段按 ABI 切分，产物 app-arm64-v8a-release.apk
-        // 这里保留作为非 Flutter 构建路径（直接 ./gradlew assembleRelease）
-        // 的兜底；启用 splits 时 AGP 会忽略它，最多一条无害 warning。
-        // CI 会解包 APK 校验 lib/ 下只有 arm64-v8a。
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // 【第三十四轮】这里**不能写** ndk.abiFilters。
+        // 实测（第三十一~三十三轮）：
+        //   * --target-platform 只减 Flutter 自身产物，第三方 AAR
+        //     （ffmpeg-kit）的三套 .so 仍全进包 → 201.6MB
+        //   * --split-per-abi 才让 AGP 在打包阶段按 ABI 切分所有 merged
+        //     jniLibs，产物 app-arm64-v8a-release.apk
+        //   * 但 AGP 明确禁止 ndk.abiFilters 与 splits.abi 同时声明同一
+        //     个 ABI："Conflicting configuration : 'arm64-v8a' in ndk
+        //     abiFilters cannot be present when splits abi filters are set"
+        //     → 配置阶段直接 BUILD FAILED（第三十四轮日志实测）
+        // 所以 ABI 完全交给工作流里的 --split-per-abi，这里一行都不写。
+        // 最终保险是 CI 构建后解包 APK 查 lib/：出现非 arm64 直接 exit 1，
+        // 不会静默发胖包。非 Flutter 构建路径若需单 ABI，请同样用
+        // `flutter build apk --split-per-abi` 或自行在外部加 splits（勿加
+        // abiFilters）。
     }
 
     // 签名库随仓库提交，保证与原生版签名一致、可覆盖升级

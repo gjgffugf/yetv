@@ -1433,8 +1433,11 @@ def check_ui_and_download_fixes():
             add("E", "圆环没有挂到全局 builder")
     bg31 = _read(F("android/app/build.gradle.kts",
                    "YETVPlusFlutter/android/app/build.gradle.kts"))
-    if bg31 and 'abiFilters += listOf("arm64-v8a")' not in bg31:
-        add("E", "build.gradle.kts 未做 ABI 瘦身（APK 仍会 230MB）")
+    # 【第三十四轮】ABI 瘦身改由工作流 --split-per-abi 负责（第三十三轮
+    # 规则已校验），gradle 里**不能**再写 ndk.abiFilters，否则与
+    # splits.abi 冲突导致 BUILD FAILED。这里只要求注释说明去向。
+    if bg31 and "--split-per-abi" not in bg31:
+        add("E", "build.gradle.kts 未说明 ABI 由 --split-per-abi 负责")
     rb31 = _read(F("rust_builder/build_android.sh",
                    "YETVPlusFlutter/rust_builder/build_android.sh"))
     if rb31 and "TARGETS=(arm64-v8a)" not in rb31:
@@ -1545,6 +1548,20 @@ def check_ui_and_download_fixes():
     if bg32 and "第三方 AAR" not in bg32:
         add("E", "build.gradle.kts 未说明 target-platform 管不到第三方 AAR")
     info.append("第三十三轮：--split-per-abi / split 产物路径 / APK 内 ABI 自证 检查完成")
+    # ---- 第三十四轮：abiFilters 与 splits.abi 互斥 ----
+    bg34 = _read(F("android/app/build.gradle.kts",
+                   "YETVPlusFlutter/android/app/build.gradle.kts"))
+    if bg34:
+        # 去掉注释行后再查，避免注释里提到这个词被误判
+        code34 = "\n".join(
+            ln for ln in bg34.splitlines()
+            if not ln.lstrip().startswith("//") and not ln.lstrip().startswith("*"))
+        if "abiFilters" in code34:
+            add("E", "app/build.gradle.kts 仍写 ndk.abiFilters"
+                     "（与 --split-per-abi 的 splits.abi 冲突，AGP 配置阶段直接失败）")
+        if "Conflicting configuration" not in bg34:
+            add("E", "build.gradle.kts 未记录 AGP 冲突原因，易被改回去")
+    info.append("第三十四轮：移除与 splits.abi 冲突的 ndk.abiFilters 检查完成")
 
 
 check_liquid_glass()
