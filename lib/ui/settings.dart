@@ -253,8 +253,9 @@ class _SettingsPageState extends State<SettingsPage> {
                             color: _settingsTab == 0
                                 ? st.brand.withOpacity(0.24)
                                 : null,
+                            centerContent: true,
                             onTap: () => setState(() => _settingsTab = 0),
-                            child: const Center(child: Text('App 设置')),
+                            child: const Text('App 设置'),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -265,8 +266,9 @@ class _SettingsPageState extends State<SettingsPage> {
                             color: _settingsTab == 1
                                 ? st.brand.withOpacity(0.24)
                                 : null,
+                            centerContent: true,
                             onTap: () => setState(() => _settingsTab = 1),
-                            child: const Center(child: Text('网页设置')),
+                            child: const Text('网页设置'),
                           ),
                         ),
                       ],
@@ -393,6 +395,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             return GlassCard(
                               radius: 16,
                               blur: 0,
+                              centerContent: true,
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 12, vertical: 7),
                               color: on ? st.brand.withOpacity(0.26) : null,
@@ -438,41 +441,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
                       const SizedBox(height: kGap),
 
-                      // 下载设置：【第三十一轮】普通下载固定 1 线程（无开关），
-                      // 原滑块位置改成「整合下载并发数」，默认 2。
-                      _card(c, '下载', [
-                        Row(
-                          children: [
-                            Text('整合下载并发数',
-                                style: TextStyle(
-                                    color: c.textSecondary, fontSize: 12)),
-                            const Spacer(),
-                            GlassCard(
-                              radius: 8,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              child: Text('${st.bundleConcurrency} 并发',
-                                  style: TextStyle(
-                                      color: st.brand, fontSize: 12)),
-                            ),
-                          ],
-                        ),
-                        GlassSlider(
-                          value: st.bundleConcurrency.toDouble(),
-                          min: 1,
-                          max: 8,
-                          divisions: 7,
-                          label: '${st.bundleConcurrency}',
-                          activeColor: st.brand,
-                          onChanged: (v) => st.setBundleConcurrency(v.round()),
-                        ),
-                        Text('普通下载固定 1 线程；整合下载把多集合并为一个 ZIP 任务，'
-                            '默认同时下 2 集。失败自动重试 3 次，支持后台下载与通知栏实时网速。',
-                            style: TextStyle(
-                                color: c.textSecondary, fontSize: 10)),
-                      ]),
-
-                      const SizedBox(height: kGap),
 
                       // 海报右上装饰：评分角标三款（对齐 MoonTVPlus RATE_BADGE_STYLE）
                       _card(c, '海报角标', [

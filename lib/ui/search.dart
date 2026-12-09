@@ -99,7 +99,12 @@ class _SearchPageState extends State<SearchPage> {
     final st = context.watch<AppState>();
     final c = AppColors(st.darkMode);
     final showHistory = st.submitted.isEmpty && !_loading;
-    return Column(
+    // 【第三十五轮】搜索页字体统一放大 1.5 倍，只作用于本页子树。
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(1.5),
+      ),
+      child: Column(
       children: [
         // 搜索框
         Padding(
@@ -150,6 +155,7 @@ class _SearchPageState extends State<SearchPage> {
                     itemBuilder: (_, i) => GlassCard(
                       radius: 16,
                       blur: 0,
+                      centerContent: true,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 7),
                       onTap: () {
@@ -252,6 +258,7 @@ class _SearchPageState extends State<SearchPage> {
                         ),
         ),
       ],
+      ),
     );
   }
 }

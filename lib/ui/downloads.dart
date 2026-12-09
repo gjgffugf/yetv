@@ -84,8 +84,17 @@ class DownloadsPage extends StatelessWidget {
     final dl = context.watch<DownloadService>();
     final c = AppColors(st.darkMode);
 
+    // 【第三十五轮】下载页字体统一放大 1.5 倍（MediaQuery textScaler
+    // 只作用于本页子树，不影响 Dock / 播放器 / 设置）。
+    Widget buildInner(Widget inner) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(1.5),
+          ),
+          child: inner,
+        );
+
     if (dl.tasks.isEmpty) {
-      return Center(
+      return buildInner(Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -94,14 +103,14 @@ class DownloadsPage extends StatelessWidget {
             Text('还没有下载任务',
                 style: TextStyle(color: c.textSecondary, fontSize: 13)),
             const SizedBox(height: 6),
-            Text('在播放页点「下载剧集」即可添加',
+            Text('在播放页点「下载视频」即可添加',
                 style: TextStyle(color: c.textSecondary, fontSize: 11)),
           ],
         ),
-      );
+      ));
     }
 
-    return ListView.separated(
+    return buildInner(ListView.separated(
       padding: EdgeInsets.fromLTRB(14, 10, 14, 20 + dockBottomInset(context)),
       itemCount: dl.tasks.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -193,12 +202,10 @@ class DownloadsPage extends StatelessWidget {
                                         child: ClipRRect(
                                           borderRadius:
                                               BorderRadius.circular(2),
-                                          child: LinearProgressIndicator(
+                                          child: _SmoothProgress(
                                             value: (bc.percent.clamp(0, 100)) /
                                                 100,
                                             minHeight: 3,
-                                            backgroundColor:
-                                                Colors.white.withOpacity(0.16),
                                             color: bc.failed
                                                 ? Colors.redAccent
                                                 : (bc.done
@@ -226,10 +233,9 @@ class DownloadsPage extends StatelessWidget {
 
                       ClipRRect(
                         borderRadius: BorderRadius.circular(2),
-                        child: LinearProgressIndicator(
-                          // 【第三十一轮】转译从 0% 起就是确定值：旧版
-                          // convertPercent=0 走 null 不确定态，界面一直转圈
-                          // 然后直接跳「转译成功」，中间看不到任何百分比。
+                        // 【第三十五轮】下载/转译/压缩进度全部平滑过渡，
+                        // 不再一格一格跳；Tween 只驱动 value，不重建整卡。
+                        child: _SmoothProgress(
                           value: (t.status == DownloadStatus.converting
                                       ? t.convertPercent
                                       : (t.status == DownloadStatus.zipping
@@ -241,7 +247,6 @@ class DownloadsPage extends StatelessWidget {
                                   t.status == DownloadStatus.zipping)
                               ? 6
                               : 4,
-                          backgroundColor: Colors.white.withOpacity(0.18),
                           color: t.status == DownloadStatus.converting
                               ? Colors.lightBlueAccent
                               : (t.status == DownloadStatus.zipping
@@ -348,13 +353,13 @@ class DownloadsPage extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.end,
                         children: [
-                          if (!t.isBundle &&
-                              t.status == DownloadStatus.running)
+                          if (t.status == DownloadStatus.running ||
+                              t.status == DownloadStatus.converting ||
+                              t.status == DownloadStatus.zipping)
                             _miniBtn(Icons.pause, '暂停', () => dl.pause(t.id)),
-                          if (!t.isBundle &&
-                              (t.status == DownloadStatus.paused ||
-                                  t.status == DownloadStatus.failed ||
-                                  t.status == DownloadStatus.queued))
+                          if (t.status == DownloadStatus.paused ||
+                              t.status == DownloadStatus.failed ||
+                              t.status == DownloadStatus.queued)
                             _miniBtn(Icons.play_arrow, '继续', () => dl.resume(t.id)),
                           if (t.isBundle && t.status == DownloadStatus.completed)
                             Padding(
@@ -407,7 +412,7 @@ class DownloadsPage extends StatelessWidget {
           ),
         );
       },
-    );
+    ));
   }
 
   Widget _miniBtn(IconData icon, String label, VoidCallback onTap) => Padding(
@@ -429,4 +434,36 @@ class DownloadsPage extends StatelessWidget {
           ),
         ),
       );
+}
+
+
+/// 【第三十五轮】平滑进度条：value 变化用 360ms 缓动过渡，下载/转译/
+/// 压缩/整合子进度共用，避免百分比一格一格硬跳。
+class _SmoothProgress extends StatelessWidget {
+  const _SmoothProgress({
+    required this.value,
+    required this.color,
+    this.minHeight = 4,
+  });
+
+  final double value;
+  final Color color;
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    // TweenAnimationBuilder 在 end 变化时会从「当前动画值」过渡到新 end，
+    // begin 只在首次初始化生效；固定 0 保证百分比变化时连续平滑。
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: value.clamp(0.0, 1.0)),
+      duration: const Duration(milliseconds: 360),
+      curve: Curves.easeOutCubic,
+      builder: (_, double v, __) => LinearProgressIndicator(
+        value: v,
+        minHeight: minHeight,
+        backgroundColor: Colors.white.withOpacity(0.18),
+        color: color,
+      ),
+    );
+  }
 }

@@ -26,6 +26,17 @@ class BundleChild {
   String message;
   bool done;
   bool failed;
+  /// 该集下载/转译完成后的成品路径：整合下载暂停后继续、或重启恢复时
+  /// 直接复用，不重复下载。
+  String filePath;
+  /// 【第三十五轮】每集原始元数据：暂停→继续 / 重启恢复时据此重建
+  /// NewDownload，不再依赖内存里的 items 列表。
+  final String url;
+  final int episodeIndex;
+  final String videoKey;
+  final String title;
+  final String poster;
+  final String source;
   BundleChild({
     required this.episodeName,
     this.percent = 0,
@@ -33,6 +44,13 @@ class BundleChild {
     this.message = '',
     this.done = false,
     this.failed = false,
+    this.filePath = '',
+    this.url = '',
+    this.episodeIndex = 0,
+    this.videoKey = '',
+    this.title = '',
+    this.poster = '',
+    this.source = '',
   });
   Map<String, dynamic> toJson() => {
         'episodeName': episodeName,
@@ -40,6 +58,13 @@ class BundleChild {
         'message': message,
         'done': done,
         'failed': failed,
+        'filePath': filePath,
+        'url': url,
+        'episodeIndex': episodeIndex,
+        'videoKey': videoKey,
+        'title': title,
+        'poster': poster,
+        'source': source,
       };
   factory BundleChild.fromJson(Map<String, dynamic> m) => BundleChild(
         episodeName: m['episodeName'] ?? '',
@@ -47,6 +72,22 @@ class BundleChild {
         message: m['message'] ?? '',
         done: m['done'] ?? false,
         failed: m['failed'] ?? false,
+        filePath: m['filePath'] ?? '',
+        url: m['url'] ?? '',
+        episodeIndex: m['episodeIndex'] ?? 0,
+        videoKey: m['videoKey'] ?? '',
+        title: m['title'] ?? '',
+        poster: m['poster'] ?? '',
+        source: m['source'] ?? '',
+      );
+  NewDownload toNewDownload() => NewDownload(
+        videoKey: videoKey,
+        title: title,
+        poster: poster,
+        source: source,
+        episodeIndex: episodeIndex,
+        episodeName: episodeName,
+        url: url,
       );
 }
 
@@ -230,6 +271,8 @@ class DownloadService extends ChangeNotifier {
   final List<DownloadTask> tasks = [];
   final Map<String, CancelToken> _tokens = {};
   bool _pumping = false;
+  /// 正在执行中的整合下载任务 id，防止 resume/重复触发启动多个 _runBundle。
+  final Set<String> _activeBundles = <String>{};
   Directory? _dir;
 
   late final Dio _dio;
@@ -253,11 +296,9 @@ class DownloadService extends ChangeNotifier {
   /// 多集并发只用于「整合下载」，由 bundleConcurrency 单独控制。
   Future<int> _threads() async => 1;
 
-  /// 整合下载并发数（默认 2，设置页可调 1~8）。
-  Future<int> _bundleConcurrency() async {
-    final sp = await SharedPreferences.getInstance();
-    return ((sp.getInt('bundle_concurrency') ?? 2)).clamp(1, 8);
-  }
+  /// 【第三十五轮】整合下载固定单线程（用户要求：默认单线程、
+  /// 设置中移除并发设置）。保留方法名以免牵动 _runBundle。
+  Future<int> _bundleConcurrency() async => 1;
 
   Future<Directory> get dir async {
     if (_dir != null) return _dir!;
@@ -280,9 +321,11 @@ class DownloadService extends ChangeNotifier {
                 t.status == DownloadStatus.queued ||
                 t.status == DownloadStatus.converting ||
                 t.status == DownloadStatus.zipping)) {
-          t.status = DownloadStatus.failed;
+          // 【第三十五轮】元数据已持久化，重启后标记暂停，点「继续」即可
+          // 从已完成集续跑并重新打包，不再强制重创建任务。
+          t.status = DownloadStatus.paused;
           t.speedBps = 0;
-          t.message = '整合下载已中断，请重新创建任务';
+          t.message = '已暂停（重启恢复）· 点继续续跑';
         } else if (t.status == DownloadStatus.running || t.status == DownloadStatus.queued) {
           t.status = DownloadStatus.paused;
           t.speedBps = 0;
@@ -310,40 +353,53 @@ class DownloadService extends ChangeNotifier {
     _pushForeground();
   }
 
-  /// 通知刷新单独节流（800ms），内容含实时进度与实时网速。
+  /// 通知刷新单独节流（800ms）。【第三十五轮】通知也显示所有任务的
+  /// 总进度（与右下角圆环同口径），不再是「某一个下载任务」的进度。
   void _pushForeground() {
     final int now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastNotiPush < 800) return;
     _lastNotiPush = now;
-    DownloadTask? cur;
-    bool active = false;
+    final active = <DownloadTask>[];
+    int totalSpeed = 0;
     for (final DownloadTask t in tasks) {
       if (t.status == DownloadStatus.running ||
           t.status == DownloadStatus.converting ||
           t.status == DownloadStatus.zipping ||
-          t.status == DownloadStatus.queued) {
-        active = true;
-        if (cur == null &&
-            (t.status == DownloadStatus.running ||
-                t.status == DownloadStatus.converting)) {
-          cur = t;
-        }
+          t.status == DownloadStatus.queued ||
+          t.status == DownloadStatus.paused) {
+        active.add(t);
+        totalSpeed += t.speedBps;
       }
     }
-    final bool converting = cur?.status == DownloadStatus.converting;
-    final int p = cur == null
-        ? 100
-        : (converting ? cur!.convertPercent : cur!.percent);
-    final String speed = cur == null
-        ? ''
-        : (converting
-            ? '转译 $p%'
-            : (cur!.speedBps > 0 ? formatSpeed(cur!.speedBps) : ''));
+    // 没有任何活跃任务：全部完成 → 100%；空列表 → 不刷 ongoing 通知
+    final bool allDone = active.isEmpty &&
+        tasks.isNotEmpty &&
+        tasks.every((t) => t.status == DownloadStatus.completed);
+    double sum = 0;
+    int convertingCount = 0;
+    for (final t in active) {
+      final int v = (t.status == DownloadStatus.converting)
+          ? t.convertPercent
+          : (t.status == DownloadStatus.zipping ? t.zipPercent : t.percent);
+      sum += (v > 0 ? v : 0) / 100.0;
+      if (t.status == DownloadStatus.converting ||
+          t.status == DownloadStatus.zipping) convertingCount++;
+    }
+    final int p = active.isEmpty
+        ? (allDone ? 100 : 0)
+        : ((sum / active.length) * 100).round().clamp(0, 100);
+    final String speed = totalSpeed > 0
+        ? formatSpeed(totalSpeed)
+        : (convertingCount > 0 && active.isNotEmpty
+            ? '处理中 $convertingCount 项'
+            : '');
     DownloadForeground.update(
-      title: cur == null ? 'YETV PLUS 下载' : cur!.title,
-      percent: p < 0 ? 0 : p,
+      title: active.length > 1
+          ? 'YETV PLUS · ${active.length} 个任务'
+          : (active.length == 1 ? active.first.title : 'YETV PLUS 下载'),
+      percent: p,
       speed: speed,
-      active: active,
+      active: active.isNotEmpty,
     );
   }
 
@@ -402,14 +458,24 @@ class DownloadService extends ChangeNotifier {
       status: DownloadStatus.running,
       isBundle: true,
       bundleChildren: use
-          .map((n) => BundleChild(episodeName: n.episodeName))
+          .map((n) => BundleChild(
+                episodeName: n.episodeName,
+                // 存下 url/元信息：暂停→继续、重启恢复时从这里重建子任务
+                // （不依赖内存里的 items，也不依赖外部传参）。
+                url: n.url,
+                episodeIndex: n.episodeIndex,
+                videoKey: n.videoKey,
+                title: n.title,
+                poster: n.poster,
+                source: n.source,
+              ))
           .toList(),
       message: '正在整合下载…',
     );
     tasks.insert(0, t);
     _persist();
     _notify();
-    unawaited(_runBundle(t, use));
+    unawaited(_runBundle(t));
     return use.length;
   }
 
@@ -431,137 +497,184 @@ class DownloadService extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> _runBundle(DownloadTask t, List<NewDownload> items) async {
-    await DownloadForeground.requestPermission();
-    await DownloadForeground.start();
-    final int conc = (await _bundleConcurrency())
-        .clamp(1, math.max(1, items.length));
-    final files = List<String?>.filled(items.length, null);
-    int next = 0;
-    final timers = <Timer>[];
-
-    Future<void> worker() async {
-      while (true) {
-        final int i = next++;
-        if (i >= items.length || !tasks.contains(t)) break;
-        final n = items[i];
-        final child = DownloadTask(
-          id: '${t.id}_c$i',
-          videoKey: n.videoKey,
-          title: n.title,
-          poster: n.poster,
-          source: n.source,
-          episodeIndex: n.episodeIndex,
-          episodeName: n.episodeName,
-          url: n.url,
-          status: DownloadStatus.queued,
-          message: '等待中',
-        );
-        // 子任务不在 tasks 里，它的 _notify() 不会刷新下载页；
-        // 这里用轻量定时器把实时进度/网速同步到主任务的子进度条。
-        final tm = Timer.periodic(const Duration(milliseconds: 300), (_) {
-          if (!tasks.contains(t)) return;
-          final c = t.bundleChildren[i];
-          c.percent = child.status == DownloadStatus.completed
-              ? 100
-              : child.percent.clamp(0, 100);
-          c.speedBps = child.speedBps;
-          c.message = child.message;
-          _syncBundle(t);
-        });
-        timers.add(tm);
-        try {
-          await _run(child);
-        } catch (_) {}
-        tm.cancel();
-        final c = t.bundleChildren[i];
-        c.done = child.status == DownloadStatus.completed;
-        c.failed = child.status == DownloadStatus.failed;
-        c.percent = c.done ? 100 : c.percent;
-        c.speedBps = 0;
-        c.message = child.message;
-        final p = child.outputPath.isNotEmpty ? child.outputPath : child.filePath;
-        files[i] = (p.isNotEmpty && File(p).existsSync()) ? p : null;
-        _syncBundle(t);
-      }
-    }
-
-    final workers = List<Future<void>>.generate(conc, (_) => worker());
-    await Future.wait(workers);
-    for (final tm in timers) {
-      tm.cancel();
-    }
-    if (!tasks.contains(t)) return; // 已被取消
-
-    final entries = <ZipEntry>[];
-    for (var i = 0; i < files.length; i++) {
-      final p = files[i];
-      if (p == null) continue;
-      entries.add(ZipEntry(path: p, name: '${items[i].episodeName}.mp4'));
-    }
-    if (entries.isEmpty) {
-      t.status = DownloadStatus.failed;
-      t.message = '整合下载失败：没有可用的视频文件';
-      await _persist();
-      _notify();
-      return;
-    }
-
-    t.status = DownloadStatus.zipping;
-    t.percent = 0;
-    t.zipPercent = 0;
-    t.zipMessage = '正在压缩… 0%';
-    t.message = t.zipMessage;
-    await _persist();
-    _notify();
-
+  /// 【第三十五轮】整合下载支持「暂停 / 继续」：
+  ///  * 每集的 url/元数据存在 bundleChildren 里，续跑从这里重建 NewDownload；
+  ///  * 已经下载完成且文件仍在的集直接复用 filePath，跳过不重复下；
+  ///  * 单线程串行（_bundleConcurrency 固定 1），worker 每取一集前检查
+  ///    主任务是否被暂停，暂停即退出，不进入压缩阶段；
+  ///  * resume 重新调用本方法，把 done 的集.collect 起来一起打包。
+  Future<void> _runBundle(DownloadTask t) async {
+    if (_activeBundles.contains(t.id)) return; // 已在跑，避免重复
+    _activeBundles.add(t.id);
     try {
-      final dlDir = await FFmpegBridge.downloadDir();
-      final outPath = '$dlDir/${ZipWriter.safeName(t.title)}';
-      await ZipWriter.writeStore(
-        outPath: outPath,
-        entries: entries,
-        onProgress: (p) {
-          if (!tasks.contains(t)) return;
-          t.zipPercent = p;
-          t.percent = p;
-          t.zipMessage = '正在压缩… $p%';
-          t.message = t.zipMessage;
-          _notify();
-        },
-      );
-      t.zipPath = outPath;
-      t.outputPath = outPath;
-      t.zipPercent = 100;
-      t.zipMessage = '压缩完成';
-      t.percent = 100;
-      t.status = DownloadStatus.completed;
-      t.message = '已打包 ${entries.length} 集 → ${t.title}';
-    } catch (e) {
-      t.status = DownloadStatus.failed;
-      t.zipMessage = '压缩失败：$e';
+      await DownloadForeground.requestPermission();
+      await DownloadForeground.start();
+
+      // 从持久化的子元数据重建；跳过已完成且成品还在的集。
+      final kids = t.bundleChildren;
+      final items = kids.map((c) => c.toNewDownload()).toList();
+      if (items.isEmpty) return;
+
+      final files = List<String?>.filled(items.length, null);
+      for (var i = 0; i < kids.length; i++) {
+        final c = kids[i];
+        if (c.done && c.filePath.isNotEmpty && File(c.filePath).existsSync()) {
+          files[i] = c.filePath;
+          c.percent = 100;
+          c.speedBps = 0;
+        }
+      }
+      int next = 0;
+      final timers = <Timer>[];
+
+      Future<void> worker() async {
+        while (true) {
+          if (!tasks.contains(t) || t.status == DownloadStatus.paused) break;
+          final int i = next++;
+          if (i >= items.length) break;
+          if (files[i] != null) continue; // 已完成，跳过
+          final n = items[i];
+          final child = DownloadTask(
+            id: '${t.id}_c$i',
+            videoKey: n.videoKey,
+            title: n.title,
+            poster: n.poster,
+            source: n.source,
+            episodeIndex: n.episodeIndex,
+            episodeName: n.episodeName,
+            url: n.url,
+            status: DownloadStatus.queued,
+            message: '等待中',
+          );
+          final tm = Timer.periodic(const Duration(milliseconds: 300), (_) {
+            if (!tasks.contains(t)) return;
+            final c = t.bundleChildren[i];
+            c.percent = child.status == DownloadStatus.completed
+                ? 100
+                : child.percent.clamp(0, 100);
+            c.speedBps = child.speedBps;
+            c.message = child.message;
+            _syncBundle(t);
+          });
+          timers.add(tm);
+          try {
+            await _run(child);
+          } catch (_) {}
+          tm.cancel();
+          final c = t.bundleChildren[i];
+          c.done = child.status == DownloadStatus.completed;
+          c.failed = child.status == DownloadStatus.failed;
+          c.percent = c.done ? 100 : c.percent;
+          c.speedBps = 0;
+          c.message = child.message;
+          final p = child.outputPath.isNotEmpty ? child.outputPath : child.filePath;
+          files[i] = (p.isNotEmpty && File(p).existsSync()) ? p : null;
+          c.filePath = files[i] ?? '';
+          await _persist();
+          _syncBundle(t);
+        }
+      }
+
+      final int conc = (await _bundleConcurrency())
+          .clamp(1, math.max(1, items.length));
+      await Future.wait(List<Future<void>>.generate(conc, (_) => worker()));
+      for (final tm in timers) {
+        tm.cancel();
+      }
+      // 暂停 / 取消：停在这里，等 resume 再跑，不进入压缩。
+      if (!tasks.contains(t) || t.status == DownloadStatus.paused) {
+        await _persist();
+        return;
+      }
+
+      final entries = <ZipEntry>[];
+      for (var i = 0; i < files.length; i++) {
+        final p = files[i];
+        if (p == null) continue;
+        entries.add(ZipEntry(path: p, name: '${items[i].episodeName}.mp4'));
+      }
+      if (entries.isEmpty) {
+        t.status = DownloadStatus.failed;
+        t.message = '整合下载失败：没有可用的视频文件';
+        await _persist();
+        _notify();
+        return;
+      }
+
+      t.status = DownloadStatus.zipping;
+      t.percent = 0;
+      t.zipPercent = 0;
+      t.zipMessage = '正在压缩… 0%';
       t.message = t.zipMessage;
-    } finally {
       await _persist();
       _notify();
-      await DownloadForeground.update(
-        title: '整合下载完成',
-        percent: 100,
-        speed: '',
-        active: false,
-      );
+
+      try {
+        final dlDir = await FFmpegBridge.downloadDir();
+        final outPath = '$dlDir/${ZipWriter.safeName(t.title)}';
+        await ZipWriter.writeStore(
+          outPath: outPath,
+          entries: entries,
+          onProgress: (p) {
+            if (!tasks.contains(t)) return;
+            t.zipPercent = p;
+            t.percent = p;
+            t.zipMessage = '正在压缩… $p%';
+            t.message = t.zipMessage;
+            _notify();
+          },
+        );
+        t.zipPath = outPath;
+        t.outputPath = outPath;
+        t.zipPercent = 100;
+        t.zipMessage = '压缩完成';
+        t.percent = 100;
+        t.status = DownloadStatus.completed;
+        t.message = '已打包 ${entries.length} 集 → ${t.title}';
+      } catch (e) {
+        t.status = DownloadStatus.failed;
+        t.zipMessage = '压缩失败：$e';
+        t.message = t.zipMessage;
+      } finally {
+        await _persist();
+        _notify();
+        await DownloadForeground.update(
+          title: '整合下载完成',
+          percent: 100,
+          speed: '',
+          active: false,
+        );
+      }
+    } finally {
+      _activeBundles.remove(t.id);
     }
   }
 
   void pause(String id) {
     final t = _byId(id);
     if (t == null) return;
+    // 整合下载：取消所有 `${id}_cN` 子任务 token，正在跑的 _run 会中断，
+    // _runBundle 的 worker 检测到主任务 paused 即退出，不进入压缩。
+    if (t.isBundle) {
+      for (final k in _tokens.keys.toList()) {
+        if (k.startsWith('${id}_c')) {
+          _tokens[k]?.cancel('paused');
+          _tokens.remove(k);
+        }
+      }
+    }
     _tokens[id]?.cancel('paused');
     _tokens.remove(id);
     if (t.status != DownloadStatus.completed) {
       t.status = DownloadStatus.paused;
       t.speedBps = 0;
       t.message = '已暂停';
+      // 未完成的集不算失败：暂停只是中断，继续时会断点续传。
+      if (t.isBundle) {
+        for (final c in t.bundleChildren) {
+          if (!c.done) c.failed = false;
+        }
+      }
       _persist();
       _notify();
     }
@@ -570,6 +683,14 @@ class DownloadService extends ChangeNotifier {
   void resume(String id) {
     final t = _byId(id);
     if (t == null || t.status == DownloadStatus.completed) return;
+    if (t.isBundle) {
+      t.status = DownloadStatus.running;
+      t.message = '继续整合下载…';
+      _persist();
+      _notify();
+      unawaited(_runBundle(t)); // 从 bundleChildren 续跑，已完成集直接复用
+      return;
+    }
     t.status = DownloadStatus.queued;
     t.message = '等待中';
     _persist();

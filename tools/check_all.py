@@ -1303,15 +1303,16 @@ def check_ui_and_download_fixes():
     if ds28:
         for k in ("M3u8AdFilter.filter(text)", "_withRetry<T>",
                   "const int attempts = 4", "DownloadForeground.start()",
-                  "_pushForeground()", "?? 2", "'convertPercent': convertPercent",
+                  "_pushForeground()", "'convertPercent': convertPercent",
                   "'outputPath': outputPath"):
             if k not in ds28:
                 add("E", f"download_service.dart 缺 {k}")
     pf28 = _read(F("lib/core/prefs.dart",
                    "YETVPlusFlutter/lib/core/prefs.dart"))
     if pf28:
-        if "?? 2" not in pf28:
-            add("E", "下载线程默认值不是 2")
+        # 【第三十五轮】下载线程已固定 1，不再要求旧的 ?? 2 默认值。
+        if "Future<int> get downloadThreads async => 1;" not in pf28:
+            add("E", "普通下载未固定 1 线程")
         if "e.videoKey == r.videoKey && e.title == r.title" not in pf28:
             add("E", "观看记录仍用 OR 过度去重（会只剩一部片）")
         if "list.length > 20" not in pf28:
@@ -1454,10 +1455,12 @@ def check_ui_and_download_fixes():
         add("E", "直链播放页没有直接进播放页")
     se31 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se31:
-        for k in ("网页设置", "App 设置", "AdminPage(", "bundleConcurrency",
-                  "整合下载并发数"):
+        for k in ("网页设置", "App 设置", "AdminPage("):
             if k not in se31:
                 add("E", f"settings.dart 缺 {k}")
+        # 【第三十五轮】并发设置已按需求移除，出现即回归。
+        if "bundleConcurrency" in se31 or "整合下载并发数" in se31:
+            add("E", "设置页仍残留整合下载并发设置（应已移除）")
         if "下载线程数" in se31:
             add("E", "设置页仍有下载线程开关")
         if "st.isManager" not in se31:
@@ -1466,8 +1469,10 @@ def check_ui_and_download_fixes():
     if pf31:
         if "Future<int> get downloadThreads async => 1;" not in pf31:
             add("E", "普通下载默认不是 1 线程")
-        if "'bundle_concurrency') ?? 2" not in pf31:
-            add("E", "整合下载并发默认不是 2")
+        # 【第三十五轮】整合下载固定单线程，设置项已移除；这里只保留
+        # getter 兼容旧存档读取，不再作为可调并发数暴露。
+        if "Future<int> get downloadThreads async => 1;" not in pf31:
+            add("E", "普通下载未固定 1 线程")
     ds31 = _read(F("lib/core/download_service.dart",
                    "YETVPlusFlutter/lib/core/download_service.dart"))
     if ds31:
@@ -1562,6 +1567,82 @@ def check_ui_and_download_fixes():
         if "Conflicting configuration" not in bg34:
             add("E", "build.gradle.kts 未记录 AGP 冲突原因，易被改回去")
     info.append("第三十四轮：移除与 splits.abi 冲突的 ndk.abiFilters 检查完成")
+
+    # ---- 第三十五轮：通知总进度 / 整合可暂停 / 直链 / 记住密码 / 1.5 倍字体 / 公告 ----
+    ds35 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds35:
+        for k in ("Future<int> _bundleConcurrency() async => 1;",
+                  "_activeBundles", "toNewDownload()",
+                  "t.status == DownloadStatus.paused) break;",
+                  "final active = <DownloadTask>[]",
+                  "totalSpeed += t.speedBps", "filePath': filePath"):
+            if k not in ds35:
+                add("E", f"download_service.dart 缺 {k}")
+        if "unawaited(_runBundle(t, use))" in ds35:
+            add("E", "整合任务仍依赖内存 items（暂停后续跑会丢集）")
+    dw35 = _read(F("lib/ui/downloads.dart",
+                   "YETVPlusFlutter/lib/ui/downloads.dart"))
+    if dw35:
+        for k in ("_SmoothProgress", "textScaler: TextScaler.linear(1.5)",
+                  "dl.pause(t.id)", "dl.resume(t.id)"):
+            if k not in dw35:
+                add("E", f"downloads.dart 缺 {k}")
+        if "!t.isBundle &&\n                              t.status == DownloadStatus.running" in dw35:
+            add("E", "整合下载仍不给暂停按钮")
+    for rel35, key35 in [
+        ("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"),
+        ("lib/ui/search.dart", "YETVPlusFlutter/lib/ui/search.dart"),
+    ]:
+        t35 = _read(F(rel35, key35))
+        if t35 and "textScaler: TextScaler.linear(1.5)" not in t35:
+            add("E", f"{rel35} 未放大 1.5 倍字体")
+    dp35 = _read(F("lib/ui/direct_play.dart",
+                   "YETVPlusFlutter/lib/ui/direct_play.dart"))
+    if dp35:
+        for k in ("_nameFromUrl(", "directLink: true",
+                  "OutlineInputBorder(", "视频名称（自动提取，可修改）"):
+            if k not in dp35:
+                add("E", f"direct_play.dart 缺 {k}")
+    pl35 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl35:
+        for k in ("directLink", "下载视频", "GlassCard(",
+                  "_lastBufferedMs", "187500.0"):
+            if k not in pl35:
+                add("E", f"player.dart 缺 {k}")
+        if "1024 * 512" in pl35:
+            add("E", "缓冲速率仍是写死的假 512KB/s")
+    pf35 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf35 and "saveCredentials(" not in pf35:
+        add("E", "记住密码未真正持久化账号密码")
+    lg35 = _read(F("lib/ui/login.dart", "YETVPlusFlutter/lib/ui/login.dart"))
+    if lg35 and "widget.prefs.savedUsername" not in lg35:
+        add("E", "登录页未回填记住的账号密码")
+    gw35 = _read(F("lib/ui/glass/glass_widgets.dart",
+                   "YETVPlusFlutter/lib/ui/glass/glass_widgets.dart"))
+    if gw35:
+        if "alpha: widget.dark ? 0.055 : 0.62" not in gw35:
+            add("E", "浅色模式 blur:0 按钮背景仍未变白")
+        if "centerContent: centerContent" not in gw35:
+            add("E", "GlassCard 未透传 centerContent（按钮文字会偏上）")
+    mn35 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn35:
+        for k in ("_announcementDialogShown", "serverAnn",
+                  "ann.hashCode.toString()", "AppColors(st.darkMode).textPrimary"):
+            if k not in mn35:
+                add("E", f"main.dart 缺 {k}")
+        if "if (h != await prefs.announcementHash)" in mn35:
+            add("E", "公告仍被持久化 hash 阻断（内容不变就永不弹）")
+    ap35 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap35 and "_annFrom(" not in ap35:
+        add("E", "公告解析未做多路径 + raw 兜底")
+    se35 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
+    if se35 and "centerContent: true" not in se35:
+        add("E", "设置页按钮文字未居中")
+    ad35 = _read(F("lib/ui/admin.dart", "YETVPlusFlutter/lib/ui/admin.dart"))
+    if ad35 and "centerContent: true" not in ad35:
+        add("E", "网页设置按钮文字未居中")
+    info.append("第三十五轮：总进度通知/整合暂停/直链/记住密码/1.5倍字体/公告弹窗 检查完成")
 
 
 check_liquid_glass()

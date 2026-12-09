@@ -85,6 +85,94 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 第三十五轮：通知总进度 / 整合可暂停 / 直链 / 记住密码 / 公告（2026-12-09）
+
+### 1. 通知显示总进度，不再是单个任务
+
+`_pushForeground()` 旧版只挑第一个 running/converting 任务，通知栏
+显示的是「某一集」的进度。现在聚合所有 running / queued / converting /
+zipping / paused 任务，按活跃任务数取平均，网速累加后 `formatSpeed`；
+多个任务时标题变成 `YETV PLUS · N 个任务`。与右下角圆环同口径。
+
+### 2. 整合下载为什么不能暂停
+
+旧 `_runBundle(t, use)` 的 `use` 只存在内存里，主任务被 `pause()` 后
+子任务 token 没取消、元数据也没落盘，重启 `restore()` 更是直接判
+`failed`「请重新创建任务」。三层修复：
+
+- `BundleChild` 持久化 `url / episodeIndex / videoKey / title / poster /
+  source / filePath`，`toNewDownload()` 可随时重建子任务
+- `pause()` 取消所有 `${id}_cN` token；worker 每取一集前检查主任务
+  `paused` 就退出，**不进入压缩**
+- `resume()` 对 `isBundle` 直接重跑 `_runBundle(t)`：已完成且文件还在的
+  集直接复用 `filePath` 跳过，其余断点续传
+- `restore()` 不再判 failed，改为 `paused`「点继续续跑」
+- `_activeBundles` 防止重复启动多条流水线
+
+整合下载固定**单线程**（`_bundleConcurrency() => 1`），设置页并发滑块
+整体移除；普通下载本来就是 1 线程。
+
+### 3. 直链播放页
+
+- 两个输入框改成登录页 `_field` 同款：圆润矩形 `radius 12` + filled
+- `_nameFromUrl()` 从链接末段提取视频名、去 `.mp4/.m3u8/...` 后缀、
+  URL 解码，自动填进「视频名称」；用户手动改过后不再覆盖
+- `PlayerPage(directLink: true)`：播放页不显示集数区、不显示下载按钮、
+  副标题改「直链播放 · 本地通道」
+- 普通播放页「下载剧集」→「下载视频」，下载弹窗标题同步改
+
+### 4. 记住密码真的没实现
+
+旧 `_initFields()` 只把「cookie 是否存在」当作 `_remember` 依据，
+`_userCtrl/_pwdCtrl` **恒置空**，也从未保存过账号密码。现在：
+`Prefs.saveCredentials()` 按勾选状态存/清 `saved_username` /
+`saved_password` / `remember_password`；登录成功后写入、取消勾选即清除；
+进登录页时回填。cookie 失效再回登录页不用重输。
+
+### 5. 进度条平滑 / 液态玻璃选集 / 浅色按钮
+
+- 下载、转译、压缩、整合子进度统一换成 `_SmoothProgress`
+  （`TweenAnimationBuilder` 360ms `easeOutCubic`），不再一格一格硬跳
+- 播放页选集原本是普通 `Container` 实色方块，与详情页不同。现在改成
+  整块一个 `GlassCard` 背板 + 轻量格子，与详情页同款
+- 浅色模式 `blur:0` 按钮旧代码把 `pal.top`（0.74 白）强行覆盖成
+  `alpha 0.055`，几乎透明 → 改成浅色 `0.62`，按钮真的变白
+- `GlassCard` 新增 `centerContent`，设置页 / 网页设置 / 首页 / 搜索页 /
+  管理员顶栏的按钮文字不再偏上
+
+### 6. 播放页缓冲速率
+
+旧 `_onTick()` 无论快慢恒写 `1024*512`（512KB/s）或 0。现在按
+`buffered 末端增量 / 真实经过时间` 折算等效字节率（1.5Mbps 码率基准），
+再做 0.6/0.4 指数平滑；缓冲不再增长且未在缓冲时归零。
+
+### 7. 公告弹窗不显示（重点）
+
+三个叠加原因：
+
+1. `adminConfig()` 只认 `Config.SiteConfig.Announcement`，其它版本挂在
+   `Config.Announcement` / 根 `Announcement` 就取不到；且 `get()` 里
+   `jsonDecode` 一失败就被 `catch(_){}` 整段吞掉，返回空公告。
+   → `_annFrom()` 多路径递归 + `raw()` 原始文本正则兜底 +
+   `serverConfig()` 第二来源。
+2. 后台加载在 1.4s 法阵开屏期间就完成，`showAnnouncement()` 通知时
+   `MainShell` 还没挂载；虽有 `pendingAnnouncement` 兜底，但旧版把它和
+   **持久化 hash** 绑在一起：某次启动写了 hash 而弹窗没出现，之后内容
+   不变就永远不弹。→ 改成每次冷启动只要公告非空就排队弹一次，
+   hash 只在弹窗真正展示后才写。
+3. `_onAnnouncement()` 在 listener 回调里先 `clearAnnouncement()`
+   （内部 `notifyListeners`）再 postFrame，容易重入。→ 加
+   `_announcementDialogShown` 会话标志，clear/hash/showDialog 全部放进
+   postFrame，且弹窗文字改用 `AppColors.textPrimary`（浅色可读）。
+
+### 8. 字体
+
+下载页 / 首页 / 搜索页各自用 `MediaQuery(textScaler: linear(1.5))`
+包住本页子树，不影响 Dock、播放器、设置页；首页两排分类栏高度
+44/38 → 54/48 适配放大后的文字，避免裁切。
+
+---
+
 ## BUILD FAILED：abiFilters 与 splits.abi 冲突（2026-12-08 · 第三十四轮）
 
 ### 日志

@@ -138,8 +138,10 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   /// 后台静默加载（方案 C）：不阻塞 UI，结果增量刷新。
   /// 公告内容 hash 变化时才通过 AppState 通知 MainShell 弹一次。
   Future<void> _backgroundLoad(AppState st) async {
+    String serverAnn = '';
     try {
       final cfg = await api.serverConfig();
+      serverAnn = cfg.announcement.trim();
       await prefs.setRegisterEnabled(cfg.enableRegister);
       await prefs.setRegisterNeedInvite(cfg.requireInvite);
       if (mounted) {
@@ -150,16 +152,24 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     try {
       final adm = await api.adminConfig();
       if (adm.role.isNotEmpty && mounted) await st.setRole(adm.role);
-      final ann = adm.announcement.trim();
+      // 【第三十五轮】两个来源合并，且不再用「持久化 hash 相等就不弹」。
+      // 旧版一旦某次启动写了 hash 但弹窗因时序没出现，之后内容不变就
+      // 永远不弹 —— 这正是「公告弹窗不显示」的主因。改成每次冷启动
+      // 只要公告非空就排队弹一次；hash 只在弹窗真正展示后才写。
+      final ann = adm.announcement.trim().isNotEmpty
+          ? adm.announcement.trim()
+          : serverAnn;
       if (ann.isNotEmpty) {
         if (mounted) await st.setSite(st.siteName, ann);
-        final h = ann.hashCode.toString();
-        if (h != await prefs.announcementHash) {
-          await prefs.setAnnouncementHash(h);
-          if (mounted) st.showAnnouncement(ann);
-        }
+        if (mounted) st.showAnnouncement(ann);
       }
-    } catch (_) {}
+    } catch (_) {
+      // admin/config 整个挂掉时，server-config 拿到的公告也要能弹
+      if (serverAnn.isNotEmpty && mounted) {
+        await st.setSite(st.siteName, serverAnn);
+        st.showAnnouncement(serverAnn);
+      }
+    }
   }
 
   @override
@@ -257,6 +267,9 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   String _current = 'home';
   late final List<Widget> _pages;
+  /// 【第三十五轮】一次冷启动只弹一次公告；后台加载可能早于 MainShell
+  /// 创建（法阵开屏 1.4s），pendingAnnouncement 会一直留到本页挂载。
+  bool _announcementDialogShown = false;
 
   @override
   void initState() {
@@ -285,14 +298,19 @@ class _MainShellState extends State<MainShell> {
     });
   }
 
-  /// 后台读到「内容有变化」的公告 → 弹一次，内容缺省不弹。
+  /// 后台读到公告 → 本次冷启动弹一次。clear/hash 都放到弹窗真正
+  /// 展示之后，避免在 listener 回调里 notifyListeners 触发重入，
+  /// 也避免「写了 hash 但没弹成」导致以后再也不弹。
   void _onAnnouncement() {
-    if (!mounted) return;
+    if (!mounted || _announcementDialogShown) return;
     final st = context.read<AppState>();
     final ann = st.pendingAnnouncement;
     if (ann.isEmpty) return;
-    st.clearAnnouncement();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _announcementDialogShown = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      st.clearAnnouncement();
+      await widget.prefs.setAnnouncementHash(ann.hashCode.toString());
       if (!mounted) return;
       showDialog<void>(
         context: context,
@@ -401,9 +419,9 @@ class _AnnouncementDialog extends StatelessWidget {
               children: [
                 Icon(Icons.campaign_outlined, color: st.brand, size: 20),
                 const SizedBox(width: 8),
-                const Text('站点公告',
+                Text('站点公告',
                     style: TextStyle(
-                        color: Colors.white,
+                        color: AppColors(st.darkMode).textPrimary,
                         fontSize: 16,
                         fontWeight: FontWeight.bold)),
               ],
@@ -413,8 +431,10 @@ class _AnnouncementDialog extends StatelessWidget {
               constraints: const BoxConstraints(maxHeight: 340),
               child: SingleChildScrollView(
                 child: Text(text,
-                    style: const TextStyle(
-                        color: Colors.white, fontSize: 13, height: 1.5)),
+                    style: TextStyle(
+                        color: AppColors(st.darkMode).textPrimary,
+                        fontSize: 13,
+                        height: 1.5)),
               ),
             ),
             const SizedBox(height: 16),

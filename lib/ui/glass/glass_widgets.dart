@@ -336,9 +336,14 @@ class _GlassShellState extends State<_GlassShell>
                     borderRadius: r,
                     // 小按钮保留极轻薄霜，避免完全「透明看不见」；
                     // 这是唯一残留的填充，不含 blur。
-                    color: pal.top.withValues(alpha: 0.055),
+                    // 【第三十五轮】浅色模式按钮背景要真的变白：旧代码把
+                    // pal.top（浅色是 0.74 白）强行覆盖成 0.055 alpha，导致
+                    // 「检查更新 / 设置」这类 blur:0 卡片在浅色下几乎透明。
+                    color: pal.top.withValues(
+                        alpha: widget.dark ? 0.055 : 0.62),
                     border: Border.all(
-                        color: pal.border.withValues(alpha: 0.55),
+                        color: pal.border.withValues(
+                            alpha: widget.dark ? 0.55 : 0.85),
                         width: 0.9),
                   ),
                   child: content,
@@ -399,10 +404,13 @@ class GlassCard extends StatelessWidget {
     this.tintAlpha,
     this.blur = 7.0,
     this.constraints,
+    this.centerContent = false,
   });
 
   final Widget child;
   final Color? color;
+  /// 按钮型卡片：把 child 垂直居中，避免固定高度下文字贴顶（偏上）。
+  final bool centerContent;
   final EdgeInsetsGeometry? padding;
   final EdgeInsetsGeometry? margin;
   final double radius;
@@ -430,7 +438,7 @@ class GlassCard extends StatelessWidget {
       strength: color != null ? 1.0 : s.rimIntensity,
       textColor: null,
       boldText: false,
-      centerContent: false,
+      centerContent: centerContent,
       expand: false,
       margin: margin,
       constraints: constraints,

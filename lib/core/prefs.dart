@@ -22,6 +22,28 @@ class Prefs {
   Future<void> setCookie(String v) async => (await sp).setString('cookie', v);
   bool isLoggedInSync(String cookie) => cookie.isNotEmpty;
 
+  // ---- 记住密码（【第三十五轮】）----
+  // 旧版只把「有没有 cookie」当作 _remember 的依据，从没真正存/回填过
+  // 用户名密码，所以 cookie 一旦失效回到登录页就必须重输。这里补齐：
+  // 登录成功后按勾选状态保存，进登录页时回填，取消勾选即清除。
+  Future<bool> get rememberPassword async =>
+      (await sp).getBool('remember_password') ?? false;
+  Future<String> get savedUsername async =>
+      (await sp).getString('saved_username') ?? '';
+  Future<String> get savedPassword async =>
+      (await sp).getString('saved_password') ?? '';
+  Future<void> saveCredentials(String user, String pwd, bool remember) async {
+    final p = await sp;
+    await p.setBool('remember_password', remember);
+    if (remember) {
+      await p.setString('saved_username', user);
+      await p.setString('saved_password', pwd);
+    } else {
+      await p.remove('saved_username');
+      await p.remove('saved_password');
+    }
+  }
+
   Future<String> get role async => (await sp).getString('role') ?? '';
   Future<void> setRole(String v) async => (await sp).setString('role', v);
 

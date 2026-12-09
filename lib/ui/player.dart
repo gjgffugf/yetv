@@ -33,6 +33,9 @@ class PlayerPage extends StatefulWidget {
   /// 离线播放：直接播本地 mp4，不走网络/选集/源切换
   final bool offline;
   final String localPath;
+  /// 【第三十五轮】直链播放：不显示集数区、不显示「下载视频」按钮，
+  /// 因为它只有一个链接，没有"剧集"概念。
+  final bool directLink;
 
   const PlayerPage({
     super.key,
@@ -48,6 +51,7 @@ class PlayerPage extends StatefulWidget {
     required this.variantIndex,
     this.offline = false,
     this.localPath = '',
+    this.directLink = false,
   });
 
   @override
@@ -66,6 +70,8 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _buffering = true;
   String _step = '正在解析地址…';
   int _speedBps = 0;
+  int _lastBufferedMs = -1;
+  int _lastBufferedAt = 0;
   Timer? _hideTimer;
   Timer? _saveTimer;
   StreamSubscription? _netSub;
@@ -224,12 +230,32 @@ class _PlayerPageState extends State<PlayerPage> {
       _buffering = buffering;
       _step = buffering ? (widget.offline ? '正在读取本地文件…' : '正在缓冲…') : '';
     }
-    // 近似网速（用缓冲位置相对播放位置的增长）
+    // 【第三十五轮】缓冲速率：按「已缓冲时长增量 / 真实经过时间」估算。
+    // 旧代码无论快慢恒写 1024*512（512KB/s）或 0，完全不准。这里用
+    // buffered 末端的增量换算成等效下载字节率（按约 1.5Mbps 码率折算），
+    // 并做一次指数平滑，避免抖成 0 / 峰值。
     if (v.isInitialized && v.duration.inMilliseconds > 0) {
       final bufferedMs = v.buffered.isEmpty
           ? 0
           : v.buffered.last.end.inMilliseconds;
-      _speedBps = bufferedMs > v.position.inMilliseconds ? 1024 * 512 : 0;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final prev = _lastBufferedMs;
+      final prevAt = _lastBufferedAt;
+      if (prev >= 0 && prevAt > 0 && nowMs > prevAt) {
+        final dMs = bufferedMs - prev;
+        final dt = nowMs - prevAt;
+        if (dMs > 0 && dt > 0) {
+          // 1.5Mbps ≈ 187500 B/s 每秒视频；dMs(毫秒)/dt(毫秒) 是缓冲倍速
+          final inst = (187500.0 * dMs / dt).round();
+          _speedBps = _speedBps > 0
+              ? ((_speedBps * 0.6) + (inst * 0.4)).round()
+              : inst;
+        } else if (dMs <= 0 && !v.isBuffering) {
+          _speedBps = 0; // 缓冲不再增长且未在缓冲 → 无下载
+        }
+      }
+      _lastBufferedMs = bufferedMs;
+      _lastBufferedAt = nowMs;
     }
     if (v.position >= v.duration && v.duration.inMilliseconds > 0) {
       widget.prefs.setFinished(widget.videoKey, _index, true);
@@ -511,7 +537,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 child: Row(
                   children: [
                     const Expanded(
-                      child: Text('选择要下载的剧集',
+                      child: Text('选择要下载的视频',
                           style: TextStyle(
                               color: Colors.white,
                               fontSize: 16,
@@ -788,15 +814,17 @@ class _PlayerPageState extends State<PlayerPage> {
                                     fontWeight: FontWeight.bold)),
                             const SizedBox(height: 4),
                             Text(
-                              widget.offline
-                                  ? '离线播放 · 本地文件'
-                                  : '第 ${_index + 1} 集 · ${widget.source}',
+                              widget.directLink
+                                  ? '直链播放 · 本地通道'
+                                  : (widget.offline
+                                      ? '离线播放 · 本地文件'
+                                      : '第 ${_index + 1} 集 · ${widget.source}'),
                               style: TextStyle(
                                   color: c.textSecondary, fontSize: 12)),
                             const SizedBox(height: 14),
 
-                            // 下载按钮（离线播放时隐藏）
-                            if (!widget.offline) ...[
+                            // 下载按钮（离线、直链时隐藏；普通剧集改为「下载视频」）
+                            if (!widget.offline && !widget.directLink) ...[
                               Row(
                                 children: [
                                   Expanded(
@@ -812,7 +840,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                           Icon(Icons.download_rounded,
                                               size: 18, color: Colors.white),
                                           SizedBox(width: 8),
-                                          Text('下载剧集',
+                                          Text('下载视频',
                                               style: TextStyle(
                                                   color: Colors.white,
                                                   fontWeight: FontWeight.w700)),
@@ -851,36 +879,78 @@ class _PlayerPageState extends State<PlayerPage> {
                               ),
                             const SizedBox(height: 10),
 
-                            // 选集（金色边框标记当前播放集）
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: List.generate(_episodes.length, (i) {
-                                final active = _episodes[i] == _playUrl;
-                                return GestureDetector(
-                                  onTap: () => _pickEpisode(i),
-                                  child: Container(
-                                    width: 52,
-                                    height: 40,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: c.surfaceLight.withOpacity(0.7),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: active
-                                            ? const Color(0xFFFFD54F)
-                                            : Colors.white12,
-                                        width: active ? 2 : 1,
+                            // 【第三十五轮】选集：直链播放不显示（没有剧集
+                            // 概念）；其余与详情页同款——整块只挂 1 个液态
+                            // 玻璃背板，格子轻量绘制，169 集也不卡。旧代码
+                            // 这里用的是普通 Container 实色方块，被用户发现
+                            // 「怎么和详情页不同、不是液态玻璃」，已统一。
+                            if (!widget.directLink && _episodes.isNotEmpty)
+                              GlassCard(
+                                radius: 18,
+                                padding: const EdgeInsets.all(8),
+                                child: LayoutBuilder(builder: (ctx, box) {
+                                  const spacing = 8.0;
+                                  final usable = (box.maxWidth - 16.0)
+                                      .clamp(1.0, double.infinity)
+                                      .toDouble();
+                                  final cols =
+                                      ((usable + spacing) / (52 + spacing))
+                                          .floor()
+                                          .clamp(1, 12);
+                                  final itemW = (usable -
+                                          (cols - 1) * spacing) /
+                                      cols;
+                                  final rows = (_episodes.length / cols).ceil();
+                                  return RepaintBoundary(
+                                    child: SizedBox(
+                                      height: rows * 40.0 +
+                                          (rows - 1) * spacing,
+                                      child: GridView.builder(
+                                        shrinkWrap: true,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                        padding: EdgeInsets.zero,
+                                        gridDelegate:
+                                            SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: cols,
+                                          crossAxisSpacing: spacing,
+                                          mainAxisSpacing: spacing,
+                                          childAspectRatio: itemW / 40.0,
+                                        ),
+                                        itemCount: _episodes.length,
+                                        itemBuilder: (_, i) {
+                                          final active =
+                                              _episodes[i] == _playUrl;
+                                          return GestureDetector(
+                                            onTap: () => _pickEpisode(i),
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                color: Colors.white.withOpacity(
+                                                    active ? 0.16 : 0.08),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                border: Border.all(
+                                                  color: active
+                                                      ? const Color(0xFFFFD54F)
+                                                      : Colors.white
+                                                          .withOpacity(0.14),
+                                                  width: active ? 2 : 1,
+                                                ),
+                                              ),
+                                              child: Center(
+                                                child: Text('${i + 1}',
+                                                    style: TextStyle(
+                                                        color: c.textPrimary,
+                                                        fontSize: 12)),
+                                              ),
+                                            ),
+                                          );
+                                        },
                                       ),
                                     ),
-                                    child: Text('${i + 1}',
-                                        style: TextStyle(
-                                            color: c.textPrimary,
-                                            fontSize: 12)),
-                                  ),
-                                );
-                              }),
-                            ),
+                                  );
+                                }),
+                              ),
                           ],
                         ),
                       ),

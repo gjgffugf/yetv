@@ -104,15 +104,14 @@ class _AdminPageState extends State<AdminPage> {
             itemBuilder: (_, i) => GlassCard(
               radius: 16,
               blur: 0,
+              centerContent: true,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               color: i == _tab ? st.brand.withOpacity(0.26) : null,
               onTap: () => setState(() => _tab = i),
-              child: IntrinsicWidth(
-                child: Text(_tabs[i],
-                    style: TextStyle(
-                        color: i == _tab ? Colors.white : c.textSecondary,
-                        fontSize: 13)),
-              ),
+              child: Text(_tabs[i],
+                  style: TextStyle(
+                      color: i == _tab ? Colors.white : c.textSecondary,
+                      fontSize: 13)),
             ),
           ),
         ),

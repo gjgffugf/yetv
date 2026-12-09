@@ -142,6 +142,12 @@ class Api {
     final m = Map<String, dynamic>.from(j);
     return SiteConfig(
       siteName: _s(m, ['SiteName', 'siteName'], def: 'YETVPLUS'),
+      // 【第三十五轮】公告字段也可能直接挂在 server-config 上；
+      // admin/config 对部分部署会 401 / 返回非 JSON，这里是第二来源。
+      announcement: _s(m, [
+        'Announcement', 'announcement',
+        'SiteAnnouncement', 'siteAnnouncement'
+      ]),
       storageType: _s(m, ['StorageType', 'storageType']),
       enableRegister: _b(m, ['EnableRegistration', 'enableRegistration']),
       requireInvite: _b(m, [
@@ -160,17 +166,53 @@ class Api {
     final users = <UserItem>[];
     final categories = <String>[];
     String role = '';
+    dynamic j;
+    String rawBody = '';
     try {
-      final j = await get('/api/admin/config');
+      j = await get('/api/admin/config');
+    } catch (_) {
+      // 【第三十五轮】get() 里 jsonDecode 一失败就会把整段吞掉（旧版
+      // catch(_){} 直接返回空公告），于是弹窗永远不显示。这里改用
+      // raw() 拿原始文本，再用正则兜底抠出 Announcement 字段。
+      try {
+        final r = await raw('/api/admin/config');
+        rawBody = r.body;
+      } catch (_) {}
+    }
+    // 多路径解析：不同 MoonTVPlus 版本公告挂在
+    //   Config.SiteConfig.Announcement / Config.Announcement /
+    //   SiteConfig.Announcement / 根 Announcement
+    String _annFrom(dynamic node) {
+      if (node is! Map) return '';
+      final m = Map<String, dynamic>.from(node);
+      final direct = _s(m, [
+        'Announcement', 'announcement',
+        'SiteAnnouncement', 'siteAnnouncement',
+        'Notice', 'notice'
+      ]);
+      if (direct.isNotEmpty) return direct;
+      for (final k in ['SiteConfig', 'siteConfig', 'Config', 'config']) {
+        final v = m[k];
+        if (v is Map) {
+          final got = _annFrom(v);
+          if (got.isNotEmpty) return got;
+        }
+      }
+      return '';
+    }
+
+    try {
       if (j is Map) {
         final m = Map<String, dynamic>.from(j);
         role = _s(m, ['Role', 'role']);
         final cfg = m['Config'];
         final root = cfg is Map ? Map<String, dynamic>.from(cfg) : m;
 
+        announcement = _annFrom(m);
+        if (announcement.isEmpty) announcement = _annFrom(root);
         final site = _findMap(root, ['SiteConfig', 'siteConfig']);
-        if (site != null) {
-          announcement = _s(site, ['Announcement', 'announcement']);
+        if (announcement.isEmpty && site != null) {
+          announcement = _annFrom(site);
         }
 
         // SourceConfig 数组
@@ -237,6 +279,32 @@ class Api {
         }
       }
     } catch (_) {}
+    // 原始文本兜底：接口返回 HTML/401 但正文里仍带 Announcement 字段，
+    // 或 get() 成功却是个 {"error":...} 的 Map（字段对不上）时，再拉一次
+    // 原始文本用正则抓。只在公告为空时才多发这一个请求。
+    if (announcement.isEmpty && rawBody.isEmpty) {
+      try {
+        final r = await raw('/api/admin/config');
+        rawBody = r.body;
+      } catch (_) {}
+    }
+    if (announcement.isEmpty && rawBody.isNotEmpty) {
+      final re = RegExp(
+          r'"(?:Announcement|announcement|Notice|notice)"\s*:\s*"((?:\\.|[^"\\])*)"');
+      final m = re.firstMatch(rawBody);
+      if (m != null) {
+        try {
+          announcement = jsonDecode('"${m.group(1)}"') as String;
+        } catch (_) {
+          announcement = m.group(1) ?? '';
+        }
+      }
+    }
+    if (announcement.isEmpty && j is String) {
+      final m = RegExp(r'"(?:Announcement|announcement)"\s*:\s*"((?:\\.|[^"\\])*)"')
+          .firstMatch(j);
+      if (m != null) announcement = m.group(1) ?? '';
+    }
     return (
       announcement: announcement,
       sources: sources,

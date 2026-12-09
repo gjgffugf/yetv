@@ -451,11 +451,18 @@ class _HomePageState extends State<HomePage> {
     final base = state.baseUrl;
     // 换服务器地址时旧榜单自动失效
     HomeTabsStore.bind(base);
-    return Column(
+    // 【第三十五轮】首页字体统一放大 1.5 倍；MediaQuery 只作用于本页子树，
+    // 不影响 Dock / 播放器 / 设置页。
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: TextScaler.linear(1.5),
+      ),
+      child: Column(
       children: [
         // 大栏目
         SizedBox(
-          height: 44,
+          // 【第三十五轮】字体 1.5 倍后 44px 会裁字，抬高到 54px
+          height: 54,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -464,10 +471,11 @@ class _HomePageState extends State<HomePage> {
             itemBuilder: (_, i) {
               final active = i == _section;
               return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 child: GlassCard(
                   radius: 20,
                   blur: 0,
+                  centerContent: true,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                   color: active ? state.brand.withOpacity(0.22) : null,
                   onTap: () => _changeSection(i),
@@ -489,7 +497,7 @@ class _HomePageState extends State<HomePage> {
         ),
         // 子栏目
         SizedBox(
-          height: 38,
+          height: 48,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -502,6 +510,7 @@ class _HomePageState extends State<HomePage> {
                 child: GlassCard(
                   radius: 18,
                   blur: 0,
+                  centerContent: true,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                   color: active ? state.brand.withOpacity(0.26) : null,
                   onTap: () => _changeTag(i),
@@ -673,6 +682,7 @@ class _HomePageState extends State<HomePage> {
                       ),
         ),
       ],
+      ),
     );
   }
 }

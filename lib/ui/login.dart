@@ -55,10 +55,14 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _initFields() async {
-    final last = await widget.prefs.cookie;
-    _userCtrl.text = '';
-    if (last.isNotEmpty) _remember = true;
-    _pwdCtrl.text = '';
+    // 【第三十五轮】真正回填记住的账号密码：旧版这里只把 cookie 当作
+    // _remember 的依据，_userCtrl/_pwdCtrl 恒置空，等于「记住密码」没实现。
+    final remember = await widget.prefs.rememberPassword;
+    if (remember) {
+      _userCtrl.text = await widget.prefs.savedUsername;
+      _pwdCtrl.text = await widget.prefs.savedPassword;
+    }
+    _remember = remember;
     if (mounted) setState(() {});
   }
 
@@ -123,11 +127,13 @@ class _LoginPageState extends State<LoginPage> {
       _error = '';
     });
     final local = await widget.prefs.storageTypeIsLocal;
-    final err = await widget.api.login(
-      _userCtrl.text.trim(),
-      _pwdCtrl.text,
-      local,
-    );
+    final user = _userCtrl.text.trim();
+    final pwd = _pwdCtrl.text;
+    final err = await widget.api.login(user, pwd, local);
+    // 登录成功后按勾选状态持久化凭据；失败不写，避免把错误密码记住。
+    if (err == null) {
+      await widget.prefs.saveCredentials(user, pwd, _remember);
+    }
     if (err != null) {
       if (mounted) setState(() {
         _busy = false;
@@ -268,7 +274,14 @@ class _LoginPageState extends State<LoginPage> {
                               children: [
                                 Checkbox(
                                   value: _remember,
-                                  onChanged: (v) => setState(() => _remember = v ?? false),
+                                  onChanged: (v) {
+                                    final on = v ?? false;
+                                    setState(() => _remember = on);
+                                    widget.prefs.saveCredentials(
+                                        _userCtrl.text.trim(),
+                                        _pwdCtrl.text,
+                                        on);
+                                  },
                                   activeColor: widget.state.brand,
                                 ),
                                 Text('记住密码',
