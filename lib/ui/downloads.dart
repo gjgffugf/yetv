@@ -84,17 +84,9 @@ class DownloadsPage extends StatelessWidget {
     final dl = context.watch<DownloadService>();
     final c = AppColors(st.darkMode);
 
-    // 【第三十五轮】下载页字体统一放大 1.5 倍（MediaQuery textScaler
-    // 只作用于本页子树，不影响 Dock / 播放器 / 设置）。
-    Widget buildInner(Widget inner) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.linear(1.5),
-          ),
-          child: inner,
-        );
-
+    // 【第三十六轮】改回 1 倍字体，撤销 1.5 倍缩放包裹。
     if (dl.tasks.isEmpty) {
-      return buildInner(Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -107,10 +99,10 @@ class DownloadsPage extends StatelessWidget {
                 style: TextStyle(color: c.textSecondary, fontSize: 11)),
           ],
         ),
-      ));
+      );
     }
 
-    return buildInner(ListView.separated(
+    return ListView.separated(
       padding: EdgeInsets.fromLTRB(14, 10, 14, 20 + dockBottomInset(context)),
       itemCount: dl.tasks.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -412,7 +404,7 @@ class DownloadsPage extends StatelessWidget {
           ),
         );
       },
-    ));
+    );
   }
 
   Widget _miniBtn(IconData icon, String label, VoidCallback onTap) => Padding(

@@ -85,6 +85,121 @@ id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 
 ---
 
+## 第三十六轮：24h token 过期自动续期 + 字体回退 1 倍（2026-12-09）
+
+### 1. 现象
+
+浅色模式下搜索「星辰变」报：
+
+```
+搜索失败：FormatException: Unexpected character (at character 1)
+Access token expired
+```
+
+### 2. 根因（和第三十一轮那个不是同一个）
+
+第三十一轮修的是「**误判** 401 → 轮询 `logout()` 清 cookie → 不到一天
+被踢回登录页」。这次是**服务端真的有 24h access token TTL**，而且
+过期时返回的是：
+
+```
+HTTP 200 + 纯文本 "Access token expired"
+```
+
+不是 401，也不是 JSON。`get()` 里一句 `return jsonDecode(body)` 直接抛
+`FormatException`，`_submit` 把原始异常拼进 `_error` 就成了截图那串。
+cookie 其实还在（第三十一轮移除了轮询登出），但它已经没用了。
+
+### 3. 修复：三层，不再把异常抛给用户
+
+**第一层 · 冷启动主动续期**（治本）
+`_backgroundLoad()` 在 1.4s 法阵开屏期间先 `await api.refreshSession()`：
+用第三十五轮真正落盘的「记住密码」凭据静默调一次 `/api/login` 换新
+cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆盖 App 连续
+运行超过 24h 的情况。没登录 / 没记住密码直接跳过，**不动当前有效 cookie**。
+
+**第二层 · 请求级兜底**
+`Api._getOnce` / `_postOnce` 识别 `_tokenExpiredText(body)`（明确含
+`access token expired` / `token expired` / `登录已过期` 等）后：
+
+1. `_silentRelogin()` 带并发锁，多请求同时撞过期只发一次登录
+2. 成功后用新 cookie **重发一次原请求**，UI 完全无感
+3. 仍过期 → `_fireExpired()` 清 cookie + `onSessionExpired` 切登录页
+   （登录页会回填记住的账号密码，点一下即可）
+
+**关键约束**：**单纯 401 绝不判过期**。`_checkCode` 仍只记录，
+`/api/admin/config` 对普通用户 401 是常态；若把 401 当成过期又会回到
+第三十一轮那个「不到一天被踢」的 bug。`login` / `register` / `logout`
+走 `_postOnce(..., allowRelogin:false)`，避免重登递归或"退出后又被登回去"。
+
+**第三层 · 文案**
+新增 `SessionExpiredException`（`登录已过期，请重新登录`）与
+`ApiResponseException`（`服务器返回异常内容：…`），`_decode()` 统一包住
+`jsonDecode`；搜索页对这两类直接显示中文文案，不再拼
+`搜索失败：FormatException: …`。
+
+### 4. 字体改回 1 倍
+
+按用户要求撤销第三十五轮的 `MediaQuery(textScaler: linear(1.5))`：
+`home.dart` / `search.dart` / `downloads.dart` 全部恢复系统默认缩放，
+首页两排分类栏高度 54/48 复原为 44/38、padding 6 复原为 5。
+按钮本身的字号（玻璃按钮 15、下载页 miniBtn 13）是更早的需求，保留。
+
+自检规则同步：第三十五轮的「必须存在 1.5 倍」反转成「三页出现任何
+`textScaler` 即报错」，并新增第三十六轮硬约束（过期异常类、续期、
+纯 401 不得判过期、友好提示、栏高复原、README）。
+
+---
+
+## 第三十七轮：24h token 过期真正根治 + 字体回退 1 倍（2026-12-09）
+
+### 现象
+
+升级后过约 24 小时，搜索页仍显示
+`搜索失败：FormatException: Unexpected character (at character 1) Access token expired`。
+第三十六轮加了「识别过期文本 → 静默重登 → 重发」，但没根治。
+
+### 三个真因
+
+1. **重登请求带着已过期的 Cookie**。`_headers()` 无条件附 `Cookie:`，
+   而 `/api/login` 经过同样的中间件：服务端在校验 body **之前**就先
+   校验 token，发现过期直接返回 `Access token expired` 纯文本。
+   于是 `_silentRelogin()` 永远失败 —— 这是"24 小时之后还是会这样"
+   最关键的一环。
+2. **重登失败就清 cookie + 切登录页**。`_fireExpired()` 里
+   `prefs.logout()` + `onSessionExpired()`，正好把用户踢回登录页。
+3. **只在冷启动 / 回前台续期**。App 连续亮屏使用超过 24h（不重启、
+   不切后台）时没有任何续期时机，到点必然过期；第三十六轮的
+   `refreshSession()` 还要求 `rememberPassword == true`，没勾就没有
+   任何凭据可用。
+
+另外豆瓣 CDN 代理（`m.douban.cmliussss.net`）自己的 access token 也
+有 TTL，过期同样返回 200 + 纯文本 `Access token expired`；旧版
+`_doubanViaProxy` 是**裸 jsonDecode**，FormatException 会冒泡到首页。
+
+### 修复
+
+| 项 | 做法 |
+|---|---|
+| 重登去 cookie | `_headers({withCookie})`，`login/register` 走 `omitCookie: true`；`_doRelogin()` 先临时摘掉旧 cookie，成功写新 cookie，失败**恢复原 cookie** |
+| 绝不踢登录 | `_fireExpired()` 只留诊断标记，删掉 `prefs.logout()` / 回调；登录态只由用户主动退出决定 |
+| 凭据 | 登录成功**始终**保存账号密码（勾选只控制登录页是否回填）；主动退出且未勾选时清掉 |
+| 6h 定时续期 | 根组件 `Timer.periodic(6h)` 主动 `refreshSession()`，覆盖连续使用 >24h；内部 5min 节流防扎堆 |
+| 外部源降级 | 新增 `_decodeExternal()`：豆瓣代理 / 评分 / 自检里所有 `jsonDecode('${resp.data}')` 换掉，token 过期或非 JSON 一律返回 null，由 `douban()` 回退站点接口 |
+| 文案 | 过期提示改「连接已过期，正在自动恢复，请重试」；首页不再铺 FormatException 原文 |
+| 字体 | 下载页 / 首页 / 搜索页 `textScaler` 全部移除，恢复 **1 倍**；首页分类栏高度回到 44 / 38 |
+
+### 为什么这样能根治 24h
+
+- 每 6 小时换一次 cookie，服务端 TTL 重新计时，永远撞不到 24h 边界
+- 即使错过定时窗口，请求撞上过期文本 → 用**不带旧 cookie** 的
+  `/api/login` 拿新 token → 原请求自动重发，用户无感
+- 万一重登也失败，**不清 cookie、不切页**，只给可重试的中文提示，
+  下一次定时 / 回前台 / 冷启动继续尝试
+- 豆瓣代理 token 过期与站点登录态彻底解耦，静默回退不报错
+
+---
+
 ## 第三十五轮：通知总进度 / 整合可暂停 / 直链 / 记住密码 / 公告（2026-12-09）
 
 ### 1. 通知显示总进度，不再是单个任务

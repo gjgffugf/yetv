@@ -80,11 +80,17 @@ class _SearchPageState extends State<SearchPage> {
         });
       }
     } catch (e) {
+      if (!mounted) return; // 会话过期时根组件会切登录页，本页可能已销毁
+      final msg = e.toString();
       setState(() {
         _loading = false;
-        _error = e.toString().toLowerCase().contains('timeout')
+        // 【第三十六轮】过期/非 JSON 响应已经有中文可读文案，
+        // 不再拼成 "搜索失败：FormatException: Unexpected character…"。
+        _error = msg.toLowerCase().contains('timeout')
             ? '搜索超时'
-            : '搜索失败：$e';
+            : (e is SessionExpiredException || e is ApiResponseException)
+                ? msg
+                : '搜索失败：$msg';
       });
     }
   }
@@ -99,12 +105,8 @@ class _SearchPageState extends State<SearchPage> {
     final st = context.watch<AppState>();
     final c = AppColors(st.darkMode);
     final showHistory = st.submitted.isEmpty && !_loading;
-    // 【第三十五轮】搜索页字体统一放大 1.5 倍，只作用于本页子树。
-    return MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(1.5),
-      ),
-      child: Column(
+    // 【第三十六轮】改回 1 倍字体，撤销 1.5 倍缩放包裹。
+    return Column(
       children: [
         // 搜索框
         Padding(
@@ -258,7 +260,6 @@ class _SearchPageState extends State<SearchPage> {
                         ),
         ),
       ],
-      ),
     );
   }
 }

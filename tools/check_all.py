@@ -1568,7 +1568,7 @@ def check_ui_and_download_fixes():
             add("E", "build.gradle.kts 未记录 AGP 冲突原因，易被改回去")
     info.append("第三十四轮：移除与 splits.abi 冲突的 ndk.abiFilters 检查完成")
 
-    # ---- 第三十五轮：通知总进度 / 整合可暂停 / 直链 / 记住密码 / 1.5 倍字体 / 公告 ----
+    # ---- 第三十五轮：通知总进度 / 整合可暂停 / 直链 / 记住密码 / 公告（字体规则见第三十六轮） ----
     ds35 = _read(F("lib/core/download_service.dart",
                    "YETVPlusFlutter/lib/core/download_service.dart"))
     if ds35:
@@ -1584,19 +1584,20 @@ def check_ui_and_download_fixes():
     dw35 = _read(F("lib/ui/downloads.dart",
                    "YETVPlusFlutter/lib/ui/downloads.dart"))
     if dw35:
-        for k in ("_SmoothProgress", "textScaler: TextScaler.linear(1.5)",
-                  "dl.pause(t.id)", "dl.resume(t.id)"):
+        for k in ("_SmoothProgress", "dl.pause(t.id)", "dl.resume(t.id)"):
             if k not in dw35:
                 add("E", f"downloads.dart 缺 {k}")
         if "!t.isBundle &&\n                              t.status == DownloadStatus.running" in dw35:
             add("E", "整合下载仍不给暂停按钮")
+    # 【第三十六轮】用户要求改回 1 倍：三页都不得再有字体缩放包裹。
     for rel35, key35 in [
         ("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"),
         ("lib/ui/search.dart", "YETVPlusFlutter/lib/ui/search.dart"),
+        ("lib/ui/downloads.dart", "YETVPlusFlutter/lib/ui/downloads.dart"),
     ]:
         t35 = _read(F(rel35, key35))
-        if t35 and "textScaler: TextScaler.linear(1.5)" not in t35:
-            add("E", f"{rel35} 未放大 1.5 倍字体")
+        if t35 and ("textScaler" in t35 or "TextScaler.linear" in t35):
+            add("E", f"{rel35} 仍残留字体缩放（用户要求 1 倍）")
     dp35 = _read(F("lib/ui/direct_play.dart",
                    "YETVPlusFlutter/lib/ui/direct_play.dart"))
     if dp35:
@@ -1642,7 +1643,86 @@ def check_ui_and_download_fixes():
     ad35 = _read(F("lib/ui/admin.dart", "YETVPlusFlutter/lib/ui/admin.dart"))
     if ad35 and "centerContent: true" not in ad35:
         add("E", "网页设置按钮文字未居中")
-    info.append("第三十五轮：总进度通知/整合暂停/直链/记住密码/1.5倍字体/公告弹窗 检查完成")
+    info.append("第三十五轮：总进度通知/整合暂停/直链/记住密码/公告弹窗 检查完成")
+
+    # ---- 第三十六轮：24h access token 过期自动续期 + 字体回退 1 倍 ----
+    ap36 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap36:
+        for k in ("class SessionExpiredException", "class ApiResponseException",
+                  "_tokenExpiredText(", "_silentRelogin(", "_doRelogin()",
+                  "refreshSession()", "_fireExpired()", "dynamic _decode(",
+                  "onSessionExpired", "_postOnce('/api/login'",
+                  "omitCookie: true", "await _silentRelogin()"):
+            if k not in ap36:
+                add("E", f"api.dart 缺 {k}")
+        # 关键：不能把单纯 401 当过期，否则回归「不到一天被踢登录」
+        if "if (resp.statusCode == 401)" in ap36 or \
+           "resp.statusCode == 401) return true" in ap36:
+            add("E", "get/post 又把单纯 401 判成会话过期（会误踢登录）")
+        if "t.contains('unauthorized')" in ap36:
+            add("E", "过期文本判定里含 unauthorized，可能误判管理接口 401")
+    mn36 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn36:
+        for k in ("api.refreshSession()", "api.onSessionExpired ="):
+            if k not in mn36:
+                add("E", f"main.dart 缺 {k}")
+    sc36 = _read(F("lib/ui/search.dart", "YETVPlusFlutter/lib/ui/search.dart"))
+    if sc36 and "e is SessionExpiredException" not in sc36:
+        add("E", "搜索页未对会话过期做友好提示（会显示 FormatException）")
+    hm36 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm36:
+        if "height: 44," not in hm36 or "height: 38," not in hm36:
+            add("E", "首页分类栏高度未随 1 倍字体复原")
+    # 只校验代码里的轮次标记：三个仓各自有 README，跨仓检查会误报。
+    if ap36 and "第三十六轮" not in ap36:
+        add("E", "api.dart 缺第三十六轮轮次标记")
+    info.append("第三十六轮：24h token 自动续期 / 友好过期提示 / 字体 1 倍 检查完成")
+
+    # ---- 第三十七轮：24h 真正根治（重登去 cookie / 不踢登录 / 6h 定时 / 外部源降级） ----
+    ap37 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap37:
+        for k in ("_headers({bool withCookie = true})",
+                  "omitCookie: true", "_decodeExternal(",
+                  "await prefs.setCookie(old)", "_lastRefreshAt",
+                  "if (_tokenExpiredText(t)) return null;",
+                  "第三十七轮"):
+            if k not in ap37:
+                add("E", f"api.dart 缺 {k}")
+        # 重登失败时绝不能再清 cookie / 切登录页
+        if "    await prefs.logout();\n    onSessionExpired?.call();" in ap37:
+            add("E", "会话过期仍会清 cookie 切登录页（24h 后被踢的根因）")
+        if "jsonDecode('${resp.data}')" in ap37:
+            add("E", "api.dart 仍有裸 jsonDecode（外部源 token 过期会抛 FormatException）")
+    mn37 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn37:
+        for k in ("Timer.periodic(const Duration(hours: 6)",
+                  "api.onSessionExpired = null", "_sessionTimer?.cancel()"):
+            if k not in mn37:
+                add("E", f"main.dart 缺 {k}")
+        # 用户主动退出（MainShell.onLogout）里切登录页是合法的，
+        # 这里只禁止「会话过期回调」再挂切页 lambda。
+        if "api.onSessionExpired = () {" in mn37:
+            add("E", "仍存在会话过期就切登录页的回调")
+    pf37 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf37:
+        for k in ("await p.setString('saved_username', user.trim());",
+                  "await p.setString('saved_password', pwd);",
+                  "if (!(await rememberPassword))"):
+            if k not in pf37:
+                add("E", f"prefs.dart 缺 {k}")
+    hm37 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm37 and "数据源暂时不可用" not in hm37:
+        add("E", "首页仍会把 FormatException 原文铺到界面上")
+    # 字体：三页必须都是 1 倍（用户明确要求改回）
+    for rel37, key37 in [
+        ("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"),
+        ("lib/ui/search.dart", "YETVPlusFlutter/lib/ui/search.dart"),
+        ("lib/ui/downloads.dart", "YETVPlusFlutter/lib/ui/downloads.dart"),
+    ]:
+        t37 = _read(F(rel37, key37))
+        if t37 and ("textScaler" in t37 or "TextScaler.linear" in t37):
+            add("E", f"{rel37} 仍有字体缩放（应为 1 倍）")
+    info.append("第三十七轮：重登去cookie/不清登录态/6h定时续期/外部源静默降级/字体1倍 检查完成")
 
 
 check_liquid_glass()

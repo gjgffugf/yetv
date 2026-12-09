@@ -35,13 +35,12 @@ class Prefs {
   Future<void> saveCredentials(String user, String pwd, bool remember) async {
     final p = await sp;
     await p.setBool('remember_password', remember);
-    if (remember) {
-      await p.setString('saved_username', user);
-      await p.setString('saved_password', pwd);
-    } else {
-      await p.remove('saved_username');
-      await p.remove('saved_password');
-    }
+    // 【第三十七轮】凭据始终保存：它是「token 24h 过期后静默续期」的
+    // 唯一凭据。remember 只控制登录页是否自动回填；取消勾选不再删除，
+    // 否则 24h 后无法自动换 cookie，用户就要重新登录。
+    // 主动退出且未勾选时由 logout() 清理，不长期留存。
+    await p.setString('saved_username', user.trim());
+    await p.setString('saved_password', pwd);
   }
 
   Future<String> get role async => (await sp).getString('role') ?? '';
@@ -319,5 +318,11 @@ class Prefs {
   Future<void> logout() async {
     await setCookie('');
     await setRole('');
+    // 用户主动退出且没勾「记住密码」→ 清掉续期凭据，不长期留存。
+    if (!(await rememberPassword)) {
+      final p = await sp;
+      await p.remove('saved_username');
+      await p.remove('saved_password');
+    }
   }
 }

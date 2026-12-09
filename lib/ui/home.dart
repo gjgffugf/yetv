@@ -258,9 +258,17 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         _loading = false;
         _loadingMore = false;
-        _error = e.toString().toLowerCase().contains('timeout')
+        final msg = e.toString();
+        // 【第三十七轮】token 过期 / 非 JSON 响应一律给中文可读提示，
+        // 不再把 "FormatException: Unexpected character …" 铺到界面上。
+        _error = msg.toLowerCase().contains('timeout')
             ? '加载超时，可点下方「重试」'
-            : '加载失败：$e';
+            : (msg.contains('FormatException') ||
+                    msg.contains('Access token expired') ||
+                    msg.contains('登录已过期') ||
+                    msg.startsWith('服务器返回异常内容'))
+                ? '数据源暂时不可用，可点下方「重试」'
+                : '加载失败：$msg';
       });
     }
   }
@@ -451,18 +459,13 @@ class _HomePageState extends State<HomePage> {
     final base = state.baseUrl;
     // 换服务器地址时旧榜单自动失效
     HomeTabsStore.bind(base);
-    // 【第三十五轮】首页字体统一放大 1.5 倍；MediaQuery 只作用于本页子树，
-    // 不影响 Dock / 播放器 / 设置页。
-    return MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(1.5),
-      ),
-      child: Column(
+    // 【第三十六轮】按用户要求改回原来的 1 倍字体：撤销第三十五轮的
+    // 字体缩放包裹，恢复系统默认缩放。
+    return Column(
       children: [
         // 大栏目
         SizedBox(
-          // 【第三十五轮】字体 1.5 倍后 44px 会裁字，抬高到 54px
-          height: 54,
+          height: 44,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -471,7 +474,7 @@ class _HomePageState extends State<HomePage> {
             itemBuilder: (_, i) {
               final active = i == _section;
               return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(vertical: 5),
                 child: GlassCard(
                   radius: 20,
                   blur: 0,
@@ -497,7 +500,7 @@ class _HomePageState extends State<HomePage> {
         ),
         // 子栏目
         SizedBox(
-          height: 48,
+          height: 38,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -682,7 +685,6 @@ class _HomePageState extends State<HomePage> {
                       ),
         ),
       ],
-      ),
     );
   }
 }

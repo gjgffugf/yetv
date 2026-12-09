@@ -79,6 +79,9 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   bool _ready = false;
   bool _showSplash = true;
   bool _loggedIn = false;
+  /// 【第三十七轮】App 连续运行超过 24h 时也不会撞上 token 过期：
+  /// 每 6 小时主动换一次 cookie（远小于服务端 24h TTL）。
+  Timer? _sessionTimer;
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
 
   @override
@@ -89,6 +92,10 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   }
 
   Future<void> _init() async {
+    // 【第三十七轮】不再挂「会话过期就切登录页」的回调。
+    // 登录态只由用户主动退出决定；token 过期由请求级静默重登 +
+    // 6h 定时续期处理，绝不把用户踢回登录页（24h 后反复重新登录的根因）。
+    api.onSessionExpired = null;
     // 预编译 Luna 折射 shader：本轮恢复 shader filter（不是磨砂），
     // 适配层从 LiquidGlassShaderCache.cached 取 program。加载失败时
     // LunaRefraction 自动降级为透明极轻模糊，不会白屏/黑块。
@@ -129,6 +136,12 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     // 公告 / 角色。失败全部静默，用上次缓存兜底，绝不阻塞进入首页。
     Future.microtask(() => _backgroundLoad(st));
 
+    // 【第三十七轮】周期续期：覆盖「不重启、不切后台、连续用超过 24h」。
+    // 旧版只有冷启动和回前台才续，长时间亮屏使用到点必过期。
+    _sessionTimer = Timer.periodic(const Duration(hours: 6), (_) {
+      api.refreshSession().catchError((_) => false);
+    });
+
     // 旧版这里有个每秒轮询：任何接口 401 都会 api.logout() 清空 cookie。
     // 开屏里的 /api/admin/config 对普通用户必然 401，于是每 24 小时
     // 开屏一次就被踢一次登录。已整体移除；401 不再影响登录态。
@@ -138,6 +151,16 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   /// 后台静默加载（方案 C）：不阻塞 UI，结果增量刷新。
   /// 公告内容 hash 变化时才通过 AppState 通知 MainShell 弹一次。
   Future<void> _backgroundLoad(AppState st) async {
+    // 【第三十六轮】服务端 access token 约 24 小时过期：每次冷启动在
+    // 法阵开屏期间用「记住密码」的凭据静默换一张新 cookie，TTL 重新
+    // 计时。这样 24h 后第一次搜索不会再撞到
+    //   HTTP 200 + 纯文本 "Access token expired"
+    // 旧版 get() 对它 jsonDecode → FormatException → 界面显示
+    // "搜索失败：FormatException: Unexpected character (at character 1)"。
+    // 失败完全静默：请求级还有一层自动重登 + 重发兜底。
+    try {
+      await api.refreshSession();
+    } catch (_) {}
     String serverAnn = '';
     try {
       final cfg = await api.serverConfig();
@@ -177,6 +200,8 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     if (s == AppLifecycleState.resumed) {
       // 重进应用时重新校准角色（singleTop 不重跑 init，管理页曾因此不显示）
       final st = context.read<AppState>();
+      // 【第三十六轮】回前台顺手续期，覆盖「App 连续运行超过 24h」。
+      api.refreshSession().catchError((_) => false);
       api.adminConfig().then((adm) {
         if (adm.role.isNotEmpty && mounted) st.setRole(adm.role);
       }).catchError((_) {});
@@ -185,6 +210,7 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _sessionTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

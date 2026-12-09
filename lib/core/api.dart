@@ -29,6 +29,28 @@ class DoubanProbe {
   bool get ok => code >= 200 && code < 300 && count > 0;
 }
 
+/// 【第三十六轮】服务端 access token 过期时常返回 **200 + 纯文本**
+/// "Access token expired"（不是 401）。旧版 get() 直接 jsonDecode，
+/// 于是抛 FormatException，界面显示
+/// "搜索失败：FormatException: Unexpected character (at character 1) ..."。
+/// 现在识别为会话过期 → 用记住的凭据静默重登 → 重发请求。
+class SessionExpiredException implements Exception {
+  const SessionExpiredException();
+  @override
+  // 【第三十七轮】不再踢登录页，文案不能误导用户去「重新登录」；
+  // 6h 定时续期 + 请求级重登会自动恢复，点一下重试即可。
+  String toString() => '连接已过期，正在自动恢复，请重试';
+}
+
+/// 服务器返回了非 JSON 内容（HTML 错误页 / 网关提示等）：
+/// 包装成中文可读文案，不再把 FormatException 原样抛给用户。
+class ApiResponseException implements Exception {
+  ApiResponseException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 /// 对应 Kotlin 版 ApiClient + Repo。
 /// 只请求站点 /api/*，不加载任何网页。
 class Api {
@@ -38,6 +60,14 @@ class Api {
   /// 站点返回 401 时置为 true，界面层据此强制退出登录
   bool sessionExpired = false;
   bool lastUnauthorized = false;
+
+  /// 【第三十六轮】会话真的过期、且自动重登也失败时触发。
+  /// 由根组件挂上，切回登录页（登录页会回填记住的账号密码）。
+  void Function()? onSessionExpired;
+  /// 并发锁：多个请求同时撞上 token 过期，只发一次 /api/login。
+  Future<bool>? _reloginFuture;
+  bool _expiredFired = false;
+  int _lastRefreshAt = 0;
 
   static const _ua =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
@@ -60,13 +90,18 @@ class Api {
     };
   }
 
-  Future<Map<String, String>> _headers() async {
+  Future<Map<String, String>> _headers({bool withCookie = true}) async {
     final base = await prefs.baseUrl;
+    // 【第三十七轮】登录 / 注册 / 静默重登必须能「不带已过期的 cookie」：
+    // 服务端中间件会在校验 body 之前先校验 Cookie 里的 token，token 一过期
+    // 就直接返回 "Access token expired"，导致自动重登永远失败 → 24h 后
+    // 必被踢回登录页。这是上一轮没根治的真因。
+    final cookie = withCookie ? await prefs.cookie : '';
     return {
       'User-Agent': _ua,
       'Accept': 'application/json, text/plain, */*',
       'Referer': '$base/',
-      if ((await prefs.cookie).isNotEmpty) 'Cookie': await prefs.cookie,
+      if (cookie.isNotEmpty) 'Cookie': cookie,
     };
   }
 
@@ -77,49 +112,196 @@ class Api {
     return '$base${prefix.isEmpty ? '' : prefix}$p';
   }
 
-  Future<dynamic> get(String path, {Map<String, String>? params}) async {
+  /// 【第三十六轮】正文是否为「token 过期」提示。
+  /// 站点常见形态：HTTP 200 + 纯文本 `Access token expired`，也有包在
+  /// JSON 错误对象里的。只认明确的过期文案，**不把单纯 401 当过期** ——
+  /// /api/admin/config 对普通用户 401 是常态，第三十一轮特意修过
+  /// 「任意 401 都踢登录」，这里必须保持。
+  bool _tokenExpiredText(String body) {
+    final t = body.trim().toLowerCase();
+    if (t.isEmpty) return false;
+    return t.contains('access token expired') ||
+        t.contains('token expired') ||
+        t.contains('session expired') ||
+        t.contains('token已过期') ||
+        t.contains('登录已过期') ||
+        t.contains('登录状态已失效');
+  }
+
+  /// 用「记住密码」保存的凭据静默重新登录一次，换一张新 cookie。
+  /// 带并发锁：同一波请求只发一次 /api/login。
+  Future<bool> _silentRelogin() async {
+    final running = _reloginFuture;
+    if (running != null) return await running;
+    final f = _doRelogin();
+    _reloginFuture = f;
     try {
-      final resp = await _dio.get(
-        await _url(path),
-        queryParameters: params,
-        options: Options(headers: await _headers()),
-      );
-      _checkCode(resp);
-      final body = '${resp.data}';
-      if (body.trim().isEmpty) return null;
-      return jsonDecode(body);
-    } catch (e) {
-      rethrow;
+      final ok = await f;
+      if (ok) _expiredFired = false; // 重登成功，允许后续再次判定
+      return ok;
+    } finally {
+      if (identical(_reloginFuture, f)) _reloginFuture = null;
     }
   }
 
-  Future<dynamic> post(String path, Map<String, dynamic> body,
-      {bool saveCookie = false}) async {
-    final resp = await _dio.post(
-      await _url(path),
-      data: jsonEncode(body),
-      options: Options(
-        headers: {
-          ...await _headers(),
-          'Content-Type': 'application/json; charset=utf-8',
-        },
-      ),
-    );
+  Future<bool> _doRelogin() async {
+    try {
+      // 凭据在登录成功时始终保存（勾选只决定登录页是否回填），
+      // 因此这里不再要求 rememberPassword == true。
+      final u = await prefs.savedUsername;
+      final p = await prefs.savedPassword;
+      if (u.isEmpty || p.isEmpty) return false;
+      final old = await prefs.cookie;
+      // 关键：先摘掉过期 cookie，否则 /api/login 会被中间件直接挡回
+      // "Access token expired"，重登永远拿不到新 token。
+      if (old.isNotEmpty) await prefs.setCookie('');
+      try {
+        final err = await login(u, p, await prefs.storageTypeIsLocal);
+        if (err == null && (await prefs.cookie).isNotEmpty) {
+          _lastRefreshAt = DateTime.now().millisecondsSinceEpoch;
+          return true;
+        }
+        // 失败也恢复原 cookie：绝不因为一次续期失败就把用户踢下线。
+        if (old.isNotEmpty) await prefs.setCookie(old);
+        return false;
+      } catch (_) {
+        if (old.isNotEmpty) await prefs.setCookie(old);
+        return false;
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 【第三十六轮】每次冷启动在法阵开屏期间主动续期一次。
+  /// 服务端 access token 约 24 小时过期；提前换 cookie 后，24h 后
+  /// 第一次搜索不会再撞上 "Access token expired" 纯文本。
+  /// 没登录 / 没记住密码时直接跳过，绝不动当前有效的 cookie。
+  Future<bool> refreshSession() async {
+    if ((await prefs.cookie).isEmpty) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // 冷启动 / 回前台 / 6h 定时器可能扎堆，5 分钟内只真正换一次。
+    if (now - _lastRefreshAt < 5 * 60 * 1000) return true;
+    return _silentRelogin();
+  }
+
+  Future<void> _fireExpired() async {
+    // 【第三十七轮】绝不清 cookie、绝不切登录页。
+    // 第三十六轮在「自动重登失败」时 prefs.logout() + onSessionExpired()
+    // 回登录页，这正是用户反复反馈的「24 小时之后还是这样」。登录态只由
+    // 用户主动退出决定；这里仅留诊断标记，请求抛中文异常给「重试」，
+    // 6h 定时器 / 下次回前台 / 下次冷启动会继续尝试换 cookie。
+    if (_expiredFired) return;
+    _expiredFired = true;
+    sessionExpired = true; // 仅诊断用，界面不再据此强制登出
+  }
+
+  /// 非 JSON 正文统一包装，避免界面出现
+  /// "FormatException: Unexpected character (at character 1)"。
+  dynamic _decode(String body) {
+    try {
+      return jsonDecode(body);
+    } on FormatException {
+      final t = body.trim();
+      final preview = t.length > 90 ? '${t.substring(0, 90)}…' : t;
+      throw ApiResponseException('服务器返回异常内容：$preview');
+    }
+  }
+
+  /// 【第三十七轮】外部数据源（豆瓣 CDN 代理 / 采集源）专用解析：
+  /// 它们自己的 access token 也可能 24h 过期并返回 200 + 纯文本
+  /// "Access token expired"，这与站点登录态无关。一律静默返回 null
+  /// 让上层回退，绝不把 FormatException 抛到界面上。
+  dynamic _decodeExternal(String body) {
+    final t = body.trim();
+    if (t.isEmpty) return null;
+    if (_tokenExpiredText(t)) return null;
+    try {
+      return jsonDecode(t);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<dynamic> get(String path,
+          {Map<String, String>? params, bool omitCookie = false}) =>
+      _getOnce(path, params, true, omitCookie: omitCookie);
+
+  Future<dynamic> _getOnce(String path, Map<String, String>? params,
+      bool allowRelogin, {bool omitCookie = false}) async {
+    Future<Response<dynamic>> send() async {
+      return _dio.get(
+        await _url(path),
+        queryParameters: params,
+        options: Options(headers: await _headers(withCookie: !omitCookie)),
+      );
+    }
+    var resp = await send();
     _checkCode(resp);
+    var body = '${resp.data}';
+    if (_tokenExpiredText(body)) {
+      if (allowRelogin && await _silentRelogin()) {
+        resp = await send(); // 新 cookie 已写入 prefs，_headers() 会自动带上
+        _checkCode(resp);
+        body = '${resp.data}';
+      }
+      if (_tokenExpiredText(body)) {
+        await _fireExpired();
+        throw const SessionExpiredException();
+      }
+    }
+    if (body.trim().isEmpty) return null;
+    return _decode(body);
+  }
+
+  Future<dynamic> post(String path, Map<String, dynamic> body,
+          {bool saveCookie = false, bool omitCookie = false}) =>
+      _postOnce(path, body, saveCookie, true, omitCookie: omitCookie);
+
+  Future<dynamic> _postOnce(String path, Map<String, dynamic> body,
+      bool saveCookie, bool allowRelogin, {bool omitCookie = false}) async {
+    Future<Response<dynamic>> send() async {
+      return _dio.post(
+        await _url(path),
+        data: jsonEncode(body),
+        options: Options(
+          headers: {
+            ...await _headers(withCookie: !omitCookie),
+            'Content-Type': 'application/json; charset=utf-8',
+          },
+        ),
+      );
+    }
+    var resp = await send();
+    _checkCode(resp);
+    var text = '${resp.data}';
+    if (_tokenExpiredText(text)) {
+      if (allowRelogin && await _silentRelogin()) {
+        resp = await send();
+        _checkCode(resp);
+        text = '${resp.data}';
+      }
+      if (_tokenExpiredText(text)) {
+        // allowRelogin=false 说明这是重登链路里的 /api/login 本身，
+        // 此时不触发回调切页，避免递归。
+        if (allowRelogin) await _fireExpired();
+        throw const SessionExpiredException();
+      }
+    }
     if (saveCookie) {
       final raw = resp.headers['set-cookie']?.join('; ') ?? '';
       if (raw.isNotEmpty) await prefs.setCookie(raw);
     }
-    final s = '${resp.data}';
-    return s.trim().isEmpty ? null : jsonDecode(s);
+    return text.trim().isEmpty ? null : _decode(text);
   }
 
   void _checkCode(Response resp) {
     // 【第三十一轮】只记录，不再把 401 直接判成「登录态过期」。
     // /api/admin/config 用于公告、采集源/豆瓣代理偶发 401 都是常态，
     // 旧版任何一次 401 都会触发 main.dart 的轮询 logout()，导致
-    // 不到一天就被踢回登录页。现在登录态只由用户主动退出或本地
-    // cookie 被清空才会失效；sessionExpired 保留为显式信号备用。
+    // 不到一天就被踢回登录页。现在**单纯 401 一律不判过期**；
+    // 只有正文明确写 "Access token expired" 才走第三十六轮的
+    // 「静默重登 → 重发」，重登也失败才清 cookie 回登录页。
     lastUnauthorized = resp.statusCode == 401;
   }
 
@@ -464,7 +646,8 @@ class Api {
           resp.statusCode! >= 300) {
         return '';
       }
-      final dynamic j = jsonDecode('${resp.data}');
+      // 【第三十七轮】代理自己 token 过期时静默返回空，绝不抛 FormatException
+      final dynamic j = _decodeExternal('${resp.data}');
       if (j is! Map) return '';
       final rate = _rateFromMap(Map<String, dynamic>.from(j));
       if (rate.isNotEmpty) await prefs.putCachedRates(<String, String>{key: rate});
@@ -498,7 +681,7 @@ class Api {
           resp.statusCode! >= 300) {
         return '';
       }
-      final dynamic j = jsonDecode('${resp.data}');
+      final dynamic j = _decodeExternal('${resp.data}');
       if (j is! Map) return '';
       final dynamic arr = j['subjects'] ?? j['items'] ?? j['data'];
       if (arr is! List || arr.isEmpty || arr.first is! Map) return '';
@@ -637,7 +820,11 @@ class Api {
         resp.statusCode! >= 300) {
       return <DoubanItem>[];
     }
-    final dynamic j = jsonDecode('${resp.data}');
+    // 【第三十七轮】豆瓣 CDN 代理的 access token 24h 过期会返回 200 +
+    // 纯文本 "Access token expired"；旧版裸 jsonDecode 直接抛
+    // FormatException，搜索/首页整页失败。这里静默返回空，由 douban()
+    // 的 catch 回退站点 /api/douban。
+    final dynamic j = _decodeExternal('${resp.data}');
     if (j is! Map) return <DoubanItem>[];
     final dynamic rawItems = j['items'];
     if (rawItems is! List) return <DoubanItem>[];
@@ -764,7 +951,7 @@ class Api {
           ),
         );
         code = resp.statusCode ?? 0;
-        final dynamic j = jsonDecode('${resp.data}');
+        final dynamic j = _decodeExternal('${resp.data}');
         if (j is Map) {
           final dynamic arr = j['list'] ?? j['List'] ?? j['results'];
           if (arr is List) {
@@ -814,7 +1001,7 @@ class Api {
       );
       code = resp.statusCode ?? 0;
       if (code >= 200 && code < 300) {
-        final dynamic j = jsonDecode('${resp.data}');
+        final dynamic j = _decodeExternal('${resp.data}');
         if (j is Map && j['items'] is List) {
           final List<dynamic> arr = j['items'] as List<dynamic>;
           count = arr.length;
@@ -913,7 +1100,10 @@ class Api {
     final body = localMode
         ? {'password': password}
         : {'username': username, 'password': password};
-    final j = await post('/api/login', body, saveCookie: true);
+    // 【第三十六轮】登录本身不走自动重登，否则 _silentRelogin → login
+    // → 再重登会死循环。
+    final j = await _postOnce('/api/login', body, true, false,
+        omitCookie: true);
     if (j is Map) {
       final m = Map<String, dynamic>.from(j);
       final ok = _b(m, ['ok', 'success', 'Success'], def: true);
@@ -923,11 +1113,12 @@ class Api {
   }
 
   Future<String?> register(String username, String password, String invite) async {
-    final j = await post('/api/register', {
+    // 注册不触发自动重登：否则会用旧的记住凭据把新账号的 cookie 覆盖掉。
+    final j = await _postOnce('/api/register', {
       'username': username,
       'password': password,
       if (invite.isNotEmpty) 'inviteCode': invite,
-    }, saveCookie: true);
+    }, true, false, omitCookie: true);
     if (j is Map) {
       final m = Map<String, dynamic>.from(j);
       if (!_b(m, ['ok', 'success'], def: true)) {
@@ -939,7 +1130,8 @@ class Api {
 
   Future<void> logout() async {
     try {
-      await post('/api/logout', {});
+      // 用户主动退出绝不能被自动重登抵消。
+      await _postOnce('/api/logout', {}, false, false);
     } catch (_) {}
     await prefs.logout();
   }
