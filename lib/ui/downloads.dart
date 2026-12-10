@@ -58,6 +58,88 @@ class DownloadsPage extends StatelessWidget {
     )));
   }
 
+  /// 统一取「当前阶段」进度：下载 / 转译 / 压缩各自有独立百分比。
+  double _progressOf(DownloadTask t) {
+    final int v = t.status == DownloadStatus.converting
+        ? t.convertPercent
+        : (t.status == DownloadStatus.zipping ? t.zipPercent : t.percent);
+    if (v < 0) return 0;
+    return (v / 100).clamp(0.0, 1.0);
+  }
+
+  bool _progressUnknown(DownloadTask t) {
+    if (t.status == DownloadStatus.completed) return false;
+    final int v = t.status == DownloadStatus.converting
+        ? t.convertPercent
+        : (t.status == DownloadStatus.zipping ? t.zipPercent : t.percent);
+    // 直链无 content-length 时 t.percent 一直为 0：用不确定态动画，
+    // 而不是一根永远空着的进度条。
+    return t.status == DownloadStatus.running &&
+        v <= 0 &&
+        t.totalBytes <= 0 &&
+        t.segTotal <= 0;
+  }
+
+  bool _etaActive(DownloadTask t) {
+    return t.status == DownloadStatus.running ||
+        t.status == DownloadStatus.converting ||
+        t.status == DownloadStatus.zipping;
+  }
+
+  /// 任务添加时间：今天只显示时刻，跨天显示日期。
+  String _taskTimeText(DownloadTask t) {
+    final int ts = t.createdAt;
+    if (ts <= 0) return '添加时间未知';
+    final DateTime d = DateTime.fromMillisecondsSinceEpoch(ts);
+    final DateTime now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final String hm = '${two(d.hour)}:${two(d.minute)}';
+    if (d.year == now.year && d.month == now.month && d.day == now.day) {
+      return '添加于 $hm';
+    }
+    return '添加于 ${d.month}/${d.day} $hm';
+  }
+
+  /// 预计剩余时间：优先按实时网速 / 剩余字节估算；总大小未知时按
+  /// 「已完成比例 vs 已耗时」外推；都没有就给「计算中」。
+  String _etaText(DownloadTask t) {
+    if (t.status == DownloadStatus.completed) return '已完成';
+    if (t.status == DownloadStatus.paused ||
+        t.status == DownloadStatus.failed ||
+        t.status == DownloadStatus.queued) {
+      return '预计剩余 —';
+    }
+    int seconds = -1;
+    if (t.speedBps > 0 && t.totalBytes > t.downloadedBytes &&
+        t.status == DownloadStatus.running) {
+      seconds = ((t.totalBytes - t.downloadedBytes) / t.speedBps).round();
+    } else {
+      final double p = _progressOf(t);
+      final int elapsed = t.createdAt > 0
+          ? ((DateTime.now().millisecondsSinceEpoch - t.createdAt) / 1000)
+              .round()
+          : 0;
+      if (p > 0.02 && p < 1 && elapsed > 0) {
+        seconds = (elapsed * (1 - p) / p).round();
+      }
+    }
+    if (seconds < 0) return '预计剩余 计算中…';
+    if (seconds > 7 * 24 * 3600) return '预计剩余 较久';
+    return '预计剩余 ${_durationText(seconds)}';
+  }
+
+  String _durationText(int s) {
+    if (s < 60) return '$s 秒';
+    if (s < 3600) {
+      final m = s ~/ 60;
+      final r = s % 60;
+      return r > 0 ? '$m 分 $r 秒' : '$m 分钟';
+    }
+    final h = s ~/ 3600;
+    final m = (s % 3600) ~/ 60;
+    return m > 0 ? '$h 小时 $m 分' : '$h 小时';
+  }
+
   String _label(DownloadStatus s) => switch (s) {
         DownloadStatus.queued => '等待中',
         DownloadStatus.running => '下载中',
@@ -223,28 +305,47 @@ class DownloadsPage extends StatelessWidget {
                           ),
                         ),
 
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(2),
-                        // 【第三十五轮】下载/转译/压缩进度全部平滑过渡，
-                        // 不再一格一格跳；Tween 只驱动 value，不重建整卡。
-                        child: _SmoothProgress(
-                          value: (t.status == DownloadStatus.converting
-                                      ? t.convertPercent
-                                      : (t.status == DownloadStatus.zipping
-                                          ? t.zipPercent
-                                          : t.percent))
-                                  .clamp(0, 100) /
-                              100,
-                          minHeight: (t.status == DownloadStatus.converting ||
-                                  t.status == DownloadStatus.zipping)
-                              ? 6
-                              : 4,
-                          color: t.status == DownloadStatus.converting
-                              ? Colors.lightBlueAccent
-                              : (t.status == DownloadStatus.zipping
-                                  ? Colors.amberAccent
-                                  : st.brand),
-                        ),
+                      // 【第三十八轮】进度条修好：
+                      // 旧版 TweenAnimationBuilder 每次 rebuild 都新建 Tween，
+                      // 动画被反复重启 → 卡片看起来「没有进度」。现在换成
+                      // 自带 AnimationController 的 StatefulWidget，只有目标
+                      // 值变化才 animateTo，rebuild 不会重置。
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(3),
+                              child: _SmoothProgress(
+                                value: _progressOf(t),
+                                unknown: _progressUnknown(t),
+                                minHeight: (t.status ==
+                                            DownloadStatus.converting ||
+                                        t.status == DownloadStatus.zipping)
+                                    ? 6
+                                    : 5,
+                                color: t.status == DownloadStatus.converting
+                                    ? Colors.lightBlueAccent
+                                    : (t.status == DownloadStatus.zipping
+                                        ? Colors.amberAccent
+                                        : st.brand),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 38,
+                            child: Text(
+                              _progressUnknown(t)
+                                  ? '…'
+                                  : '${(_progressOf(t) * 100).round()}%',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                  color: c.textPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
                       ),
                       // 【第二十八轮】转译 100% 后不再播放无限转圈加载动画。
                       // 旧版只要 convertMessage 非空就恒显示
@@ -298,24 +399,21 @@ class DownloadsPage extends StatelessWidget {
                           ),
                         ),
                       const SizedBox(height: 6),
+                      // 实时网速 / 已下载 / 分片
                       Row(
                         children: [
-                          Text(
-                            (t.status == DownloadStatus.converting
-                                        ? t.convertPercent
-                                        : t.percent) >
-                                    0
-                                ? '${t.status == DownloadStatus.converting ? t.convertPercent : t.percent}%'
-                                : '—',
-                            style: TextStyle(
-                                color: c.textPrimary, fontSize: 11),
-                          ),
-                          const SizedBox(width: 10),
+                          if (t.speedBps > 0)
+                            Text(
+                              formatSpeed(t.speedBps),
+                              style: TextStyle(
+                                  color: st.brand,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          if (t.speedBps > 0) const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              t.speedBps > 0
-                                  ? '${formatSpeed(t.speedBps)} · ${t.message}'
-                                  : (t.message.isNotEmpty ? t.message : ''),
+                              t.message,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -325,6 +423,12 @@ class DownloadsPage extends StatelessWidget {
                           if (t.totalBytes > 0)
                             Text(
                               '${formatBytes(t.downloadedBytes)} / ${formatBytes(t.totalBytes)}',
+                              style: TextStyle(
+                                  color: c.textSecondary, fontSize: 10),
+                            )
+                          else if (t.downloadedBytes > 0)
+                            Text(
+                              '已下载 ${formatBytes(t.downloadedBytes)}',
                               style: TextStyle(
                                   color: c.textSecondary, fontSize: 10),
                             ),
@@ -337,6 +441,44 @@ class DownloadsPage extends StatelessWidget {
                             '分片 ${t.segDone} / ${t.segTotal}',
                             style: TextStyle(
                                 color: c.textSecondary, fontSize: 10),
+                          ),
+                        ),
+                      // 【第三十八轮】任务添加时间 + 预计剩余时间
+                      Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: Row(
+                          children: [
+                            Icon(Icons.schedule_outlined,
+                                size: 11, color: c.textSecondary),
+                            const SizedBox(width: 3),
+                            Text(_taskTimeText(t),
+                                style: TextStyle(
+                                    color: c.textSecondary, fontSize: 10)),
+                            const Spacer(),
+                            Icon(Icons.hourglass_bottom_outlined,
+                                size: 11, color: c.textSecondary),
+                            const SizedBox(width: 3),
+                            Text(_etaText(t),
+                                style: TextStyle(
+                                    color: _etaActive(t)
+                                        ? st.brand
+                                        : c.textSecondary,
+                                    fontSize: 10)),
+                          ],
+                        ),
+                      ),
+                      if (t.adRemoved > 0)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.block_flipped,
+                                  size: 11, color: Colors.greenAccent),
+                              const SizedBox(width: 4),
+                              Text('已去除 ${t.adRemoved} 个广告分片',
+                                  style: const TextStyle(
+                                      color: Colors.greenAccent, fontSize: 10)),
+                            ],
                           ),
                         ),
                       const SizedBox(height: 6),
@@ -431,30 +573,92 @@ class DownloadsPage extends StatelessWidget {
 
 /// 【第三十五轮】平滑进度条：value 变化用 360ms 缓动过渡，下载/转译/
 /// 压缩/整合子进度共用，避免百分比一格一格硬跳。
-class _SmoothProgress extends StatelessWidget {
+class _SmoothProgress extends StatefulWidget {
   const _SmoothProgress({
     required this.value,
     required this.color,
     this.minHeight = 4,
+    this.unknown = false,
   });
 
   final double value;
   final Color color;
   final double minHeight;
+  /// 总大小未知：显示系统自带的循环动画，而不是一根空条。
+  final bool unknown;
+
+  @override
+  State<_SmoothProgress> createState() => _SmoothProgressState();
+}
+
+class _SmoothProgressState extends State<_SmoothProgress>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 380),
+    value: 1.0,
+  );
+  // 初始是恒值动画：_ctrl 只作为 0→1 的驱动器，真实进度由 Tween 给出。
+  late Animation<double> _anim = Tween<double>(
+    begin: widget.value.clamp(0.0, 1.0),
+    end: widget.value.clamp(0.0, 1.0),
+  ).animate(_ctrl);
+  double _target = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _target = widget.value.clamp(0.0, 1.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SmoothProgress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final double next = widget.value.clamp(0.0, 1.0);
+    // 只有目标值真的变了才启动动画：下载页每 200ms rebuild 一次，
+    // 旧版每帧都新建 Tween 导致动画反复从头跑，看起来就是「没有进度」。
+    if ((next - _target).abs() > 0.0001) {
+      // 必须从「上一帧显示出来的进度」起步。用 _ctrl.value 会拿到
+      // 1.0（上一轮 forward 已跑完），导致进度条先跳满再回落。
+      _anim = Tween<double>(
+        begin: _anim.value.clamp(0.0, 1.0),
+        end: next,
+      ).animate(CurvedAnimation(
+        parent: _ctrl,
+        curve: Curves.easeOutCubic,
+      ));
+      _target = next;
+      _ctrl.forward(from: 0);
+    }
+    if (widget.color != oldWidget.color ||
+        widget.minHeight != oldWidget.minHeight ||
+        widget.unknown != oldWidget.unknown) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    // TweenAnimationBuilder 在 end 变化时会从「当前动画值」过渡到新 end，
-    // begin 只在首次初始化生效；固定 0 保证百分比变化时连续平滑。
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0.0, end: value.clamp(0.0, 1.0)),
-      duration: const Duration(milliseconds: 360),
-      curve: Curves.easeOutCubic,
-      builder: (_, double v, __) => LinearProgressIndicator(
-        value: v,
-        minHeight: minHeight,
+    if (widget.unknown) {
+      return LinearProgressIndicator(
+        minHeight: widget.minHeight,
         backgroundColor: Colors.white.withOpacity(0.18),
-        color: color,
+        color: widget.color,
+      );
+    }
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) => LinearProgressIndicator(
+        value: _anim.value.clamp(0.0, 1.0),
+        minHeight: widget.minHeight,
+        backgroundColor: Colors.white.withOpacity(0.18),
+        color: widget.color,
       ),
     );
   }

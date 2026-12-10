@@ -49,6 +49,62 @@ class DownloadForegroundService : Service() {
             else
                 Notification.Builder(ctx)
 
+        /** 【第三十八轮】完成态 heads-up 通知使用独立的高优先级 channel。 */
+        private const val DONE_CHANNEL_ID = "yetvplus_download_done"
+        private const val DONE_NOTI_ID = 20261209
+
+        private fun ensureDoneChannel(ctx: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+                        as NotificationManager
+                if (nm.getNotificationChannel(DONE_CHANNEL_ID) == null) {
+                    val ch = NotificationChannel(
+                        DONE_CHANNEL_ID,
+                        "下载完成提醒",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "视频下载并转译完成后弹出提醒"
+                        enableVibration(true)
+                        setSound(
+                            android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                                .build()
+                        )
+                    }
+                    nm.createNotificationChannel(ch)
+                }
+            }
+        }
+
+        /** 下载 + 转译完成：弹出前台消息（heads-up），点开回到 App。 */
+        @Suppress("DEPRECATION")
+        fun complete(ctx: Context, title: String, message: String) {
+            ensureDoneChannel(ctx)
+            val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+                ?: Intent(ctx, MainActivity::class.java)
+            val pi = android.app.PendingIntent.getActivity(
+                ctx, 1, launch,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                        android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                Notification.Builder(ctx, DONE_CHANNEL_ID)
+            else
+                Notification.Builder(ctx).setPriority(Notification.PRIORITY_HIGH))
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(Notification.BigTextStyle().bigText(message))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
+                .build()
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+                    as NotificationManager
+            nm.notify(DONE_NOTI_ID, n)
+        }
+
         /** 由 MainActivity 的 MethodChannel 调用，刷新通知内容。 */
         fun update(
             ctx: Context,

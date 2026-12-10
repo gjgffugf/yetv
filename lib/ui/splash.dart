@@ -1,11 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../core/prefs.dart';
 import '../state/app_state.dart';
 import 'magic_loading.dart';
 
-/// 启动加载页：【第三十一轮 · 方案 C】纯品牌法阵，不再连接服务器。
+/// 启动加载页：【第三十八轮】法阵 + 云端配置/公告/背景图并行加载。
 ///
 /// 旧版在这里请求 /api/server-config 与 /api/admin/config，后者对普通用户
 /// 返回 401 会被 `_checkCode` 记成登录态过期 → 每 24 小时开屏一次就把
@@ -30,26 +31,48 @@ class SplashPage extends StatefulWidget {
 }
 
 class _SplashPageState extends State<SplashPage> {
-  static const _showFor = Duration(milliseconds: 1400);
+  static const _showFor = Duration(milliseconds: 2200);
   Timer? _timer;
+  Timer? _stepTimer;
   double _progress = 0.12;
+  int _step = 0;
+  String _bgPath = '';
+  static const List<String> _steps = <String>[
+    '正在拉取云端配置…',
+    '正在检查更新与背景图…',
+    '正在加载站点公告…',
+    'YETVPLUS正在加载中',
+  ];
 
   @override
   void initState() {
     super.initState();
-    // 前台只跑品牌动画；网络配置由 _RootState._backgroundLoad() 在后台做。
+    // 【第三十八轮】背景图不用内置：沿用云端 json 下载并永久保存的图。
+    // 首次安装还没下到图时才回退内置默认图（仅作兜底）。
+    widget.prefs.remoteBgPath.then((p) {
+      if (mounted && p.isNotEmpty) setState(() => _bgPath = p);
+    });
+    // 【第三十八轮】加载页期间 Root 的 _bootstrap 并行拉配置/公告/背景，
+    // 这里把步骤文案轮播出来，让用户知道不是「卡住」；24h 才显示一次。
+    _stepTimer = Timer.periodic(const Duration(milliseconds: 520), (_) {
+      if (!mounted) return;
+      setState(() {
+        _step = (_step + 1) % _steps.length;
+        _progress = (0.12 + (_step + 1) * 0.22).clamp(0.0, 1.0);
+      });
+    });
     _timer = Timer(_showFor, () {
       if (mounted) widget.onDone();
     });
-    // 让底部流光条在 1.4s 内平滑走满，不依赖任何网络耗时。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() => _progress = 1.0);
+      if (mounted) setState(() => _progress = 0.42);
     });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _stepTimer?.cancel();
     super.dispose();
   }
 
@@ -59,7 +82,7 @@ class _SplashPageState extends State<SplashPage> {
       backgroundColor: const Color(0xFF0B0B12),
       body: Stack(
         children: [
-          const Positioned.fill(child: AppBackgroundMinimal()),
+          Positioned.fill(child: AppBackgroundMinimal(bgPath: _bgPath)),
           SafeArea(
             child: Column(
               children: [
@@ -98,9 +121,14 @@ class _SplashPageState extends State<SplashPage> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      const Text(
-                        'YETVPLUS正在加载中',
-                        style: TextStyle(color: Colors.white60, fontSize: 12),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 260),
+                        child: Text(
+                          _steps[_step],
+                          key: ValueKey<int>(_step),
+                          style: const TextStyle(
+                              color: Colors.white60, fontSize: 12),
+                        ),
                       ),
                     ],
                   ),
@@ -117,20 +145,35 @@ class _SplashPageState extends State<SplashPage> {
 
 /// 启动页用极简背景，避免依赖尚未初始化的 AppState
 class AppBackgroundMinimal extends StatelessWidget {
-  const AppBackgroundMinimal({super.key});
+  /// 云端 json 下载后永久保存的远程背景；为空才回退内置默认图。
+  final String bgPath;
+  const AppBackgroundMinimal({super.key, this.bgPath = ''});
 
   @override
   Widget build(BuildContext context) => Stack(
         children: [
           Positioned.fill(
-            child: Image.asset(
-              'assets/bg_default.jpg',
-              fit: BoxFit.cover,
-              width: double.infinity,
-              height: double.infinity,
-              errorBuilder: (_, __, ___) =>
-                  const ColoredBox(color: Color(0xFF0B0B12)),
-            ),
+            child: bgPath.isNotEmpty
+                ? Image.file(
+                    File(bgPath),
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
+                    errorBuilder: (_, __, ___) => Image.asset(
+                      'assets/bg_default.jpg',
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      height: double.infinity,
+                    ),
+                  )
+                : Image.asset(
+                    'assets/bg_default.jpg',
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
+                    errorBuilder: (_, __, ___) =>
+                        const ColoredBox(color: Color(0xFF0B0B12)),
+                  ),
           ),
           // 首次进入的测试链接页：必须压暗，否则进度条和文字看不清
           const Positioned.fill(

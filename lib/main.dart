@@ -6,6 +6,7 @@ import 'core/api.dart';
 import 'core/prefs.dart';
 import 'core/download_service.dart';
 import 'core/update.dart';
+import 'core/remote_config.dart';
 import 'core/ffmpeg_bridge.dart';
 import 'state/app_state.dart';
 import 'state/home_tabs_store.dart';
@@ -82,6 +83,11 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   /// 【第三十七轮】App 连续运行超过 24h 时也不会撞上 token 过期：
   /// 每 6 小时主动换一次 cookie（远小于服务端 24h TTL）。
   Timer? _sessionTimer;
+  /// 【第三十八轮】开屏 bootstrap 可能早于 MaterialApp 的 Navigator 挂载，
+  /// 更新弹窗不能直接拿 Root 的 context（不含 Navigator）。用 key 等到
+  /// 加载页结束、Navigator 就绪后再弹，避免崩溃。
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+  UpdateInfo? _pendingUpdate;
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
 
   @override
@@ -105,16 +111,23 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     await st.init();
     await dl.restore();
 
-    // 每次启动随机内置背景（用户选过相册图则不动）
-    if (st.bgPath.isEmpty || st.bgPath.startsWith('assets/')) {
-      final picked = await pickBuiltInBg();
-      await st.setBg(picked, st.bgDim);
+    // 【第三十八轮】不再每次启动随机换内置背景：背景由更新仓库 json
+    // 里的远程直链下载后永久保存（见 _bootstrapConfig）。
+    // 用户从相册选过图就不动；已有远程图则沿用。
+    final String savedRemoteBg = await prefs.remoteBgPath;
+    if (savedRemoteBg.isNotEmpty &&
+        (st.bgPath.isEmpty || st.bgPath.startsWith('assets/'))) {
+      await st.setBg(savedRemoteBg, st.bgDim);
     }
 
     _loggedIn = (await prefs.cookie).isNotEmpty;
-    // 【第三十一轮 · 方案 C】每次冷启动都展示纯法阵开屏；
-    // 不再依赖 24h 缓存、也不在开屏里发任何网络请求。
-    _showSplash = true;
+    // 【第三十八轮】加载页每 24 小时只显示一次。首次进入（时间戳为 0）
+    // 必然显示，并在显示期间拉取配置 / 公告 / 背景图 / 检查更新。
+    _showSplash = await prefs.shouldShowSplash();
+    if (_showSplash) {
+      await prefs.setLastSplashShownAt(
+          DateTime.now().millisecondsSinceEpoch);
+    }
 
     // 刷新率
     try {
@@ -126,19 +139,19 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
       FFmpegBridge.ensureDownloadPermission();
     });
 
-    // 每次启动检查更新（失败静默）
-    // ignore: use_build_context_synchronously
-    Future.microtask(() {
-      if (mounted) checkUpdate(context, prefs);
-    });
+    // 【第三十八轮】加载页显示期间就并行启动：公告预取 + 云端配置
+    // （检查更新 / 下载背景图）。这两件事不再等 MainShell 挂载，
+    // 法阵 1.4s 内抵达 → 进首页第一帧就能弹公告，无延迟。
+    Future.microtask(() => _bootstrap(st));
 
     // 【第三十一轮】开屏在前台显示法阵时，后台静默加载站点配置 /
-    // 公告 / 角色。失败全部静默，用上次缓存兜底，绝不阻塞进入首页。
+    // 角色。失败全部静默，用上次缓存兜底，绝不阻塞进入首页。
     Future.microtask(() => _backgroundLoad(st));
 
-    // 【第三十七轮】周期续期：覆盖「不重启、不切后台、连续用超过 24h」。
+    // 【第三十七/三十八轮】周期续期改为 7 天：账号 token 不再
+    // 每 24 小时被主动重置；请求级静默重登仍随时兜底服务端过期。：覆盖「不重启、不切后台、连续用超过 24h」。
     // 旧版只有冷启动和回前台才续，长时间亮屏使用到点必过期。
-    _sessionTimer = Timer.periodic(const Duration(hours: 6), (_) {
+    _sessionTimer = Timer.periodic(const Duration(days: 7), (_) {
       api.refreshSession().catchError((_) => false);
     });
 
@@ -175,24 +188,65 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     try {
       final adm = await api.adminConfig();
       if (adm.role.isNotEmpty && mounted) await st.setRole(adm.role);
-      // 【第三十五轮】两个来源合并，且不再用「持久化 hash 相等就不弹」。
-      // 旧版一旦某次启动写了 hash 但弹窗因时序没出现，之后内容不变就
-      // 永远不弹 —— 这正是「公告弹窗不显示」的主因。改成每次冷启动
-      // 只要公告非空就排队弹一次；hash 只在弹窗真正展示后才写。
-      final ann = adm.announcement.trim().isNotEmpty
-          ? adm.announcement.trim()
-          : serverAnn;
-      if (ann.isNotEmpty) {
-        if (mounted) await st.setSite(st.siteName, ann);
-        if (mounted) st.showAnnouncement(ann);
-      }
-    } catch (_) {
-      // admin/config 整个挂掉时，server-config 拿到的公告也要能弹
-      if (serverAnn.isNotEmpty && mounted) {
-        await st.setSite(st.siteName, serverAnn);
-        st.showAnnouncement(serverAnn);
-      }
+    } catch (_) {}
+    // 【第三十八轮】公告完全交给 _bootstrap（加载页期间预取 + 72h
+    // 静默判断），这里不再重复拉取、不再重复排队弹窗。
+    // 72h 静默期内连公告落盘都不做（角色/注册配置仍照常加载）。
+    if (serverAnn.isNotEmpty && mounted &&
+        !(await prefs.announcementMuted)) {
+      await st.setSite(st.siteName, serverAnn);
     }
+  }
+
+  /// 【第三十八轮】开屏 bootstrap：一次并行做完
+  ///   1. 拉更新仓库 json → 检查更新 + 下载/覆盖远程背景图
+  ///   2. 预取公告（勾选「72 小时不再提示」后静默期内完全不发请求）
+  /// 结果先落到 AppState.pendingAnnouncement，MainShell 一挂载就弹，
+  /// 不再出现「进首页过一会儿公告才冒出来」的延迟。
+  Future<void> _bootstrap(AppState st) async {
+    // --- 公告：静默期内不拉取任何公告数据 ---
+    final bool muted = await prefs.announcementMuted;
+    if (!muted) {
+      // 先用上次缓存立刻排队（哪怕网络慢也能第一时间弹）
+      final cached = await prefs.announcementCache;
+      if (cached.isNotEmpty && mounted) st.showAnnouncement(cached);
+      try {
+        final ann = await api.fetchAnnouncement();
+        if (ann.isNotEmpty) {
+          final cached = await prefs.announcementCache;
+          await prefs.setAnnouncementCache(ann);
+          // 缓存已先排队时，内容相同就不再重复 show
+          if (ann != cached && mounted) st.showAnnouncement(ann);
+        }
+      } catch (_) {}
+    }
+
+    // --- 云端配置：检查更新 + 背景图 ---
+    try {
+      final cfg = await fetchRemoteConfig();
+      if (cfg == null) return;
+      if (cfg.announcement.isNotEmpty && !muted) {
+        await prefs.setAnnouncementCache(cfg.announcement);
+        if (mounted) st.showAnnouncement(cfg.announcement);
+      }
+      await syncRemoteBackground(cfg, prefs, st);
+      // 检查更新（复用同一份 json，不再二次请求）：不在这里直接弹，
+      // 交给 _flushPendingUpdate 等 Navigator 就绪后再弹。
+      final info = cfg.toUpdateInfo();
+      if (info.versionCode > kCurrentVersionCode) {
+        _pendingUpdate = info;
+      }
+    } catch (_) {}
+  }
+
+  void _flushPendingUpdate() {
+    final UpdateInfo? info = _pendingUpdate;
+    if (info == null || !mounted) return;
+    if (_showSplash || !_ready) return; // 等加载页结束
+    final BuildContext? ctx = _navKey.currentContext;
+    if (ctx == null) return; // 等下一次 build
+    _pendingUpdate = null;
+    checkUpdate(ctx, prefs, preloaded: info);
   }
 
   @override
@@ -218,10 +272,14 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final st = context.watch<AppState>();
+    // 每次 build 后尝试消费挂起的更新弹窗；_showSplash 变 false 的那次
+    // build 会真正满足条件，此时 Navigator 也已就绪。
+    WidgetsBinding.instance.addPostFrameCallback((_) => _flushPendingUpdate());
     return GlassScope(
       brand: st.brand,
       dark: st.darkMode,
       child: MaterialApp(
+      navigatorKey: _navKey,
       title: 'YETV PLUS',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(brand: st.brand, dark: st.darkMode),
@@ -319,8 +377,59 @@ class _MainShellState extends State<MainShell> {
       if (mounted) {
         context.read<AppState>().addListener(_applyRefresh);
         context.read<AppState>().addListener(_onAnnouncement);
+        // 【第三十八轮】下载并转译完成 → 应用在前台时弹一条完成消息
+        context.read<DownloadService>().completionNotice
+            .addListener(_onDownloadCompleted);
         _onAnnouncement(); // 后台加载可能早于本页创建就已完成
       }
+    });
+  }
+
+  void _onDownloadCompleted() {
+    if (!mounted) return;
+    final String raw = context.read<DownloadService>().completionNotice.value;
+    if (raw.isEmpty) return;
+    final parts = raw.split('|');
+    if (parts.length < 2) return;
+    final String name = parts[1];
+    final String ad = parts.length > 2 ? parts[2] : '';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          backgroundColor: const Color(0xFFF7F8FA),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18)),
+          title: Row(
+            children: const [
+              Icon(Icons.check_circle_outline,
+                  color: Color(0xFF1E9E62), size: 22),
+              SizedBox(width: 8),
+              Text('下载完成',
+                  style: TextStyle(color: Color(0xFF1B1D24), fontSize: 16)),
+            ],
+          ),
+          content: Text('$name 已下载并转译完成$ad，可在下载页离线播放。',
+              style: const TextStyle(
+                  color: Color(0xFF1B1D24), fontSize: 13, height: 1.5)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('知道了',
+                  style: TextStyle(color: Color(0xFF2F6BFF))),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                setState(() => _current = 'download');
+              },
+              child: const Text('查看下载',
+                  style: TextStyle(color: Color(0xFF2F6BFF))),
+            ),
+          ],
+        ),
+      );
     });
   }
 
@@ -328,8 +437,14 @@ class _MainShellState extends State<MainShell> {
   /// 展示之后，避免在 listener 回调里 notifyListeners 触发重入，
   /// 也避免「写了 hash 但没弹成」导致以后再也不弹。
   void _onAnnouncement() {
-    if (!mounted || _announcementDialogShown) return;
+    if (!mounted) return;
     final st = context.read<AppState>();
+    if (_announcementDialogShown) {
+      // 【第三十八轮】缓存先弹、网络后到时不要再留着 pending，
+      // 否则 AppState 里一直挂着一份不会被消费的公告。
+      if (st.pendingAnnouncement.isNotEmpty) st.clearAnnouncement();
+      return;
+    }
     final ann = st.pendingAnnouncement;
     if (ann.isEmpty) return;
     _announcementDialogShown = true;
@@ -340,7 +455,7 @@ class _MainShellState extends State<MainShell> {
       if (!mounted) return;
       showDialog<void>(
         context: context,
-        builder: (_) => _AnnouncementDialog(text: ann),
+        builder: (_) => _AnnouncementDialog(text: ann, prefs: widget.prefs),
       );
     });
   }
@@ -357,6 +472,8 @@ class _MainShellState extends State<MainShell> {
   void dispose() {
     context.read<AppState>().removeListener(_applyRefresh);
     context.read<AppState>().removeListener(_onAnnouncement);
+    context.read<DownloadService>().completionNotice
+        .removeListener(_onDownloadCompleted);
     super.dispose();
   }
 
@@ -423,52 +540,106 @@ class _MainShellState extends State<MainShell> {
 }
 
 
-/// 公告弹窗（【第三十一轮】）：内容直接取服务端
-/// `/api/admin/config` 的 `Config.Announcement`，与网页端同源。
-class _AnnouncementDialog extends StatelessWidget {
+/// 公告弹窗（【第三十八轮】）：
+/// * 固定浅白背景 + 深色文字，**不读 AppState / GlassScope / 主题色**，
+///   用户改主题、切深色、换品牌色都不影响公告；
+/// * 「72 小时不再提示」勾选后写入静默期，期间连公告数据都不拉取。
+class _AnnouncementDialog extends StatefulWidget {
   final String text;
-  const _AnnouncementDialog({required this.text});
+  final Prefs prefs;
+  const _AnnouncementDialog({required this.text, required this.prefs});
+
+  @override
+  State<_AnnouncementDialog> createState() => _AnnouncementDialogState();
+}
+
+class _AnnouncementDialogState extends State<_AnnouncementDialog> {
+  bool _mute72h = false;
+
+  static const Color _bg = Color(0xFFF7F8FA);
+  static const Color _ink = Color(0xFF1B1D24);
+  static const Color _inkSoft = Color(0xFF5C6270);
+  static const Color _accent = Color(0xFF2F6BFF);
+
+  Future<void> _close() async {
+    if (_mute72h) await widget.prefs.muteAnnouncementFor72h();
+    if (mounted) Navigator.of(context).pop();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final st = context.watch<AppState>();
     return Dialog(
-      backgroundColor: Colors.transparent,
-      child: GlassCard(
-        radius: 20,
-        padding: const EdgeInsets.all(18),
+      backgroundColor: _bg,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              children: [
-                Icon(Icons.campaign_outlined, color: st.brand, size: 20),
-                const SizedBox(width: 8),
+              children: const [
+                Icon(Icons.campaign_outlined, color: _accent, size: 20),
+                SizedBox(width: 8),
                 Text('站点公告',
                     style: TextStyle(
-                        color: AppColors(st.darkMode).textPrimary,
+                        color: _ink,
                         fontSize: 16,
                         fontWeight: FontWeight.bold)),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 340),
+              constraints: const BoxConstraints(maxHeight: 320),
               child: SingleChildScrollView(
-                child: Text(text,
-                    style: TextStyle(
-                        color: AppColors(st.darkMode).textPrimary,
-                        fontSize: 13,
-                        height: 1.5)),
+                child: Text(widget.text,
+                    style: const TextStyle(
+                        color: _ink, fontSize: 13.5, height: 1.6)),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            // 72 小时不再提示：勾选后静默期内不再拉取公告数据
+            GestureDetector(
+              onTap: () => setState(() => _mute72h = !_mute72h),
+              behavior: HitTestBehavior.opaque,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Checkbox(
+                      value: _mute72h,
+                      activeColor: _accent,
+                      checkColor: Colors.white,
+                      side: const BorderSide(color: _inkSoft, width: 1.4),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (v) => setState(() => _mute72h = v ?? false),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text('72 小时内不再提示（期间不再拉取公告）',
+                        style: TextStyle(color: _inkSoft, fontSize: 11.5)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
             Align(
               alignment: Alignment.centerRight,
-              child: GlassOutlinedButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('知道了'),
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: _accent,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 20, vertical: 9),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: _close,
+                child: const Text('知道了', style: TextStyle(fontSize: 13)),
               ),
             ),
           ],

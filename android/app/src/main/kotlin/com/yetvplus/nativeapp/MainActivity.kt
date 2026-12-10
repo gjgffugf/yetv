@@ -94,6 +94,14 @@ class MainActivity : FlutterActivity() {
                         )
                         result.success(true)
                     }
+                    "notifyDownloadComplete" -> {
+                        DownloadForegroundService.complete(
+                            this,
+                            call.argument<String>("title") ?: "YETV PLUS 下载完成",
+                            call.argument<String>("message") ?: "视频已下载并转译完成"
+                        )
+                        result.success(true)
+                    }
                     "stopDownloadForeground" -> {
                         try {
                             stopService(

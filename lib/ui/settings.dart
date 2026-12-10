@@ -53,7 +53,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final st = context.read<AppState>(); // await 前取，避免跨异步用 BuildContext
     final x = await _picker.pickImage(source: ImageSource.gallery);
     if (x != null) {
+      // 【第三十八轮】用户手动选过背景 → 云端背景图不再覆盖当前显示
       await st.setBg(x.path, st.bgDim);
+      await widget.prefs.setBgUserPicked(true);
       if (mounted) setState(() {});
     }
   }

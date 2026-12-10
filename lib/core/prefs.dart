@@ -97,6 +97,62 @@ class Prefs {
   Future<void> setAnnouncementHash(String v) async =>
       (await sp).setString('announcement_hash', v);
 
+  // ---- 【第三十八轮】公告「72 小时不再提示」 ----
+  // 勾选后写 now+72h；静默期内连公告数据都不拉取（省流量、也不打扰）。
+  Future<int> get announcementMutedUntil async =>
+      (await sp).getInt('announcement_muted_until') ?? 0;
+  Future<bool> get announcementMuted async {
+    final int until = await announcementMutedUntil;
+    return DateTime.now().millisecondsSinceEpoch < until;
+  }
+  Future<void> muteAnnouncementFor72h() async {
+    final int until = DateTime.now().millisecondsSinceEpoch +
+        const Duration(hours: 72).inMilliseconds;
+    await (await sp).setInt('announcement_muted_until', until);
+  }
+  Future<void> clearAnnouncementMute() async =>
+      (await sp).remove('announcement_muted_until');
+
+  /// 公告预拉取缓存：开屏页先取到，进首页立即弹，不再有延迟。
+  Future<String> get announcementCache async =>
+      (await sp).getString('announcement_cache') ?? '';
+  Future<void> setAnnouncementCache(String v) async =>
+      (await sp).setString('announcement_cache', v);
+
+  // ---- 【第三十八轮】账号 token 7 天，不再 24 小时重置 ----
+  // 服务端 access token 仍可能 24h 过期，但那由请求级「静默重登」兜底；
+  // App 主动续期周期改为 7 天，避免频繁重置把用户踢下线。
+  Future<int> get lastTokenRefreshAt async =>
+      (await sp).getInt('last_token_refresh_at') ?? 0;
+  Future<void> setLastTokenRefreshAt(int v) async =>
+      (await sp).setInt('last_token_refresh_at', v);
+
+  // ---- 【第三十八轮】开屏页 24 小时显示一次 + 远程背景版本 ----
+  Future<int> get lastSplashShownAt async =>
+      (await sp).getInt('last_splash_shown_at') ?? 0;
+  Future<void> setLastSplashShownAt(int v) async =>
+      (await sp).setInt('last_splash_shown_at', v);
+  Future<bool> shouldShowSplash async {
+    final int last = await lastSplashShownAt;
+    return DateTime.now().millisecondsSinceEpoch - last >=
+        const Duration(hours: 24).inMilliseconds;
+  }
+  /// 远程背景图的云端版本标识（hash / 时间戳），变化才重新下载覆盖。
+  Future<String> get remoteBgVersion async =>
+      (await sp).getString('remote_bg_version') ?? '';
+  Future<void> setRemoteBgVersion(String v) async =>
+      (await sp).setString('remote_bg_version', v);
+  /// 远程背景图落盘路径（永久保存，不随缓存清理）。
+  Future<String> get remoteBgPath async =>
+      (await sp).getString('remote_bg_path') ?? '';
+  Future<void> setRemoteBgPath(String v) async =>
+      (await sp).setString('remote_bg_path', v);
+  /// 用户是否手动从相册选过背景：选过就不再被远程图覆盖。
+  Future<bool> get bgUserPicked async =>
+      (await sp).getBool('bg_user_picked') ?? false;
+  Future<void> setBgUserPicked(bool v) async =>
+      (await sp).setBool('bg_user_picked', v);
+
   /// 默认 0：不再给背景蒙灰。只有用户在设置里拖过「暗化程度」才存值。
   Future<double> get bgDim async {
     final p = await sp;

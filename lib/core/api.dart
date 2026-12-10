@@ -177,12 +177,20 @@ class Api {
   /// 服务端 access token 约 24 小时过期；提前换 cookie 后，24h 后
   /// 第一次搜索不会再撞上 "Access token expired" 纯文本。
   /// 没登录 / 没记住密码时直接跳过，绝不动当前有效的 cookie。
+  /// 【第三十八轮】账号 token 不再每 24 小时（更不会每 6 小时）重置，
+  /// 主动续期周期改为 7 天。服务端 access token 若中途过期，仍由
+  /// 请求级 _silentRelogin 无感兜底，用户不会被踢下线。
+  static const int kTokenRefreshIntervalMs = 7 * 24 * 60 * 60 * 1000;
+
   Future<bool> refreshSession() async {
     if ((await prefs.cookie).isEmpty) return false;
     final now = DateTime.now().millisecondsSinceEpoch;
-    // 冷启动 / 回前台 / 6h 定时器可能扎堆，5 分钟内只真正换一次。
     if (now - _lastRefreshAt < 5 * 60 * 1000) return true;
-    return _silentRelogin();
+    final int last = await prefs.lastTokenRefreshAt;
+    if (now - last < kTokenRefreshIntervalMs) return true;
+    final bool ok = await _silentRelogin();
+    if (ok) await prefs.setLastTokenRefreshAt(now);
+    return ok;
   }
 
   Future<void> _fireExpired() async {
@@ -494,6 +502,23 @@ class Api {
       categories: categories.where((e) => e.isNotEmpty).toList(),
       role: role,
     );
+  }
+
+  /// 【第三十八轮】公告专用拉取：加载页一启动就并行发起，避免进首页
+  /// 才请求造成弹窗延迟。72 小时静默期由调用方判断是否调用本方法，
+  /// 静默期内连这一个请求都不发。
+  Future<String> fetchAnnouncement() async {
+    try {
+      final adm = await adminConfig();
+      final a = adm.announcement.trim();
+      if (a.isNotEmpty) return a;
+    } catch (_) {}
+    try {
+      final cfg = await serverConfig();
+      final a = cfg.announcement.trim();
+      if (a.isNotEmpty) return a;
+    } catch (_) {}
+    return '';
   }
 
   Future<List<VideoItem>> search(String q) async {

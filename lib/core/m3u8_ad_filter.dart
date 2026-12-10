@@ -6,7 +6,9 @@ import 'package:path_provider/path_provider.dart';
 /// M3U8 去广告 —— 完全对齐网页端 `filterAdsFromM3U8` 的逻辑，默认开启，无开关。
 ///
 /// 网页源码规则（逐条照搬，不改判定条件）：
-///   1. 跳过所有 `#EXT-X-DISCONTINUITY`
+///   1. 遇到 `#EXT-X-DISCONTINUITY` 先按段切开，累计每段 #EXTINF 时长，
+///      只保留最长的一段（正片），其余整段是广告 —— 这是关键，
+///      广告分片 URL 通常不含任何关键字，光删标记行根本没用
 ///   2. 遇到 `#EXTINF:` 时检查下一行 URL；命中任一广告关键字就
 ///      连 EXTINF 行 + URL 行一起跳过
 ///   3. 其余行原样保留
@@ -36,19 +38,80 @@ class M3u8AdFilter {
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
 
   /// 与网页端 `filterAdsFromM3U8(type, m3u8Content)` 等价。
-  static String filter(String m3u8Content) {
+  ///
+  /// 【第三十八轮修复「下载剧集没有去广告」】旧版只做了两件事：
+  /// 删 DISCONTINUITY 标记行 + 按 URL 关键字删分片。但国内采集源插广告
+  /// 的主流做法是把广告段用 `#EXT-X-DISCONTINUITY` 整段塞进清单，分片
+  /// URL 往往就是普通 `.ts`（不含 sponsor / /ad/ 等任何关键字）。
+  /// 结果 filter() 什么都没删，下载出来的 MP4 自然带着广告。
+  /// 网页端真正的规则是：按 DISCONTINUITY 切段，累计每段 #EXTINF 时长，
+  /// **只保留最长的那一段（正片）**，其余整段丢弃；关键字规则作为补充。
+  /// [dropAdSegments] 仅下载链路开启：在线播放保持网页端原语义
+  /// （只删标记行，不丢段），避免某些源用 DISCONTINUITY 标记码率切换
+  /// 时被误删内容；下载则必须整段丢掉广告，否则成品 MP4 带广告。
+  static String filter(String m3u8Content, {bool dropAdSegments = true}) {
     if (m3u8Content.isEmpty) return '';
-    final List<String> lines = m3u8Content.split('\n');
+    final List<String> raw = m3u8Content.split('\n');
+
+    bool isDisc(String l) {
+      final String t = l.trim();
+      return t.startsWith('#EXT-X-DISCONTINUITY') &&
+          !t.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE');
+    }
+
+    // 只对「媒体清单」做分段：master playlist 没有 #EXTINF，不能乱切。
+    final bool isMedia = raw.any((String l) => l.trim().startsWith('#EXTINF:'));
+    List<String> lines = raw;
+    if (dropAdSegments && isMedia && raw.any(isDisc)) {
+      final List<List<String>> parts = <List<String>>[<String>[]];
+      for (final String l in raw) {
+        if (isDisc(l)) {
+          parts.add(<String>[]);
+        } else {
+          parts.last.add(l);
+        }
+      }
+      double bestDur = -1;
+      int bestIdx = 0;
+      for (int p = 0; p < parts.length; p++) {
+        double d = 0;
+        for (final String l in parts[p]) {
+          final String t = l.trim();
+          if (t.startsWith('#EXTINF:')) {
+            d += double.tryParse(t.substring(8).split(',').first.trim()) ?? 0;
+          }
+        }
+        if (d > bestDur) {
+          bestDur = d;
+          bestIdx = p;
+        }
+      }
+      // 播放列表级标签（#EXTM3U / VERSION / TARGETDURATION /
+      // MEDIA-SEQUENCE / #EXT-X-KEY …）必须保留，否则 AES 分片解不开。
+      final List<String> header = <String>[];
+      for (final String l in raw) {
+        final String t = l.trim();
+        if (t.startsWith('#EXTINF:')) break;
+        if (isDisc(l)) continue;
+        if (t.isNotEmpty) header.add(l);
+      }
+      final List<String> kept = <String>[...header, ...parts[bestIdx]];
+      if (raw.any((String l) => l.trim().startsWith('#EXT-X-ENDLIST')) &&
+          !kept.any((String l) => l.trim().startsWith('#EXT-X-ENDLIST'))) {
+        kept.add('#EXT-X-ENDLIST');
+      }
+      lines = kept;
+    }
+
+    // 关键字规则：即便没有 DISCONTINUITY，命中广告域名的分片也要删。
     final List<String> out = <String>[];
     int i = 0;
     while (i < lines.length) {
       final String line = lines[i];
-      // 跳过 #EXT-X-DISCONTINUITY 标识
-      if (line.contains('#EXT-X-DISCONTINUITY')) {
+      if (isDisc(line)) {
         i++;
         continue;
       }
-      // 如果是 EXTINF 行，检查下一行 URL 是否包含广告关键字
       if (line.contains('#EXTINF:')) {
         if (i + 1 < lines.length) {
           final String next = lines[i + 1];
@@ -144,7 +207,7 @@ class M3u8AdFilter {
     try {
       final Uri base = Uri.parse(originalUrl);
       final String raw = await _fetch(originalUrl);
-      String clean = filter(raw);
+      String clean = filter(raw, dropAdSegments: false);
 
       // 主清单：自己抓第一份子清单、同样过滤，再把子清单地址改成本地文件。
       // 否则播放器会去请求未过滤的原始子清单，广告又回来了。
@@ -154,7 +217,8 @@ class M3u8AdFilter {
           if (ls[i].trim().startsWith('#EXT-X-STREAM-INF') && i + 1 < ls.length) {
             final String subUrl = _resolve(base, ls[i + 1].trim());
             final String subClean = _absolutize(
-                filter(await _fetch(subUrl)), Uri.parse(subUrl));
+                filter(await _fetch(subUrl), dropAdSegments: false),
+                Uri.parse(subUrl));
             final File sub = await _write(subClean, 'sub');
             ls[i + 1] = Uri.file(sub.path).toString();
             break;

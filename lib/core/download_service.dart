@@ -146,6 +146,11 @@ class DownloadTask {
   String zipPath;
   int zipPercent;
   String zipMessage;
+  /// 【第三十八轮】任务创建时间（毫秒时间戳）：下载页显示「添加于」，
+  /// 并据此结合当前速度估算预计剩余时间。
+  int createdAt;
+  /// 本次下载过滤掉的广告分片数：卡片上明确展示「已去除 N 个广告」。
+  int adRemoved;
 
   DownloadTask({
     required this.id,
@@ -175,7 +180,10 @@ class DownloadTask {
     this.zipPath = '',
     this.zipPercent = 0,
     this.zipMessage = '',
-  }) : bundleChildren = bundleChildren ?? <BundleChild>[];
+    int? createdAt,
+    this.adRemoved = 0,
+  })  : createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
+        bundleChildren = bundleChildren ?? <BundleChild>[];
 
   bool get active =>
       status == DownloadStatus.running ||
@@ -212,6 +220,8 @@ class DownloadTask {
         'zipPath': zipPath,
         'zipPercent': zipPercent,
         'zipMessage': zipMessage,
+        'createdAt': createdAt,
+        'adRemoved': adRemoved,
       };
 
   factory DownloadTask.fromJson(Map<String, dynamic> m) => DownloadTask(
@@ -247,6 +257,8 @@ class DownloadTask {
         zipPath: m['zipPath'] ?? '',
         zipPercent: m['zipPercent'] ?? 0,
         zipMessage: m['zipMessage'] ?? '',
+        createdAt: m['createdAt'] ?? 0,
+        adRemoved: m['adRemoved'] ?? 0,
       );
 
   static String encode(List<DownloadTask> list) =>
@@ -558,7 +570,9 @@ class DownloadService extends ChangeNotifier {
           });
           timers.add(tm);
           try {
-            await _run(child);
+            // 整合下载的每集只是子任务：不发 heads-up / 不弹应用内弹窗，
+            // 等整个 ZIP 打包完成由主任务统一提醒一次。
+            await _run(child, announce: false);
           } catch (_) {}
           tm.cancel();
           final c = t.bundleChildren[i];
@@ -631,6 +645,7 @@ class DownloadService extends ChangeNotifier {
         t.percent = 100;
         t.status = DownloadStatus.completed;
         t.message = '已打包 ${entries.length} 集 → ${t.title}';
+        _announceCompleted(t);
       } catch (e) {
         t.status = DownloadStatus.failed;
         t.zipMessage = '压缩失败：$e';
@@ -790,7 +805,38 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
-  Future<void> _run(DownloadTask t) async {
+  /// 当前任务是否是 m3u8：有些采集源的剧集地址不带 `.m3u8` 后缀
+  /// （如 `?url=...` / 重写路径），旧版因此错走「直链下载」分支，把
+  /// 整个播放列表当成视频文件存下来 —— 这既没有去广告也没有转译。
+  /// 这里改用「先抓一小段内容判断是否 #EXTM3U」，不依赖 URL 后缀。
+  Future<bool> _detectM3u8(DownloadTask t, CancelToken token) async {
+    if (t.url.contains('.m3u8')) return true;
+    final low = t.url.toLowerCase();
+    for (final e in const ['.mp4', '.mkv', '.avi', '.flv', '.mov', '.webm']) {
+      if (low.contains(e)) return false;
+    }
+    try {
+      final r = await _dio.get<ResponseBody>(
+        t.url,
+        cancelToken: token,
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: {'User-Agent': _ua, 'Accept': '*/*'},
+        ),
+      );
+      final buf = <int>[];
+      await for (final c in r.data!.stream) {
+        buf.addAll(c);
+        if (buf.length >= 512) break;
+      }
+      final head = utf8.decode(buf, allowMalformed: true).trimLeft();
+      return head.startsWith('#EXTM3U');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _run(DownloadTask t, {bool announce = true}) async {
     t.status = DownloadStatus.running;
     t.speedBps = 0;
     t.message = '正在连接…';
@@ -799,8 +845,10 @@ class DownloadService extends ChangeNotifier {
 
     final token = CancelToken();
     _tokens[t.id] = token;
+    bool isPlaylist = false;
     try {
-      if (t.url.contains('.m3u8')) {
+      isPlaylist = await _detectM3u8(t, token);
+      if (isPlaylist) {
         await _downloadM3u8(t, token);
       } else {
         await _downloadDirect(t, token);
@@ -810,7 +858,7 @@ class DownloadService extends ChangeNotifier {
         t.speedBps = 0;
         // m3u8 合并出来的是 .ts：自动启动内置 ffmpeg 转封装成 mp4
         final needConvert = t.filePath.toLowerCase().endsWith('.ts') ||
-            t.url.contains('.m3u8');
+            t.url.contains('.m3u8') || isPlaylist;
         if (needConvert && t.filePath.isNotEmpty) {
           t.status = DownloadStatus.converting;
           t.convertPercent = 0;
@@ -823,6 +871,11 @@ class DownloadService extends ChangeNotifier {
           t.status = DownloadStatus.completed;
           t.message = '已完成';
         }
+      }
+      // 【第三十八轮】下载 +（按需）转译全部完成后，发前台消息弹窗。
+      // 只有真正 completed 才发，暂停 / 失败 / 取消都不打扰用户。
+      if (announce && t.status == DownloadStatus.completed) {
+        _announceCompleted(t);
       }
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
@@ -846,6 +899,24 @@ class DownloadService extends ChangeNotifier {
       await _persist();
       _notify();
     }
+  }
+
+  /// 完成通知 + 应用内弹窗事件（MainShell 订阅 completionNotice）。
+  final ValueNotifier<String> completionNotice = ValueNotifier<String>('');
+  final Set<String> _announced = <String>{};
+  void _announceCompleted(DownloadTask t) {
+    if (_announced.contains(t.id)) return;
+    _announced.add(t.id);
+    final String name = t.episodeName.isEmpty
+        ? t.title
+        : '${t.title} · ${t.episodeName}';
+    final String ad = t.adRemoved > 0 ? ' · 已去除 ${t.adRemoved} 个广告分片' : '';
+    unawaited(DownloadForeground.complete(
+      title: '下载完成：$name',
+      message: '视频已下载并转译完成$ad，可离线播放',
+    ));
+    completionNotice.value =
+        '${DateTime.now().millisecondsSinceEpoch}|$name|$ad';
   }
 
   /// 下载完成后：调用内置 ffmpeg 把 .ts 转封装成 .mp4（-c copy，属性不变）
@@ -1102,6 +1173,7 @@ class DownloadService extends ChangeNotifier {
         .where((e) => e.isNotEmpty)
         .toList();
     if (removed > 0) {
+      t.adRemoved = removed;
       t.message = '已跳过 $removed 个广告分片';
       _notify();
     }

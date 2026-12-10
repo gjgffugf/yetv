@@ -70,29 +70,34 @@ Future<UpdateInfo?> fetchUpdate() async {
 
 /// 每次进入应用调用；有新版本弹窗，force=true 时不提供「稍后再说」
 Future<void> checkUpdate(BuildContext context, Prefs prefs,
-    {bool showNoUpdate = false}) async {
-  // 轻提示：先告诉用户「正在检查更新」，请求回来后再替换成结果
+    {bool showNoUpdate = false, UpdateInfo? preloaded}) async {
+  // 轻提示：手动检查（要真的发请求）才显示「正在检查更新」；
+  // 开屏 bootstrap 已复用同一份 json，直接出结果，不再闪一下转圈。
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger?.hideCurrentSnackBar();
-  messenger?.showSnackBar(
-    const SnackBar(
-      content: Row(
-        children: [
-          SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-          SizedBox(width: 10),
-          Text('正在检查更新…'),
-        ],
+  if (preloaded == null) {
+    messenger?.showSnackBar(
+      const SnackBar(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 10),
+            Text('正在检查更新…'),
+          ],
+        ),
+        duration: Duration(seconds: 30),
+        behavior: SnackBarBehavior.floating,
       ),
-      duration: Duration(seconds: 30),
-      behavior: SnackBarBehavior.floating,
-    ),
-  );
+    );
+  }
 
-  final info = await fetchUpdate();
+  // 【第三十八轮】开屏 bootstrap 已拉过同一份 json：直接复用，
+  // 不再发第二次网络请求（preloaded 为 null 时保持原行为）。
+  final info = preloaded ?? await fetchUpdate();
   messenger?.hideCurrentSnackBar();
   if (!context.mounted) return;
 

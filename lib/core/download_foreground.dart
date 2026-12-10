@@ -47,4 +47,19 @@ class DownloadForeground {
       await _ch.invokeMethod<void>('stopDownloadForeground');
     } catch (_) {}
   }
+
+  /// 【第三十八轮】下载视频 + 转译真正完成后，发一条「前台消息弹窗」：
+  /// 高优先级的 heads-up 通知（即使 App 在后台也会弹出），点击打开 App。
+  /// 与常驻进度通知分开的独立 channel，不会覆盖进行中任务的进度。
+  static Future<void> complete({
+    required String title,
+    required String message,
+  }) async {
+    try {
+      await _ch.invokeMethod<void>('notifyDownloadComplete', <String, dynamic>{
+        'title': title,
+        'message': message,
+      });
+    } catch (_) {}
+  }
 }

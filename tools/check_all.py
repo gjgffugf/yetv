@@ -1421,7 +1421,7 @@ def check_ui_and_download_fixes():
             add("E", "开屏页仍保留失败重试 UI（已不联网）")
     mn31 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
     if mn31:
-        for k in ("_backgroundLoad(st)", "_showSplash = true;",
+        for k in ("_backgroundLoad(st)", "shouldShowSplash()",
                   "builder: (BuildContext context, Widget? child) => Stack(",
                   "fit: StackFit.expand", "const FloatingProgress()",
                   "DirectPlayPage(", "_onAnnouncement",
@@ -1629,7 +1629,7 @@ def check_ui_and_download_fixes():
     mn35 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
     if mn35:
         for k in ("_announcementDialogShown", "serverAnn",
-                  "ann.hashCode.toString()", "AppColors(st.darkMode).textPrimary"):
+                  "ann.hashCode.toString()"):
             if k not in mn35:
                 add("E", f"main.dart 缺 {k}")
         if "if (h != await prefs.announcementHash)" in mn35:
@@ -1670,15 +1670,16 @@ def check_ui_and_download_fixes():
     if sc36 and "e is SessionExpiredException" not in sc36:
         add("E", "搜索页未对会话过期做友好提示（会显示 FormatException）")
     hm36 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
-    if hm36:
-        if "height: 44," not in hm36 or "height: 38," not in hm36:
-            add("E", "首页分类栏高度未随 1 倍字体复原")
+    # 【第三十八轮】顶部两行分类栏已换成「轮播 + 筛选气泡」，
+    # 不再有 44/38 两条 ListView，但字体仍必须是 1 倍。
+    if hm36 and ("textScaler" in hm36 or "TextScaler.linear" in hm36):
+        add("E", "首页字体缩放回退失效")
     # 只校验代码里的轮次标记：三个仓各自有 README，跨仓检查会误报。
     if ap36 and "第三十六轮" not in ap36:
         add("E", "api.dart 缺第三十六轮轮次标记")
     info.append("第三十六轮：24h token 自动续期 / 友好过期提示 / 字体 1 倍 检查完成")
 
-    # ---- 第三十七轮：24h 真正根治（重登去 cookie / 不踢登录 / 6h 定时 / 外部源降级） ----
+    # ---- 第三十七轮：24h 真正根治（重登去 cookie / 不踢登录 / 定时 / 外部源降级） ----
     ap37 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
     if ap37:
         for k in ("_headers({bool withCookie = true})",
@@ -1695,7 +1696,7 @@ def check_ui_and_download_fixes():
             add("E", "api.dart 仍有裸 jsonDecode（外部源 token 过期会抛 FormatException）")
     mn37 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
     if mn37:
-        for k in ("Timer.periodic(const Duration(hours: 6)",
+        for k in ("Timer.periodic(const Duration(days: 7)",
                   "api.onSessionExpired = null", "_sessionTimer?.cancel()"):
             if k not in mn37:
                 add("E", f"main.dart 缺 {k}")
@@ -1723,6 +1724,103 @@ def check_ui_and_download_fixes():
         if t37 and ("textScaler" in t37 or "TextScaler.linear" in t37):
             add("E", f"{rel37} 仍有字体缩放（应为 1 倍）")
     info.append("第三十七轮：重登去cookie/不清登录态/6h定时续期/外部源静默降级/字体1倍 检查完成")
+
+    # ---- 第三十八轮：下载去广告 / 任务卡片进度与时间 / 公告浅白+72h / 完成弹窗 / 首页轮播 / 云端配置 ----
+    af38 = _read(F("lib/core/m3u8_ad_filter.dart",
+                   "YETVPlusFlutter/lib/core/m3u8_ad_filter.dart"))
+    if af38:
+        for k in ("raw.any(isDisc)", "bestDur", "parts[bestIdx]",
+                  "#EXT-X-DISCONTINUITY-SEQUENCE"):
+            if k not in af38:
+                add("E", f"m3u8_ad_filter.dart 缺 {k}（下载去广告分段规则）")
+    ds38 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds38:
+        for k in ("createdAt", "adRemoved", "_detectM3u8(",
+                  "completionNotice", "_announceCompleted(",
+                  "DownloadForeground.complete("):
+            if k not in ds38:
+                add("E", f"download_service.dart 缺 {k}")
+    fg38 = _read(F("lib/core/download_foreground.dart",
+                   "YETVPlusFlutter/lib/core/download_foreground.dart"))
+    if fg38 and "notifyDownloadComplete" not in fg38:
+        add("E", "下载完成 heads-up 通知通道未接")
+    kt38 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/DownloadForegroundService.kt"))
+    if kt38 and ("DONE_CHANNEL_ID" not in kt38 or "IMPORTANCE_HIGH" not in kt38):
+        add("E", "原生缺完成态高优先级通知")
+    dw38 = _read(F("lib/ui/downloads.dart",
+                   "YETVPlusFlutter/lib/ui/downloads.dart"))
+    if dw38:
+        for k in ("AnimationController", "_etaText(", "_taskTimeText(",
+                  "_progressUnknown(", "已去除"):
+            if k not in dw38:
+                add("E", f"downloads.dart 缺 {k}（卡片进度/时间）")
+        # 注释里会提到「旧版 TweenAnimationBuilder」，只匹配真实泛型调用
+        if "TweenAnimationBuilder<" in dw38:
+            add("E", "下载进度条仍用会被 rebuild 重置的 TweenAnimationBuilder")
+    mn38 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn38:
+        for k in ("_bootstrap(st)", "announcementMuted",
+                  "fetchAnnouncement()", "_bootstrap",
+                  "muteAnnouncementFor72h", "_onDownloadCompleted",
+                  "Color(0xFFF7F8FA)", "shouldShowSplash()",
+                  "syncRemoteBackground(", "days: 7"):
+            if k not in mn38:
+                add("E", f"main.dart 缺 {k}")
+        if "AppColors(st.darkMode).textPrimary" in mn38 and "_AnnouncementDialog" in mn38:
+            add("E", "公告弹窗仍受主题色影响（应为固定浅白）")
+    rc38 = _read(F("lib/core/remote_config.dart",
+                   "YETVPlusFlutter/lib/core/remote_config.dart"))
+    if rc38:
+        for k in ("fetchRemoteConfig()", "syncRemoteBackground(",
+                  "remoteBgFilePath()", "bgVersion", "bgTag",
+                  "toUpdateInfo()"):
+            if k not in rc38:
+                add("E", f"remote_config.dart 缺 {k}")
+    up38 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up38 and "UpdateInfo? preloaded" not in up38:
+        add("E", "检查更新未支持复用已拉取配置（会二次请求）")
+    pf38 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf38:
+        for k in ("announcementMutedUntil", "muteAnnouncementFor72h",
+                  "lastTokenRefreshAt", "shouldShowSplash",
+                  "remoteBgVersion", "bgUserPicked"):
+            if k not in pf38:
+                add("E", f"prefs.dart 缺 {k}")
+    ap38 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    if ap38 and "kTokenRefreshIntervalMs = 7 * 24" not in ap38:
+        add("E", "账号 token 仍按 24 小时重置（应为 7 天）")
+    hm38 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm38:
+        for k in ("_HomeCarousel", "_FilterBubble", "_showFilterBubble(",
+                  "filter_list_rounded", "kMajors", "movieSubs",
+                  "Timer.periodic(const Duration(milliseconds: 4500)"):
+            if k not in hm38:
+                add("E", f"home.dart 缺 {k}（轮播/筛选气泡）")
+        if "height: 44," in hm38 or "height: 38," in hm38:
+            add("E", "首页仍残留旧两行分类栏（应改为筛选气泡）")
+    sp38 = _read(F("lib/ui/splash.dart", "YETVPlusFlutter/lib/ui/splash.dart"))
+    if sp38:
+        for k in ("_steps", "正在拉取云端配置", "_stepTimer"):
+            if k not in sp38:
+                add("E", f"splash.dart 缺 {k}（加载页配置步骤）")
+    # 第三十八轮收尾硬约束
+    if af38 and "dropAdSegments" not in af38:
+        add("E", "在线播放未与下载分段去广告解耦（可能误删正片段）")
+    if ds38 and "announce: false" not in ds38:
+        add("E", "整合下载每个子任务都会重复弹完成通知")
+    if mn38 and ("navigatorKey: _navKey" not in mn38 or
+                 "_flushPendingUpdate()" not in mn38):
+        add("E", "更新弹窗未等 Navigator 就绪（开屏期间可能崩溃）")
+    sp38b = _read(F("lib/ui/splash.dart", "YETVPlusFlutter/lib/ui/splash.dart"))
+    if sp38b and "bgPath" not in sp38b:
+        add("E", "开屏页仍只用内置背景（应优先远程图）")
+    if rc38 and ("r.statusCode != 200" not in rc38 or "0x89" not in rc38):
+        add("E", "远程背景下载缺状态码/图片头校验")
+    ma38 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt"))
+    if ma38 and "notifyDownloadComplete" not in ma38:
+        add("E", "MainActivity 未接下载完成通知通道")
+    info.append("第三十八轮：下载去广告/卡片进度与时间/公告浅白72h/完成弹窗/首页轮播筛选/云端配置背景/token7天 检查完成")
 
 
 check_liquid_glass()

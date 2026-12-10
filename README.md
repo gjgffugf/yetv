@@ -151,6 +151,122 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第三十八轮：下载去广告 / 公告浅白 72h / 首页轮播 / 云端背景（2026-12-10）
+
+### 1. 下载的剧集没有去广告（两个真因）
+
+**① 广告是整段插进来的，不是靠 URL 关键字**
+网页端 `filterAdsFromM3U8` 的逐行规则只删 `#EXT-X-DISCONTINUITY` 标记行
+和命中 `sponsor / /ad/ ...` 的 EXTINF+URL 对。但采集源常见做法是：
+用 `#EXT-X-DISCONTINUITY` 把一段广告（分片 URL 全是普通 `.ts`，不含任何
+关键字）包起来插在正片前/中/后。旧版 `filter()` 命中 0 条，成品 MP4
+自然带着广告（已跳过 N 个广告分片也永远显示 0）。
+
+`filter()` 现在按 DISCONTINUITY 切段，累计每段 `#EXTINF` 时长，
+**只保留最长的一段（正片）**，播放列表级标签（`#EXTM3U` / `KEY` /
+`MEDIA-SEQUENCE` / `ENDLIST`）保留，AES 分片仍能解密；关键字规则保留
+作补充。`#EXT-X-DISCONTINUITY-SEQUENCE` 不参与切段。
+在线播放 `prepare()` 传 `dropAdSegments: false`，保持网页端原语义，
+避免把「码率切换」的 DISCONTINUITY 误删成正片丢失。
+
+**② URL 不带 .m3u8 时走错分支**
+`_run()` 旧版用 `t.url.contains('.m3u8')` 判断。采集源给的剧集地址常是
+重写路径 / `?url=...`，于是整个播放列表被当成视频文件下载下来 —— 既
+没去广告也没转译。现在 `_detectM3u8()` 先抓前 512 字节判断是否
+`#EXTM3U`（明确 .mp4/.mkv 等后缀直接跳过嗅探），不依赖 URL 后缀。
+
+下载页卡片额外显示「已去除 N 个广告分片」。
+
+### 2. 下载页任务卡片没有进度
+
+`_SmoothProgress` 旧版是 `TweenAnimationBuilder`：下载引擎每 200ms
+`notifyListeners()` 一次，每次 rebuild 都新建 Tween → 动画反复从头跑，
+视觉上进度条一直空着。现在换成 `AnimationController` 的 StatefulWidget，
+只有目标百分比变化才 `animateTo`；总大小未知时直接走不确定态动画。
+
+同时新增：**任务添加时间**（今天显示时刻、跨天显示日期）、
+**预计剩余时间**（优先按实时网速 / 剩余字节，其次按「已完成比例 vs
+已耗时」外推，都没有显示「计算中」）、大号百分比、分片数与已下载字节。
+
+### 3. 公告弹窗
+
+- **不受个性化影响**：固定 `Color(0xFFF7F8FA)` 浅白底 + 深色字，
+  不读 `AppState` / `GlassScope` / 主题色 / 品牌色；换深色模式、换主题
+  都不会变。
+- **加载页就加载**：`_bootstrap()` 在法阵开屏期间并行预取
+  （`api.fetchAnnouncement()` → admin/config 多路径 → server-config 兜底），
+  并先用本地缓存立刻排队；MainShell 一挂载就弹，无延迟。
+- **72 小时不再提示**：勾选写 `announcement_muted_until`，静默期内
+  **连公告请求都不发**（`fetchAnnouncement` / 远程 json 的 announcement
+  字段 / `_backgroundLoad` 的公告落盘全部跳过）；角色与注册配置照常加载。
+- 缓存先弹、网络后到且内容相同不重复弹；内容不同只更新缓存，下次启动生效。
+
+### 4. 下载完成前台消息弹窗
+
+- 原生新增独立高优先级 channel `yetvplus_download_done`
+  （`IMPORTANCE_HIGH` + 声音/振动 + heads-up），下载并转译全部完成后
+  弹通知，点击回 App；与常驻进度通知互不覆盖。
+- App 在前台时同步弹「下载完成」对话框（可一键跳下载页）。
+- 整合下载的每集是子任务，`_run(child, announce: false)` 不弹；
+  只有整个 ZIP 打包完成由主任务统一提醒一次。
+
+### 5. 首页改版（对齐网页端）
+
+- 上半部 `_HomeCarousel`：**影视海报封面轮换图**，4.5s 自动轮播 +
+  手动滑动 + 指示点 + 渐变遮罩 + 片名/年份/评分 + 点击直达详情。
+  数据复用当前栏目已加载榜单，不额外发请求。
+- 下半部 3 列海报网格、分页/补量/切栏目零重加载逻辑**完全保留**。
+- 两行分类栏移除，改为轮换图与网格之间一行间隙右边的
+  **`filter_list_rounded` 筛选按钮**（原蓝色图标改掉），点击弹 tips
+  气泡（带指向小三角、浅白底）：默认「热门」；大分类
+  热门/电影/动漫/电视剧/综艺/纪录片，**只有电影展开子分类**
+  （含新增的「动画」「恐怖」等），其他大分类点即应用。
+
+### 6. 加载页 / 云端配置 / 远程背景
+
+- 加载页**每 24 小时显示一次**（`shouldShowSplash`），期间并行：
+  拉更新仓库 json → 检查更新（复用同一份，不二次请求）+ 同步背景图
+  + 预取公告；步骤文案轮播显示，时长 2.2s。
+- `remote_config.dart` 与「检查更新」同源（同一 json、同一组镜像）：
+  `bgUrl / backgroundUrl / bg` 取背景直链，`bgVersion / bgHash /
+  bgUpdatedAt` 取版本；版本变化或文件缺失才重新下载，下载后**原子覆盖**
+  并永久保存在应用私有目录；带 HTTP 200 + JPEG/PNG/WEBP 文件头校验，
+  网关错误页不会被当背景图。
+- 不再每次启动随机换内置图；用户从相册选过背景则只下载不覆盖。
+- 开屏页也优先用已保存的远程图，内置 `bg_default.jpg` 仅首次安装兜底。
+
+**json 字段约定**（沿用现有 `yetvplusupdate.json`，新增 3 个可选字段）：
+```json
+{
+  "versionCode": 4, "versionName": "1.0.3", "apkUrl": "...", "changelog": "...",
+  "force": false,
+  "bgUrl": "https://.../bg.jpg",
+  "bgVersion": "20261210",
+  "announcement": "站点公告内容"
+}
+```
+`bgVersion` 变化即重新下载覆盖；不配则用 `bgUrl` 本身当版本标识。
+`announcement` 作为服务端 `/api/admin/config` 拿不到时的兜底来源。
+
+### 7. 账号 token 7 天
+
+主动续期周期由 6h / 24h 改为 **7 天**（`kTokenRefreshIntervalMs`），
+定时器同步改 `Timer.periodic(Duration(days: 7))`。服务端 access token
+若中途过期，仍由第三十七轮的请求级「不带旧 cookie 静默重登 → 重发」
+无感兜底，**既不会每 24 小时重置，也不会被踢下线**。
+
+### 8. 说明与限制
+
+- 本次给的 36 个链接（站点、豆瓣代理、采集源、GitHub、图片）在沙盒
+  侧全部返回「资源解析服务请求失败」，属出口策略，非源站故障。因此
+  **网页端首页源码无法读取**，轮播按「与网页端相似的 banner 形态」实现，
+  不是逐像素复刻；若提供 `src/app/page.tsx` 内容可进一步对齐。
+- 远程 json 的字段名按常见命名做了多别名兼容，实际字段若不同，把
+  `yetvplusupdate.json` 片段发来即可写死。
+- 沙盒无 Flutter/Android SDK，未实机编译；Kotlin 原版本轮未改动。
+
+---
+
 ## 第三十七轮：24h token 过期真正根治 + 字体回退 1 倍（2026-12-09）
 
 ### 现象

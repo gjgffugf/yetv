@@ -88,6 +88,10 @@ class _HomePageState extends State<HomePage> {
   String get _tagName =>
       _sec.tags.isEmpty ? '热门' : _sec.tags[_tag.clamp(0, _sec.tags.length - 1)];
 
+  /// 【第三十八轮】筛选气泡当前选中的大分类（默认「热门」）。
+  /// 0=热门（综合），其余对应 kMainSections 的下标。
+  String _filterMajor = '热门';
+
   @override
   void initState() {
     super.initState();
@@ -446,6 +450,54 @@ class _HomePageState extends State<HomePage> {
     _switchTo(tag: i);
   }
 
+  /// 大分类筛选：默认「热门」；只有「电影」有子分类（恐怖 / 动画 等），
+  /// 其他大分类直接切换、不展开二级。tips 气泡锚定在筛选按钮下方。
+  void _showFilterBubble(BuildContext btnCtx, AppState state) {
+    final box = btnCtx.findRenderObject();
+    if (box is! RenderBox) return;
+    final Offset pos = box.localToGlobal(Offset.zero);
+    final double top = pos.dy + box.size.height + 8;
+    final double maxW = MediaQuery.of(context).size.width - 28;
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '筛选',
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 160),
+      pageBuilder: (ctx, _, __) => Stack(
+        children: [
+          Positioned(
+            top: top,
+            right: 14,
+            child: Material(
+              color: Colors.transparent,
+              child: _FilterBubble(
+                width: maxW.clamp(240.0, 340.0),
+                brand: state.brand,
+                initial: _filterMajor,
+                movieSubs: kMainSections[0].tags,
+                onApply: (String major, int section, int tag) {
+                  setState(() => _filterMajor = major);
+                  if (section == _section && tag == _tag) {
+                    // 同栏目也强制刷新一次，保证「点热门」能回到推荐位
+                    _load(reset: true);
+                  } else if (section != _section) {
+                    _changeSection(section);
+                    if (tag > 0 && tag < kMainSections[section].tags.length) {
+                      _changeTag(tag);
+                    }
+                  } else {
+                    _changeTag(tag);
+                  }
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _open(DoubanItem d, AppState state) {
     // 直达详情：框架立刻渲染，源在详情内异步解析，不等网络
     state.openDetail(douban: d);
@@ -463,73 +515,71 @@ class _HomePageState extends State<HomePage> {
     // 字体缩放包裹，恢复系统默认缩放。
     return Column(
       children: [
-        // 大栏目
-        SizedBox(
-          height: 44,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            itemCount: kMainSections.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) {
-              final active = i == _section;
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: GlassCard(
-                  radius: 20,
-                  blur: 0,
-                  centerContent: true,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                  color: active ? state.brand.withOpacity(0.22) : null,
-                  onTap: () => _changeSection(i),
-                  child: Text(
-                    kMainSections[i].name,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: state.darkMode
-                          ? Colors.white
-                          : (active ? Colors.white : c.textSecondary),
-                      fontSize: active ? 15 : 14,
-                      fontWeight: active ? FontWeight.bold : FontWeight.normal,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
+        // 【第三十八轮】上半部：影视海报封面轮换图（对齐网页端首页
+        // banner），自动轮播 + 指示点 + 点击直达详情。
+        _HomeCarousel(
+          items: _items.take(6).toList(),
+          baseUrl: base,
+          brand: state.brand,
+          dark: state.darkMode,
+          onTap: (d) => _open(d, state),
         ),
-        // 子栏目
+        // 轮换图与下半部影视之间的一行间隙：左边当前筛选结果，
+        // 右边「筛选」按钮（原蓝色图标改成筛选），点击弹 tips 气泡。
         SizedBox(
-          height: 38,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
+          height: 42,
+          child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            itemCount: _sec.tags.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 6),
-            itemBuilder: (_, i) {
-              final active = i == _tag;
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: GlassCard(
-                  radius: 18,
-                  blur: 0,
-                  centerContent: true,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                  color: active ? state.brand.withOpacity(0.26) : null,
-                  onTap: () => _changeTag(i),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded,
+                    size: 14, color: state.brand),
+                const SizedBox(width: 6),
+                Expanded(
                   child: Text(
-                    _sec.tags[i],
-                    textAlign: TextAlign.center,
+                    _filterMajor == '热门'
+                        ? '热门推荐'
+                        : (_filterMajor == '电影' && _tag > 0
+                            ? '电影 · ${_sec.tags[_tag.clamp(0, _sec.tags.length - 1)]}'
+                            : _filterMajor),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11,
-                      color: state.darkMode
-                              ? Colors.white
-                              : (active ? Colors.white : c.textSecondary),
+                        color: c.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Builder(
+                  builder: (btnCtx) => GestureDetector(
+                    onTap: () => _showFilterBubble(btnCtx, state),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: state.brand.withOpacity(0.16),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                            color: state.brand.withOpacity(0.45), width: 1),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.filter_list_rounded,
+                              size: 15, color: state.brand),
+                          const SizedBox(width: 4),
+                          Text('筛选',
+                              style: TextStyle(
+                                  color: state.brand,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              );
-            },
+              ],
+            ),
           ),
         ),
         // 网格：旧版 AnimatedSwitcher 的 OpacityLayer 会切断玻璃采样，
@@ -692,3 +742,398 @@ class _HomePageState extends State<HomePage> {
 
 /// 补量池项：复用进程级 store 的公开类型，避免 State 重建后类型失效。
 typedef _SourceItem = HomePoolItem;
+
+/// 【第三十八轮】首页上半部：影视海报封面轮换图。
+/// 对齐网页端首页 banner：大幅海报 + 底部渐变遮罩 + 片名/评分，
+/// 4.5 秒自动轮播，可手动滑动，小圆点指示，点击直达详情。
+/// 数据直接复用当前栏目已加载的榜单，不额外发请求（避免拖慢首屏）。
+class _HomeCarousel extends StatefulWidget {
+  final List<DoubanItem> items;
+  final String baseUrl;
+  final Color brand;
+  final bool dark;
+  final ValueChanged<DoubanItem> onTap;
+
+  const _HomeCarousel({
+    required this.items,
+    required this.baseUrl,
+    required this.brand,
+    required this.dark,
+    required this.onTap,
+  });
+
+  @override
+  State<_HomeCarousel> createState() => _HomeCarouselState();
+}
+
+class _HomeCarouselState extends State<_HomeCarousel> {
+  PageController? _ctrl;
+  Timer? _timer;
+  int _page = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = PageController(viewportFraction: 0.94);
+    _timer = Timer.periodic(const Duration(milliseconds: 4500), (_) {
+      if (!mounted || widget.items.length < 2 || _ctrl == null) return;
+      if (!_ctrl!.hasClients) return;
+      final next = (_page + 1) % widget.items.length;
+      _ctrl!.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 520),
+        curve: Curves.easeInOutCubic,
+      );
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.items.length != widget.items.length && _page > 0) {
+      _page = 0;
+      if (_ctrl?.hasClients ?? false) _ctrl!.jumpToPage(0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double h = (MediaQuery.of(context).size.height * 0.28)
+        .clamp(170.0, 250.0);
+    if (widget.items.isEmpty) {
+      return SizedBox(
+        height: h,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    widget.brand.withOpacity(0.36),
+                    widget.brand.withOpacity(0.08),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: const Text('正在加载推荐…',
+                  style: TextStyle(color: Colors.white70, fontSize: 13)),
+            ),
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      height: h,
+      child: Column(
+        children: [
+          Expanded(
+            child: PageView.builder(
+              controller: _ctrl,
+              itemCount: widget.items.length,
+              onPageChanged: (i) => setState(() => _page = i),
+              itemBuilder: (_, i) {
+                final d = widget.items[i];
+                return GestureDetector(
+                  onTap: () => widget.onTap(d),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          PosterImage(
+                            url: d.poster,
+                            baseUrl: widget.baseUrl,
+                            fit: BoxFit.cover,
+                          ),
+                          const Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Color(0x00000000),
+                                    Color(0xB3000000),
+                                  ],
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  stops: [0.42, 1.0],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: 14,
+                            right: 14,
+                            bottom: 12,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        d.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.bold),
+                                      ),
+                                      if (d.year.isNotEmpty ||
+                                          d.rate.isNotEmpty)
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 4),
+                                          child: Text(
+                                            [
+                                              if (d.year.isNotEmpty) d.year,
+                                              if (d.rate.isNotEmpty)
+                                                '★ ${d.rate}',
+                                            ].join('  ·  '),
+                                            style: const TextStyle(
+                                                color: Colors.white70,
+                                                fontSize: 11),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: widget.brand.withOpacity(0.88),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Text('查看详情',
+                                      style: TextStyle(
+                                          color: Colors.white, fontSize: 11)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 8,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: List.generate(widget.items.length, (i) {
+                final on = i == _page;
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 260),
+                  margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                  width: on ? 14 : 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: on
+                        ? widget.brand
+                        : Colors.white.withOpacity(0.34),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                );
+              }),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 筛选 tips 气泡：默认「热门」；只有电影展开子分类，其他大分类
+/// 直接切换。顶部小三角指向筛选按钮，浅白底 + 深色字，不受主题影响。
+class _FilterBubble extends StatefulWidget {
+  final double width;
+  final Color brand;
+  final String initial;
+  final List<String> movieSubs;
+  final void Function(String major, int section, int tag) onApply;
+
+  const _FilterBubble({
+    required this.width,
+    required this.brand,
+    required this.initial,
+    required this.movieSubs,
+    required this.onApply,
+  });
+
+  @override
+  State<_FilterBubble> createState() => _FilterBubbleState();
+}
+
+class _FilterBubbleState extends State<_FilterBubble> {
+  late String _major = widget.initial;
+
+  // 大分类 → kMainSections 下标；热门 = 电影·热门，作为默认综合推荐。
+  static const List<String> kMajors = <String>[
+    '热门', '电影', '动漫', '电视剧', '综艺', '纪录片',
+  ];
+  static const Map<String, int> kSectionOf = <String, int>{
+    '热门': 0, '电影': 0, '动漫': 2, '电视剧': 1, '综艺': 3, '纪录片': 4,
+  };
+
+  static const Color _bg = Color(0xFFF7F8FA);
+  static const Color _ink = Color(0xFF1B1D24);
+  static const Color _soft = Color(0xFF646A78);
+
+  Widget _chip(String label, bool on, VoidCallback tap) => GestureDetector(
+        onTap: tap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            color: on ? widget.brand : Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+                color: on ? widget.brand : const Color(0xFFD9DEE8),
+                width: 1),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+                color: on ? Colors.white : _ink,
+                fontSize: 12,
+                fontWeight: on ? FontWeight.w600 : FontWeight.normal),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        // 小三角
+        Padding(
+          padding: const EdgeInsets.only(right: 26),
+          child: CustomPaint(
+            size: const Size(14, 8),
+            painter: _TrianglePainter(_bg),
+          ),
+        ),
+        Container(
+          width: widget.width,
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: _bg,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 6)),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: const [
+                  Icon(Icons.filter_list_rounded, size: 15, color: _soft),
+                  SizedBox(width: 6),
+                  Text('按大分类筛选',
+                      style: TextStyle(
+                          color: _ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 7,
+                runSpacing: 7,
+                children: kMajors.map((m) {
+                  return _chip(m, _major == m, () {
+                    setState(() => _major = m);
+                    final sec = kSectionOf[m] ?? 0;
+                    widget.onApply(m, sec, 0);
+                    // 电影要留在气泡里继续选子分类；其他大分类点完即关
+                    if (m != '电影') Navigator.of(context).pop();
+                  });
+                }).toList(),
+              ),
+              if (_major == '电影') ...[
+                const SizedBox(height: 12),
+                const Text('电影子分类',
+                    style: TextStyle(color: _soft, fontSize: 11)),
+                const SizedBox(height: 7),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 132),
+                  child: SingleChildScrollView(
+                    child: Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: List.generate(widget.movieSubs.length, (i) {
+                        final sub = widget.movieSubs[i];
+                        return _chip(sub, false, () {
+                          widget.onApply('电影', 0, i);
+                          Navigator.of(context).pop();
+                        });
+                      }),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    widget.onApply('热门', 0, 0);
+                    Navigator.of(context).pop();
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Text('重置为热门',
+                        style:
+                            TextStyle(color: Color(0xFF2F6BFF), fontSize: 12)),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TrianglePainter extends CustomPainter {
+  final Color color;
+  const _TrianglePainter(this.color);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color = color..style = PaintingStyle.fill;
+    final path = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(size.width / 2, 0)
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(path, p);
+  }
+  @override
+  bool shouldRepaint(covariant _TrianglePainter old) => old.color != color;
+}
