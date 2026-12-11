@@ -45,6 +45,55 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      - name: 源码版本自证（第三十八轮）
+        # 仓库代码不会随交付包自动更新：这里先确认 checkout 到的是新源码，
+        # 否则 7 分钟后只会得到「怎么不一样」的旧界面。
+        run: |
+          set -e
+          echo "===== 源码版本自证 ====="
+          if [ -f lib/ui/home.dart ]; then
+            P=""
+          elif [ -f YETVPlusFlutter/lib/ui/home.dart ]; then
+            P="YETVPlusFlutter/"
+            echo "::warning::检测到双目录仓库结构；本工作流后续步骤按仓库根 lib/ 运行，请改用根目录 .github/workflows/build-both.yml"
+          else
+            echo "::error::找不到 lib/ui/home.dart（检查是否多套了一层 YETVPlusFlutter/ 目录）"
+            exit 1
+          fi
+          MISS=0
+          chk() {
+            F="$P$1"; shift
+            if [ ! -f "$F" ]; then
+              echo "::error::缺文件 $F"
+              MISS=1; return
+            fi
+            for K in "$@"; do
+              if grep -qF "$K" "$F"; then
+                echo "  OK  $F  <- $K"
+              else
+                echo "::error::$F 缺 $K（仓库仍是旧代码）"
+                MISS=1
+              fi
+            done
+          }
+          chk lib/ui/home.dart "_HomeCarousel" "_FilterBubble" "filter_list_rounded"
+          chk lib/core/remote_config.dart "fetchRemoteConfig" "syncRemoteBackground"
+          chk lib/core/m3u8_ad_filter.dart "dropAdSegments" "parts[bestIdx]"
+          chk lib/core/download_service.dart "_detectM3u8(" "announce: false"
+          chk lib/ui/downloads.dart "_etaText(" "_taskTimeText("
+          chk lib/main.dart "muteAnnouncementFor72h" "navigatorKey: _navKey"
+          chk lib/core/api.dart "kTokenRefreshIntervalMs = 7 * 24"
+          chk android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt "notifyDownloadComplete"
+          if grep -qF "height: 44," "$P/lib/ui/home.dart"; then
+            echo "::error::首页仍残留旧两行分类栏（旧代码）"
+            MISS=1
+          fi
+          if [ "$MISS" -ne 0 ]; then
+            echo "::error::仓库源码不是第三十八轮版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
+            exit 1
+          fi
+          echo "✓ 源码自证通过：第三十八轮（轮播 / 筛选气泡 / 下载去广告 / 公告浅白 72h / 云端背景 / token 7 天）"
+
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4
         with:

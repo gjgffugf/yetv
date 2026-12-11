@@ -1821,6 +1821,23 @@ def check_ui_and_download_fixes():
     if ma38 and "notifyDownloadComplete" not in ma38:
         add("E", "MainActivity 未接下载完成通知通道")
     info.append("第三十八轮：下载去广告/卡片进度与时间/公告浅白72h/完成弹窗/首页轮播筛选/云端配置背景/token7天 检查完成")
+    # ---- 第三十八轮补遗：CI 源码自证 + 应用内构建轮次 ----
+    for wf38 in (".github/workflows/build-both.yml",
+                 "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
+        w38 = _read(wf38)
+        if w38:
+            for k in ("源码版本自证（第三十八轮）", "_HomeCarousel",
+                      "kTokenRefreshIntervalMs = 7 * 24",
+                      "仓库源码不是第三十八轮版本"):
+                if k not in w38:
+                    add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
+    up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up38b and "kBuildRound = 'r38'" not in up38b:
+        add("E", "缺应用内构建轮次标记")
+    se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
+    if se38 and "kBuildRound" not in se38:
+        add("E", "设置页未显示构建轮次（用户无法分辨新旧包）")
+    info.append("第三十八轮补遗：CI 源码自证 / 构建轮次标记 检查完成")
 
 
 check_liquid_glass()

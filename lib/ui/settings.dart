@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../core/api.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
+import '../core/update.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'admin.dart';
@@ -237,6 +238,12 @@ class _SettingsPageState extends State<SettingsPage> {
                                 fontSize: 17,
                                 fontWeight: FontWeight.bold)),
                         const Spacer(),
+                        // 【第三十八轮补遗】构建轮次：截图反馈时看这里就能
+                        // 立刻确认是不是最新包，不用猜。
+                        Text('v$kCurrentVersionName · $kBuildRound',
+                            style: TextStyle(
+                                color: Colors.white.withOpacity(0.62),
+                                fontSize: 11)),
                       ],
                     ),
                   ),

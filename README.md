@@ -151,6 +151,59 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第三十八轮补遗：为什么界面「怎么不一样」（2026-12-11）
+
+### 现象
+
+用户截图仍是**旧版首页**：顶部两行分类栏（电影/电视剧/动漫/综艺/纪录片
++ 最新/经典/豆瓣高分…）、3 列海报网格直接顶到上面、右下 87% 下载圆环，
+没有轮播图、没有筛选按钮。
+
+### 结论：跑的是旧 APK，不是新代码
+
+核对结果：
+
+| 检查项 | 结果 |
+|---|---|
+| 工作区 `home.dart` 副本数 | 1 份，只有 `YETVPlusFlutter/lib/ui/home.dart` |
+| 该副本含 `_HomeCarousel` / `_FilterBubble` | 6 / 5 处 |
+| 该副本含旧的 `height: 44,` / `height: 38,` | **0 处** |
+| 交付包 `YETVPlusFlutter.zip` 内的 home.dart | 同样含轮播、0 处 44/38 |
+| CI 工作流 | `actions/checkout@v4` 拉仓库代码，`working-directory: YETVPlusFlutter`，无任何拉旧源码覆盖逻辑 |
+
+也就是说**沙盒源码和交付包都是新的**；GitHub 仓库里的 `YETVPlusFlutter/`
+不会因为我交付了 zip 就自动更新。常见四种情况：
+
+1. 只替换了 `.github/workflows/*.yml`，没覆盖 `lib/` 等源码
+2. 解压后多套了一层目录，变成 `YETVPlusFlutter/YETVPlusFlutter/lib/...`
+3. 重跑了 CI，但手机上装的还是上一次下载的 APK（没重新下载安装）
+4. 用的是另一个仓库 / 另一条工作流
+
+### 这轮加的两道保险
+
+**① CI「源码版本自证」**（两份 Flutter 工作流都有，在编译之前）
+检查 9 组第三十八轮特征：`_HomeCarousel` / `_FilterBubble` /
+`fetchRemoteConfig` / `dropAdSegments` / `_detectM3u8` / `_etaText` /
+`muteAnnouncementFor72h` / `kTokenRefreshIntervalMs = 7 * 24` /
+`notifyDownloadComplete`，并确认旧的 `height: 44,` 已消失。
+任一缺失 → `::error::` 秒失败，日志明确提示「仓库仍是旧代码」，
+不再花 7 分钟编译出一个「怎么不一样」的旧界面。
+单仓工作流还带路径探测：检测到双目录结构会 warning 提示改用
+根目录 `.github/workflows/build-both.yml`。
+
+**② 应用内构建轮次**
+`我的 → 设置` 标题栏右侧显示 `v1.0.2 · r38`（`kBuildRound`）。
+以后反馈界面问题时，截图带上这一行就能立刻确认是不是最新包。
+
+### 正确更新姿势（三步，缺一不可）
+
+1. 解压 `YETVPlusFlutter.zip`，把 **`YETVPlusFlutter/` 里面的内容**
+   完整覆盖到仓库同名目录（注意：是覆盖目录内容，不要再套一层）
+2. 重跑 workflow，日志看 `===== 源码版本自证 =====` 全是 `OK`
+3. **下载新 artifact 并重新安装到手机**——光重跑 CI 不会改变手机上已装的 APK
+
+---
+
 ## 第三十八轮：下载去广告 / 公告浅白 72h / 首页轮播 / 云端背景（2026-12-10）
 
 ### 1. 下载的剧集没有去广告（两个真因）
