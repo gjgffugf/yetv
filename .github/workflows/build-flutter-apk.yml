@@ -84,8 +84,17 @@ jobs:
           chk lib/main.dart "muteAnnouncementFor72h" "navigatorKey: _navKey"
           chk lib/core/api.dart "kTokenRefreshIntervalMs = 7 * 24"
           chk android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt "notifyDownloadComplete"
-          if grep -qF "height: 44," "$P/lib/ui/home.dart"; then
+          if grep -qF "height: 44," "${P}lib/ui/home.dart"; then
             echo "::error::首页仍残留旧两行分类栏（旧代码）"
+            MISS=1
+          fi
+          # 【第三十八轮修错】两个已知语法陷阱，秒级拦住，不用等 analyze
+          if grep -qF "Future<bool> shouldShowSplash async {" "${P}lib/core/prefs.dart"; then
+            echo "::error::prefs.dart 的 shouldShowSplash 缺 get / 缺参数列表（旧笔误）"
+            MISS=1
+          fi
+          if ! grep -qF "import 'dart:async';" "${P}lib/ui/home.dart"; then
+            echo "::error::home.dart 用了 Timer 却没 import 'dart:async'"
             MISS=1
           fi
           if [ "$MISS" -ne 0 ]; then

@@ -417,12 +417,6 @@ class _PlayerPageState extends State<PlayerPage> {
     _toggleControls();
   }
 
-  static String _fmtClock(Duration d) {
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
-  }
-
   void _onDoubleTapPlayPause() {
     final c = _ctrl;
     if (c == null) return;

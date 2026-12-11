@@ -1838,6 +1838,32 @@ def check_ui_and_download_fixes():
     if se38 and "kBuildRound" not in se38:
         add("E", "设置页未显示构建轮次（用户无法分辨新旧包）")
     info.append("第三十八轮补遗：CI 源码自证 / 构建轮次标记 检查完成")
+    # ---- 第三十八轮修错：CI 6 个 error 的防回归 ----
+    # 日志实测：prefs.dart 写成 `Future<bool> shouldShowSplash async {`
+    # （既不是 getter 也不是方法）→ 一次冒出 4 条 error；home.dart 用
+    # Timer.periodic 却没 import dart:async → 2 条 undefined。
+    pf39 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf39:
+        if "Future<bool> shouldShowSplash() async {" not in pf39:
+            add("E", "prefs.dart 的 shouldShowSplash 必须是带 () 的 async 方法")
+        if "Future<bool> shouldShowSplash async {" in pf39:
+            add("E", "prefs.dart 仍残留非法声明（缺 get / 缺参数列表）")
+    hm39 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if hm39:
+        if "import 'dart:async';" not in hm39:
+            add("E", "home.dart 用了 Timer 却缺 import 'dart:async'")
+        if "Timer.periodic(" in hm39 and "import 'dart:async';" not in hm39:
+            add("E", "轮播 Timer 无法解析")
+    pl39 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl39 and "_fmtClock" in pl39:
+        add("E", "player.dart 仍有未使用的 _fmtClock（warning 回流）")
+    # 全仓扫描同类非法声明
+    import glob as _g39, re as _re39
+    for _f39 in _g39.glob("YETVPlusFlutter/lib/**/*.dart", recursive=True):
+        _t39 = open(_f39, encoding="utf-8").read()
+        if _re39.search(r"^\s*Future<[^>]+>\s+\w+\s+async\s*\{", _t39, _re39.M):
+            add("E", f"{_f39} 有非法 async 声明（缺 get / 缺参数列表）")
+    info.append("第三十八轮修错：prefs 声明 / dart:async / unused warning 防回归 检查完成")
 
 
 check_liquid_glass()

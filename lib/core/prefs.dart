@@ -132,7 +132,7 @@ class Prefs {
       (await sp).getInt('last_splash_shown_at') ?? 0;
   Future<void> setLastSplashShownAt(int v) async =>
       (await sp).setInt('last_splash_shown_at', v);
-  Future<bool> shouldShowSplash async {
+  Future<bool> shouldShowSplash() async {
     final int last = await lastSplashShownAt;
     return DateTime.now().millisecondsSinceEpoch - last >=
         const Duration(hours: 24).inMilliseconds;

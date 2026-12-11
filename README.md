@@ -151,6 +151,46 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第三十八轮修错：CI `dart analyze` 6 个 error（2026-12-11）
+
+### 日志结论
+
+`Dart 静态分析` 6s 失败，退出码 3 = 存在 `error` 级诊断。可见部分全是
+info / 1 条 warning，**都不致命**（`--no-fatal-warnings`）。6 个 error
+来自两处笔误，是我上一轮新增代码时写错的：
+
+| 文件 | 错误 | 根因 |
+|---|---|---|
+| `core/prefs.dart:135` | 4 条（`expected_token` / `not_initialized_non_nullable_instance_field` / `missing_method_parameters` / `await_in_wrong_context`） | 写成 `Future<bool> shouldShowSplash async {` —— 既不是 getter 也不是方法，Dart 解析成「未初始化的非空字段 + 悬空方法体」 |
+| `main.dart:126` | `invocation_of_non_function_expression` | 跟着上一处：字段不是函数，`prefs.shouldShowSplash()` 不能调用 |
+| `ui/home.dart:771 / 778` | `undefined_class 'Timer'` / `undefined_identifier` | 新增轮播用了 `Timer.periodic`，文件顶部漏 `import 'dart:async';` |
+
+### 修复
+
+- `Future<bool> shouldShowSplash() async { ... }`（补参数列表，调用点括号不变）
+- `home.dart` 补 `import 'dart:async';`
+- 顺手删掉 `player.dart` 未使用的 `_fmtClock`，日志里唯一一条 warning 也清掉
+- 全仓扫描同类非法 `Future<X> name async {` 声明：0 处
+
+### 防回归（两道）
+
+1. **自检脚本**：`shouldShowSplash()` 必须为带括号方法、禁止旧笔误、
+   `home.dart` 必须 import `dart:async`、禁止 `_fmtClock` 回流，并全仓扫
+   同类非法声明
+2. **两份 Flutter 工作流的「源码版本自证」**：在 analyze 之前秒级检查这两个
+   语法陷阱，命中即 `::error::` + `exit 1`，不用等 65s 分析
+   （单仓工作流同时修了 `P=""` 时 `"$P/lib/..."` 变成 `/lib/...` 的
+   路径拼接问题，改为 `"${P}lib/..."`）
+
+本地**实际执行**了两份自证步骤：当前源码全 `OK` / rc=0；把两处笔误注回
+后 rc=1 并准确报出两条 `::error::`。
+
+> 注意：这轮修的是语法错误，与上一轮「界面怎么不一样」是两件事。
+> 仍必须把交付包 `YETVPlusFlutter/` 下内容完整覆盖仓库同名目录，
+> 重跑 CI 后**下载新 artifact 重新安装**；光重跑不会改变手机上已装的 APK。
+
+---
+
 ## 第三十八轮补遗：为什么界面「怎么不一样」（2026-12-11）
 
 ### 现象
