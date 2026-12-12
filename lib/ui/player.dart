@@ -103,6 +103,11 @@ class _PlayerPageState extends State<PlayerPage> {
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
   /// 观看记录去重：同一片同一集只写一次，避免 5 秒定时器反复写磁盘
   int _lastWrittenEpisode = -1;
+  /// 【第四十轮】播放页选集网格的观看进度。旧版这里完全不读进度，
+  /// 所以「视频已经看到一半，按钮上却没有进度」；详情页有、播放页没有。
+  /// 用 ValueNotifier 局部刷新，5 秒一次的进度保存不会重建整页。
+  final ValueNotifier<Map<int, double>> _progress =
+      ValueNotifier<Map<int, double>>(const <int, double>{});
 
   @override
   void initState() {
@@ -125,6 +130,13 @@ class _PlayerPageState extends State<PlayerPage> {
       _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
     }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    unawaited(_loadProgress());
+  }
+
+  /// 选集网格一次性批量读进度（与详情页同口径，仍然是 0 基集号）。
+  Future<void> _loadProgress() async {
+    final m = await widget.prefs.allProgress(widget.videoKey);
+    _progress.value = m;
   }
 
   Future<void> _checkNetworkThenStart() async {
@@ -281,6 +293,8 @@ class _PlayerPageState extends State<PlayerPage> {
     if (c == null || !c.value.isInitialized || c.value.duration.inMilliseconds <= 0) return;
     final p = c.value.position.inMilliseconds / c.value.duration.inMilliseconds;
     widget.prefs.setProgress(widget.videoKey, _index, p);
+    // 让播放页自己的选集按钮实时跟上（旧版只写磁盘、界面不刷新）。
+    _progress.value = <int, double>{..._progress.value, _index: p};
     if (p > 0.95) widget.prefs.setFinished(widget.videoKey, _index, true);
     _writeWatchRecord();
   }
@@ -492,6 +506,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _netSub?.cancel();
     _ctrl?.removeListener(_onTick);
     _ctrl?.dispose();
+    _progress.dispose();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -879,7 +894,9 @@ class _PlayerPageState extends State<PlayerPage> {
                             // 这里用的是普通 Container 实色方块，被用户发现
                             // 「怎么和详情页不同、不是液态玻璃」，已统一。
                             if (!widget.directLink && _episodes.isNotEmpty)
-                              GlassCard(
+                              ValueListenableBuilder<Map<int, double>>(
+                                valueListenable: _progress,
+                                builder: (_, progress, __) => GlassCard(
                                 radius: 18,
                                 padding: const EdgeInsets.all(8),
                                 child: LayoutBuilder(builder: (ctx, box) {
@@ -915,27 +932,71 @@ class _PlayerPageState extends State<PlayerPage> {
                                         itemBuilder: (_, i) {
                                           final active =
                                               _episodes[i] == _playUrl;
+                                          // 【第四十轮】与详情页同款进度：
+                                          // 顶部横向轨宽度填满按钮 + 从左按比例
+                                          // 填充的淡色块，都取自同一个 videoKey。
+                                          final p = (progress[i] ?? 0.0)
+                                              .clamp(0.0, 1.0);
+                                          final seen = p > 0.01;
                                           return GestureDetector(
                                             onTap: () => _pickEpisode(i),
                                             child: DecoratedBox(
                                               decoration: BoxDecoration(
                                                 color: Colors.white.withOpacity(
-                                                    active ? 0.16 : 0.08),
+                                                    active ? 0.16 : (seen ? 0.13 : 0.08)),
                                                 borderRadius:
                                                     BorderRadius.circular(12),
                                                 border: Border.all(
                                                   color: active
                                                       ? const Color(0xFFFFD54F)
-                                                      : Colors.white
-                                                          .withOpacity(0.14),
+                                                      : (seen
+                                                          ? st.brand.withOpacity(0.85)
+                                                          : Colors.white
+                                                              .withOpacity(0.14)),
                                                   width: active ? 2 : 1,
                                                 ),
                                               ),
-                                              child: Center(
-                                                child: Text('${i + 1}',
-                                                    style: TextStyle(
-                                                        color: c.textPrimary,
-                                                        fontSize: 12)),
+                                              child: ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                child: Stack(children: [
+                                                  if (seen && p < 1)
+                                                    Positioned.fill(
+                                                      child: FractionallySizedBox(
+                                                        alignment: Alignment.centerLeft,
+                                                        widthFactor: p,
+                                                        child: ColoredBox(
+                                                            color: st.brand
+                                                                .withOpacity(0.30)),
+                                                      ),
+                                                    ),
+                                                  if (seen)
+                                                    Positioned(
+                                                      top: 0,
+                                                      left: 0,
+                                                      right: 0,
+                                                      height: 3,
+                                                      child: Stack(children: [
+                                                        Positioned.fill(
+                                                            child: ColoredBox(
+                                                                color: Colors.white
+                                                                    .withOpacity(0.18))),
+                                                        FractionallySizedBox(
+                                                          alignment:
+                                                              Alignment.centerLeft,
+                                                          widthFactor: p,
+                                                          child: ColoredBox(
+                                                              color: st.brand),
+                                                        ),
+                                                      ]),
+                                                    ),
+                                                  Center(
+                                                    child: Text('${i + 1}',
+                                                        style: TextStyle(
+                                                            color: c.textPrimary,
+                                                            fontSize: 12)),
+                                                  ),
+                                                ]),
                                               ),
                                             ),
                                           );
@@ -944,6 +1005,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                     ),
                                   );
                                 }),
+                              ),
                               ),
                           ],
                         ),

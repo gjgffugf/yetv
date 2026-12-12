@@ -148,7 +148,9 @@ class _DetailPageState extends State<DetailPage> {
   /// 折射由整块选集背板统一提供，169 集也只消耗 1 个 backdrop layer。
   Widget _episodeCell(
       int i, double w, double p, AppState st, AppColors c) {
-    final seen = p > 0;
+    // 【第四十轮】小于 1% 只是刚打开看了几秒，不算「有记录」，
+    // 与播放页续播阈值 2% 保持同一量级，避免误报已看集。
+    final seen = p > 0.01;
     return SizedBox(
       width: w,
       height: 40,

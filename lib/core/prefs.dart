@@ -246,6 +246,43 @@ class Prefs {
     }
   }
 
+  /// 【第四十轮】把旧 videoKey 下的进度搬到新的「标题键」，只跑一次。
+  ///
+  /// 旧键形如 `wp_{source}::{id}_{集号}`（正常的逐片键）；观看记录里存了
+  /// videoKey 与 title，正好能建立映射。
+  /// **故意跳过不含 '::' 的旧键**：那正是退化成采集源名的脏键
+  /// （`wp_dyttzy_0`），里面混着多部片的进度，迁过去只会把错误扩散。
+  /// 这些脏键留在磁盘上但新键不再引用，等同失效。
+  Future<void> migrateLegacyProgress() async {
+    final p = await sp;
+    if (p.getBool('progress_key_migrated_v40') ?? false) return;
+    try {
+      final keys = p.getKeys().toList();
+      for (final r in await watchRecords) {
+        final nk = VideoItem.progressKeyForTitle(r.title);
+        final ok = r.videoKey.trim();
+        if (nk.isEmpty || ok.isEmpty || ok == nk || !ok.contains('::')) continue;
+        for (final k in keys) {
+          const preW = 'wp_';
+          const preF = 'wf_';
+          if (k.startsWith('$preW${ok}_')) {
+            final idx = k.substring(('$preW${ok}_').length);
+            final n = '$preW${nk}_$idx';
+            if (!p.containsKey(n)) await p.setDouble(n, p.getDouble(k) ?? 0.0);
+          } else if (k.startsWith('$preF${ok}_')) {
+            final idx = k.substring(('$preF${ok}_').length);
+            final n = '$preF${nk}_$idx';
+            if (!p.containsKey(n)) await p.setBool(n, p.getBool(k) ?? false);
+          }
+        }
+      }
+    } catch (_) {
+      // 迁移失败不阻塞启动；最坏是旧进度不可见，不影响新进度。
+    } finally {
+      await p.setBool('progress_key_migrated_v40', true);
+    }
+  }
+
   // ---- 观看记录：精确去重（同一部片只留最新），最多保留 20 部 ----
   // 版本通知：我的页用 ValueListenableBuilder 监听，播放器写入后立刻刷新。
   final ValueNotifier<int> watchRecordsVersion = ValueNotifier<int>(0);

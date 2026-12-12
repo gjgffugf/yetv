@@ -93,6 +93,17 @@ jobs:
             echo "::error::首页仍残留旧两行分类栏（旧代码）"
             MISS=1
           fi
+          # 【第四十轮】进度身份 / 播放页选集进度 / ZIP 后清理原文件
+          chk lib/core/models.dart "progressKeyForTitle" "String get videoKey"
+          chk lib/core/prefs.dart "migrateLegacyProgress" "progress_key_migrated_v40"
+          chk lib/main.dart "await prefs.migrateLegacyProgress()"
+          chk lib/ui/player.dart "ValueListenableBuilder<Map<int, double>>" "_loadProgress()" "_progress.dispose()"
+          chk lib/ui/detail.dart "final seen = p > 0.01"
+          chk lib/core/download_service.dart "removed.add(e.path)" "if (e.path == outPath) continue;"
+          if grep -qF "String get videoKey => key.isNotEmpty" "${P}lib/core/models.dart"; then
+            echo "::error::仍是旧 videoKey（同来源的片会串观看进度）"
+            MISS=1
+          fi
           # 【第三十八轮修错】两个已知语法陷阱，秒级拦住，不用等 analyze
           if grep -qF "Future<bool> shouldShowSplash async {" "${P}lib/core/prefs.dart"; then
             echo "::error::prefs.dart 的 shouldShowSplash 缺 get / 缺参数列表（旧笔误）"
@@ -106,7 +117,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第三十九轮（轮播 / 筛选气泡 / 下载去广告不丢正片 / 公告浅白 72h / 云端背景 / token 7 天）"
+          echo "✓ 源码自证通过：第四十轮（进度身份 / 播放页选集进度 / ZIP 后清理 / 去广告不丢正片 / 轮播 / 公告浅白 72h / token 7 天）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

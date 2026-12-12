@@ -638,13 +638,33 @@ class DownloadService extends ChangeNotifier {
             _notify();
           },
         );
+        // 【第四十轮】ZIP 写成功后再删打包前的单集 MP4，避免「删了却没包成」。
+        // 只删本次 entries 实际引用的成品文件；删除失败不影响任务完成态。
+        final removed = <String>{};
+        for (final e in entries) {
+          try {
+            final f = File(e.path);
+            // 绝不误删刚生成的 ZIP 本身
+            if (e.path == outPath) continue;
+            if (await f.exists()) {
+              await f.delete();
+              removed.add(e.path);
+            }
+          } catch (_) {}
+        }
+        // 清掉子项里已经失效的路径，防止重启恢复时复用到不存在的文件。
+        for (final c in t.bundleChildren) {
+          if (removed.contains(c.filePath)) c.filePath = '';
+        }
         t.zipPath = outPath;
         t.outputPath = outPath;
         t.zipPercent = 100;
         t.zipMessage = '压缩完成';
         t.percent = 100;
         t.status = DownloadStatus.completed;
-        t.message = '已打包 ${entries.length} 集 → ${t.title}';
+        t.message = removed.isEmpty
+            ? '已打包 ${entries.length} 集 → ${t.title}'
+            : '已打包 ${entries.length} 集 → ${t.title}（已清理 ${removed.length} 个原文件）';
         _announceCompleted(t);
       } catch (e) {
         t.status = DownloadStatus.failed;

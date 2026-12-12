@@ -1845,8 +1845,8 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r39'" not in up38b:
-        add("E", "构建轮次标记不是 r39（用户会误判装的是旧包）")
+    if up38b and "kBuildRound = 'r40'" not in up38b:
+        add("E", "构建轮次标记不是 r40（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
         add("E", "设置页未显示构建轮次（用户无法分辨新旧包）")
@@ -1877,6 +1877,52 @@ def check_ui_and_download_fixes():
         if _re39.search(r"^\s*Future<[^>]+>\s+\w+\s+async\s*\{", _t39, _re39.M):
             add("E", f"{_f39} 有非法 async 声明（缺 get / 缺参数列表）")
     info.append("第三十八轮修错：prefs 声明 / dart:async / unused warning 防回归 检查完成")
+    # ---- 第四十轮：进度身份 / 播放页选集进度 / ZIP 后清理原文件 ----
+    md40 = _read(F("lib/core/models.dart", "YETVPlusFlutter/lib/core/models.dart"))
+    if md40:
+        for k in ("progressKeyForTitle", "以「标题」为主键", "String get videoKey"):
+            if k not in md40:
+                add("E", f"models.dart 缺 {k}（进度身份仍是旧版会串片）")
+        if "String get videoKey => key.isNotEmpty" in md40:
+            add("E", "models.dart 仍是旧的 source 别名 videoKey（没看过的片会串进度）")
+    pf40 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf40:
+        for k in ("migrateLegacyProgress", "progress_key_migrated_v40", "!ok.contains('::')"):
+            if k not in pf40:
+                add("E", f"prefs.dart 缺 {k}（旧进度无法迁移 / 脏键会被扩散）")
+    mn40 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn40 and "await prefs.migrateLegacyProgress()" not in mn40:
+        add("E", "main.dart 未 await 进度键迁移（详情页会读到迁移前的键）")
+    pl40 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl40:
+        for k in ("ValueListenableBuilder<Map<int, double>>",
+                  "_loadProgress()", "final p = (progress[i] ?? 0.0)",
+                  "_progress.value = <int, double>", "_progress.dispose()",
+                  "widthFactor: p"):
+            if k not in pl40:
+                add("E", f"player.dart 缺 {k}（播放页选集按钮仍不显示进度）")
+    dt40 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if dt40 and "final seen = p > 0.01" not in dt40:
+        add("E", "detail.dart 未收紧 seen 阈值（几秒预览会被误报成已看）")
+    ds40 = _read(F("lib/core/download_service.dart",
+                    "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds40:
+        for k in ("removed.add(e.path)", "if (e.path == outPath) continue;",
+                  "已清理 ${removed.length} 个原文件"):
+            if k not in ds40:
+                add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
+    up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up40 and "kBuildRound = 'r40'" not in up40:
+        add("E", "构建轮次不是 r40")
+    for wf40 in (".github/workflows/build-both.yml",
+                 "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
+        w40 = _read(wf40)
+        if w40:
+            for k in ("progressKeyForTitle", "migrateLegacyProgress",
+                      "ValueListenableBuilder<Map<int, double>>", "removed.add(e.path)"):
+                if k not in w40:
+                    add("E", f"{wf40} 源码自证缺第四十轮特征 {k}")
+    info.append("第四十轮：进度身份 / 播放页选集进度 / ZIP 后清理原文件 检查完成")
 
     # ---- 第三十九轮：下载去广告把正片一起删了 ----
     # 静态断言「只删标记行、不按 DISCONTINUITY 丢分片」这一核心不变量。

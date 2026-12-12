@@ -46,8 +46,30 @@ class VideoItem {
         doubanId: doubanId,
       );
 
-  /// 播放页往观看记录/下载任务里写的唯一标识
-  String get videoKey => key.isNotEmpty ? key : '$source::$id';
+  /// 播放页往观看记录/下载任务里写的唯一标识。
+  ///
+  /// 【第四十轮修复「没看过却提示 1/2/9 集有记录」】
+  /// 旧实现 `key.isNotEmpty ? key : '$source::$id'` 有致命缺陷：api.dart
+  /// 解析时 key 的候选是 ['key','Key','source']，接口不给 key 时 videoKey
+  /// 直接退化成**采集源名**（dyttzy / ruyi / ffzy / lzi…）。于是同一来源
+  /// 的每一部影视共用 `wp_{source}_{集号}`，A 片看的第 1/2/9 集会显示到
+  /// B 片的选集按钮上（用户截图实测）。
+  /// 现在以「标题」为主键：片与片之间绝不串进度；同一部片切换采集源、
+  /// 清晰度、变体时仍共享进度，切源后按钮上的已看比例不会消失。
+  String get videoKey {
+    final t = progressKeyForTitle(title);
+    if (t.isNotEmpty) return t;
+    final s = source.trim();
+    final i = id.trim();
+    if (s.isNotEmpty && i.isNotEmpty) return '$s::$i';
+    final k = key.trim();
+    return k.isNotEmpty ? k : s;
+  }
+
+  /// 标题归一化：去首尾空白、折叠内部空白、统一小写。
+  /// 同时供 Prefs 做旧记录迁移，保证两处算出同一个 key。
+  static String progressKeyForTitle(String raw) =>
+      raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
 }
 
 class DoubanItem {

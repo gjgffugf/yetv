@@ -151,6 +151,67 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第四十轮：进度串片 / 播放页选集无进度 / ZIP 后清理原文件（2026-12-12）
+
+### 现象
+
+- 图一：没看过「仙逆」，选集里的 **1 / 2 / 9 集**却带蓝色已看描边
+- 图二：视频已播到 09:23 / 24:33（约 38%），当前集按钮 151 上**没有进度**
+- 整合下载打包成 ZIP 后，原始单集 MP4 仍留在 Download 目录
+
+### 根因一：videoKey 退化成「采集源名」
+
+`api.dart` 解析搜索结果时：
+
+```dart
+key: _s(m, ['key', 'Key', 'source']),
+```
+接口不给 `key` 时回落成 `source`；而 `models.dart` 旧实现是
+`videoKey => key.isNotEmpty ? key : '$source::$id'`。于是同一采集源的
+**每一部片共用同一个 videoKey**（`dyttzy` / `ruyi` / `ffzy`…），
+进度存成 `wp_dyttzy_0`、`wp_dyttzy_1`、`wp_dyttzy_8` —— A 片看的第
+1/2/9 集，就会显示到 B 片的按钮上。截图里四个源按钮正好印证。
+
+**改为以标题为稳定身份**：`VideoItem.progressKeyForTitle()` 做去空白、
+折叠空白、统一小写；`videoKey` 优先返回它。不同片绝不串进度，
+同一部片切换采集源 / 清晰度 / 变体仍共享进度。配套：
+
+- `Prefs.migrateLegacyProgress()` 一次性把旧 `source::id` 键下的进度搬到
+  新标题键（依据观看记录里的 videoKey ↔ title 映射），**故意跳过不含 `::`
+  的脏别名键**，避免把混合进度扩散到多部片；`main.dart` 启动时 `await`
+  它，保证详情页第一次读进度前已完成
+- 详情页 `seen` 阈值 `p > 0` → `p > 0.01`，刚打开看几秒不再被当成「有记录」
+
+### 根因二：播放页选集网格压根没读进度
+
+播放页只在 `_start()` 里 `getProgress()` 做续播，`allProgress()` 一次都没调用，
+选集格子只有 `active` 描边。而详情页早已有批量进度绘制 → 两页不一致。
+
+现在播放页加 `ValueNotifier<Map<int,double>>`，`_loadProgress()` 批量读，
+`_saveProgress()` 每 5 秒同步更新当前集；用 `ValueListenableBuilder` 只刷新
+选集背板，**不重建整页**（170 集也不卡）。格子绘制与详情页同款：
+顶部 3px 横向轨宽度填满按钮 + 从左按比例填充的淡色块 + 已看描边。
+
+### 根因三：ZIP 完成后没清源文件
+
+`ZipWriter.writeStore()` 成功后直接置 completed。现在**写 ZIP 成功后**
+才逐个删除 `entries` 引用过的单集 MP4，跳过 `outPath` 自身防误删；
+删除失败不影响完成态，清掉 `BundleChild.filePath` 防止重启恢复复用失效路径，
+完成文案显示「已清理 N 个原文件」。
+
+### 防回归
+
+自检脚本与两份工作流的「源码版本自证」都检查：`progressKeyForTitle` /
+`migrateLegacyProgress` / `await prefs.migrateLegacyProgress()` /
+`ValueListenableBuilder<Map<int, double>>` / `final seen = p > 0.01` /
+`removed.add(e.path)`，并检测旧 `String get videoKey => key.isNotEmpty` 回流。
+构建轮次升到 **`v1.0.2 · r40`**。
+
+> 仍是源码交付：沙盒无 Flutter / Android SDK，未实机编译。
+> 覆盖仓库源码后重跑 CI，并下载新 artifact 重新安装。
+
+---
+
 ## 第三十八轮修错：CI `dart analyze` 6 个 error（2026-12-11）
 
 ### 日志结论
@@ -309,7 +370,7 @@ info / 1 条 warning，**都不致命**（`--no-fatal-warnings`）。6 个 error
 根目录 `.github/workflows/build-both.yml`。
 
 **② 应用内构建轮次**
-`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r39`）。
+`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r40`）。
 以后反馈界面问题时，截图带上这一行就能立刻确认是不是最新包。
 
 ### 正确更新姿势（三步，缺一不可）
