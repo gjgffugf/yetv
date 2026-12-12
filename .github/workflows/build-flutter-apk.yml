@@ -93,6 +93,13 @@ jobs:
             echo "::error::首页仍残留旧两行分类栏（旧代码）"
             MISS=1
           fi
+          # 【第四十一轮】下载侧完全复用播放页去广告链路
+          chk lib/core/m3u8_ad_filter.dart "class CleanPlaylist" "fetchCleanForDownload" "static Future<_CleanOne> _cleanOne(String url)"
+          chk lib/core/download_service.dart "M3u8AdFilter.fetchCleanForDownload(t.url)" "cp.baseUrl, cp.text, cp.removed"
+          if grep -qE "M3u8AdFilter\.filter\(|M3u8AdFilter\.removedCount\(|Future<String> _fetchText\(" lib/core/download_service.dart; then
+            echo "::error::下载侧仍残留自有去广告/抓清单逻辑（与播放页分叉）"
+            MISS=1
+          fi
           # 【第四十轮】进度身份 / 播放页选集进度 / ZIP 后清理原文件
           chk lib/core/models.dart "progressKeyForTitle" "String get videoKey"
           chk lib/core/prefs.dart "migrateLegacyProgress" "progress_key_migrated_v40"
@@ -117,7 +124,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第四十轮（进度身份 / 播放页选集进度 / ZIP 后清理 / 去广告不丢正片 / 轮播 / 公告浅白 72h / token 7 天）"
+          echo "✓ 源码自证通过：第四十一轮（下载复用播放页去广告 / 进度身份 / 播放页选集进度 / ZIP 清理 / 轮播 / 公告浅白 72h / token 7 天）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

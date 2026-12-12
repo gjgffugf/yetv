@@ -151,6 +151,73 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第四十一轮：下载侧完全复用播放页去广告链路（2026-12-12）
+
+### 现象
+
+用户反馈「广告分片一秒都没有去掉」，要求**使用 App 播放页里的去广告逻辑**
+来剥离广告分片后再下载。
+
+### 根因：两条链路分叉了
+
+| | 播放页 | 下载侧（旧） |
+|---|---|---|
+| 抓清单 | `M3u8AdFilter._fetch()`（独立 Dio / bytes） | `DownloadService._fetchText()`（stream Dio） |
+| 过滤 | `filter(raw, dropAdSegments: false)` | `filter(text)` → **默认 `dropAdSegments: true`** |
+| 夹在 EXTINF 与 URL 之间的 KEY | 保留（KEY 持续作用于后续分片） | **整块丢弃** |
+| master 子清单 | 自己抓、同样过滤、写本地文件 | 只 `_fetchText` 一次再过滤，URL 绝对化口径不同 |
+
+`true` 分支会把 `#EXT-X-KEY` 一并删掉，KEY 是**持续生效**的，删掉后后续
+正片分片不解密；同时统计用的 `removedCount()` 也走默认 `true`，与播放页
+口径不同。结果是「在线播放正常、下载出的 MP4 里广告依旧」。
+
+### 修复：单一真源
+
+`M3u8AdFilter` 新增 `_cleanOne(url)`：抓清单 → `filter(..., dropAdSegments:false)`
+→ `_absolutize`（分片与 KEY URI 绝对化），返回 raw / 干净文本 / 剔除数。
+
+- `prepare()`（播放页）改为从 `_cleanOne()` 取文本，master 子清单同样走它；
+  播出的仍是本地清单，行为不变
+- 新增 `fetchCleanForDownload()`：与 `prepare()` 共用 `_cleanOne()`，master
+  自动展开第一份子清单并同样过滤，返回 `CleanPlaylist(text, baseUrl, removed)`
+- 下载侧 `_downloadM3u8()` 直接拿这份清单交给 `_downloadPlaylist()` 解析，
+  **不再二次过滤**、不再自己抓清单；下载的每一个分片就是播放页正在播的
+  那一个，广告分片在生成 `segs` 之前已被剥离
+- `removedCount()` 改为 `dropAdSegments:false` 同口径
+- `_fetch()` 补上忽略自签证书（与下载侧原 Dio 一致），避免原本能下的源
+  变成抓清单失败；删掉已成孤儿 `_fetchText()`
+
+`filter()` 本身一字未改：仍是网页端逐行语义 + 7 个关键字 + 「只删
+DISCONTINUITY 标记行、绝不丢正片分片」，第三十九轮的修复完整保留。
+
+### 验证
+
+等价实现跑典型样本（片头 2 个 `/ads/` 分片、正片被 DISCONTINUITY 切成
+两段且带 AES KEY、中间插 1 个 `sponsor` 分片）：
+广告 3 个全剥离、正片 4 个零丢失、KEY 保留、`removedCount=3`、master
+正确展开第一份子清单；播放页与下载侧拿到的是同一份文本。
+
+### 防回归
+
+自检脚本要求 `class CleanPlaylist` / `_cleanOne` / `fetchCleanForDownload` /
+`cp.baseUrl, cp.text, cp.removed`，并**禁止**下载侧再出现
+`M3u8AdFilter.filter(` / `removedCount(` / `_fetchText(`；两份工作流
+「源码版本自证」在 analyze 之前做同样检查。构建轮次 **`v1.0.2 · r41`**。
+
+### 已知边界（需要你配合）
+
+若某个源的广告分片 URL **完全不带 7 个关键字**，播放页逻辑同样识别不了，
+下载自然也去不掉 —— 这是第三十九轮「宁可少去广告，绝不删正片」的明确取舍，
+没有可靠信号能区分这类广告和正片。
+下载页卡片会显示「已跳过 N 个广告分片」：N=0 即命中此情况，
+发我一份带广告的**原始 m3u8 清单文本**（播放页「正在去除广告分片…」时
+抓的那份），我按实际 URL 特征补规则，不再靠猜。
+
+> 仍是源码交付：沙盒无 Flutter / Android SDK，未实机编译。
+> 覆盖仓库源码后重跑 CI，并下载新 artifact 重新安装。
+
+---
+
 ## 第四十轮：进度串片 / 播放页选集无进度 / ZIP 后清理原文件（2026-12-12）
 
 ### 现象
@@ -370,7 +437,7 @@ info / 1 条 warning，**都不致命**（`--no-fatal-warnings`）。6 个 error
 根目录 `.github/workflows/build-both.yml`。
 
 **② 应用内构建轮次**
-`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r40`）。
+`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r41`）。
 以后反馈界面问题时，截图带上这一行就能立刻确认是不是最新包。
 
 ### 正确更新姿势（三步，缺一不可）

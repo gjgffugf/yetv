@@ -14,7 +14,7 @@ const int kCurrentVersionCode = 3;
 const String kCurrentVersionName = '1.0.2';
 /// 【第三十八轮补遗】构建轮次标记：显示在「我的 → 设置」标题栏，
 /// 一眼分辨手机上装的是不是最新交付包（避免反复出现「怎么不一样」）。
-const String kBuildRound = 'r40';
+const String kBuildRound = 'r41';
 
 const _raw =
     'https://raw.githubusercontent.com/$kUpdateOwner/$kUpdateRepo/$kUpdateBranch/$kUpdateFile';

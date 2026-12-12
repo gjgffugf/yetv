@@ -1301,7 +1301,8 @@ def check_ui_and_download_fixes():
     ds28 = _read(F("lib/core/download_service.dart",
                    "YETVPlusFlutter/lib/core/download_service.dart"))
     if ds28:
-        for k in ("M3u8AdFilter.filter(text)", "_withRetry<T>",
+        # 【第四十一轮】下载侧改为复用播放页 _cleanOne 真源，不再自己 filter(text)
+        for k in ("M3u8AdFilter.fetchCleanForDownload(t.url)", "_withRetry<T>",
                   "const int attempts = 4", "DownloadForeground.start()",
                   "_pushForeground()", "'convertPercent': convertPercent",
                   "'outputPath': outputPath"):
@@ -1845,8 +1846,8 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r40'" not in up38b:
-        add("E", "构建轮次标记不是 r40（用户会误判装的是旧包）")
+    if up38b and "kBuildRound = 'r41'" not in up38b:
+        add("E", "构建轮次标记不是 r41（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
         add("E", "设置页未显示构建轮次（用户无法分辨新旧包）")
@@ -1912,8 +1913,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r40'" not in up40:
-        add("E", "构建轮次不是 r40")
+    if up40 and "kBuildRound = 'r41'" not in up40:
+        add("E", "构建轮次不是 r41")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1923,6 +1924,46 @@ def check_ui_and_download_fixes():
                 if k not in w40:
                     add("E", f"{wf40} 源码自证缺第四十轮特征 {k}")
     info.append("第四十轮：进度身份 / 播放页选集进度 / ZIP 后清理原文件 检查完成")
+    # ---- 第四十一轮：下载侧完全复用播放页去广告链路 ----
+    af41 = _read(F("lib/core/m3u8_ad_filter.dart",
+                   "YETVPlusFlutter/lib/core/m3u8_ad_filter.dart"))
+    if af41:
+        for k in ("class CleanPlaylist", "class _CleanOne",
+                  "static Future<_CleanOne> _cleanOne(String url)",
+                  "fetchCleanForDownload", "dropAdSegments: false",
+                  "_absolutize(filter(raw, dropAdSegments: false)",
+                  "filter(raw, dropAdSegments: false)"):
+            if k not in af41:
+                add("E", f"m3u8_ad_filter.dart 缺 {k}（播放页/下载侧未共用去广告真源）")
+        # prepare 必须走 _cleanOne，不能自己再抓一份清单
+        if "final _CleanOne first = await _cleanOne(originalUrl);" not in af41:
+            add("E", "prepare() 未复用 _cleanOne")
+    ds41 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds41:
+        for k in ("M3u8AdFilter.fetchCleanForDownload(t.url)",
+                  "cp.baseUrl, cp.text, cp.removed",
+                  "不再二次过滤"):
+            if k not in ds41:
+                add("E", f"download_service.dart 缺 {k}（下载侧未用播放页清单）")
+        # 下载侧不得再自己 filter / removedCount / 抓清单
+        code41 = "\n".join(l for l in ds41.splitlines()
+                           if not l.lstrip().startswith(("//", "///", "*")))
+        for k in ("M3u8AdFilter.filter(", "M3u8AdFilter.removedCount(",
+                  "Future<String> _fetchText("):
+            if k in code41:
+                add("E", f"下载侧仍残留自有去广告/抓清单逻辑 {k}")
+    up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up41 and "kBuildRound = 'r41'" not in up41:
+        add("E", "构建轮次不是 r41")
+    for wf41 in (".github/workflows/build-both.yml",
+                 "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
+        w41 = _read(wf41)
+        if w41:
+            for k in ("fetchCleanForDownload", "_cleanOne", "class CleanPlaylist"):
+                if k not in w41:
+                    add("E", f"{wf41} 源码自证缺第四十一轮特征 {k}")
+    info.append("第四十一轮：下载复用播放页去广告链路 / 单一真源 检查完成")
 
     # ---- 第三十九轮：下载去广告把正片一起删了 ----
     # 静态断言「只删标记行、不按 DISCONTINUITY 丢分片」这一核心不变量。

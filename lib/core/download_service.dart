@@ -1159,36 +1159,25 @@ class DownloadService extends ChangeNotifier {
 
   /// m3u8：兼容主清单嵌套一层；分片逐个下载并跳过已存在的（断点续传）；
   /// #EXT-X:KEY METHOD=AES-128 时自动取密钥并解密。
+  ///
+  /// 【第四十一轮】完全复用 App 播放页的去广告链路：
+  /// `M3u8AdFilter.fetchCleanForDownload()` 内部与 `prepare()` 共用同一个
+  /// `_cleanOne()`（同一 _fetch 请求头、同一 `filter(..., dropAdSegments:false)`
+  /// 网页端逐行语义、master 抓第一份子清单同样过滤、URL 绝对化）。
+  /// 旧版下载侧自己走 `filter(text)` 默认 `dropAdSegments:true`，规则与播放页
+  /// 分叉，还会把夹在 EXTINF 与 URL 之间的 KEY 标签整块删掉；现在下载的就是
+  /// 「播放页正在播的那份清单」，广告分片在解析 segs 之前已经被剥离。
   Future<void> _downloadM3u8(DownloadTask t, CancelToken token) async {
-    final playlist = await _fetchText(t.url, token);
-    final lines = const LineSplitter()
-        .convert(playlist)
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-
-    // 主清单：取第一个子清单再拉一次
-    String finalUrl = t.url;
-    if (lines.any((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
-      for (var i = 0; i < lines.length; i++) {
-        if (lines[i].startsWith('#EXT-X-STREAM-INF') && i + 1 < lines.length) {
-          finalUrl = _resolve(t.url, lines[i + 1]);
-          break;
-        }
-      }
-      return _downloadPlaylist(t, finalUrl, await _fetchText(finalUrl, token), token);
-    }
-    await _downloadPlaylist(t, t.url, playlist, token);
+    final CleanPlaylist cp = await M3u8AdFilter.fetchCleanForDownload(t.url);
+    await _downloadPlaylist(t, cp.baseUrl, cp.text, cp.removed, token);
   }
 
-  Future<void> _downloadPlaylist(
-      DownloadTask t, String playlistUrl, String text, CancelToken token) async {
-    // 【第二十八轮：下载绕过广告分片（重点）】
-    // 必须先过滤、再解析 segs：广告分片根本不进下载队列，concat 清单
-    // 和最终 MP4 里也就不会有广告。规则与网页端 filterAdsFromM3U8 一致。
-    final int removed = M3u8AdFilter.removedCount(text);
+  Future<void> _downloadPlaylist(DownloadTask t, String playlistUrl,
+      String text, int removed, CancelToken token) async {
+    // text 已是播放页同款去广告后的清单；此处只负责解析，不再二次过滤，
+    // 避免出现「统计说删了 N 个、实际清单口径却不同」的分叉。
     final lines = const LineSplitter()
-        .convert(M3u8AdFilter.filter(text))
+        .convert(text)
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
@@ -1353,23 +1342,6 @@ class DownloadService extends ChangeNotifier {
     }
     throw last ?? StateError('请求失败');
   }
-
-  Future<String> _fetchText(String url, CancelToken token) =>
-      _withRetry<String>(() async {
-        final r = await _dio.get<ResponseBody>(
-          url,
-          cancelToken: token,
-          options: Options(
-            responseType: ResponseType.stream,
-            headers: {'User-Agent': _ua, 'Accept': '*/*'},
-          ),
-        );
-        final chunks = <int>[];
-        await for (final c in r.data!.stream) {
-          chunks.addAll(c);
-        }
-        return utf8.decode(chunks, allowMalformed: true);
-      }, token);
 
   Future<Uint8List> _fetchBytes(String url, CancelToken token) =>
       _withRetry<Uint8List>(() async {

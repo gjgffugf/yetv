@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// M3U8 去广告 —— 严格对齐网页端 `filterAdsFromM3U8`，默认开启，无开关。
@@ -37,6 +38,30 @@ import 'package:path_provider/path_provider.dart';
 ///     广告分片不进队列，转译出的 MP4 不含广告
 ///   * 播放：[prepare] 把过滤后的清单写到本地文件、把相对 URL 补成
 ///     绝对 URL，再交给播放器
+/// 下载侧拿到的「播放页同款干净清单」。
+class CleanPlaylist {
+  /// 已去广告、分片与 KEY URI 均已绝对化的清单文本。
+  final String text;
+  /// 该清单的来源地址（相对路径兜底用）。
+  final String baseUrl;
+  /// 被剔除的广告分片数（下载页「已跳过 N 个广告分片」展示）。
+  final int removed;
+
+  const CleanPlaylist({
+    required this.text,
+    required this.baseUrl,
+    this.removed = 0,
+  });
+}
+
+class _CleanOne {
+  final String raw;
+  final String text;
+  final int removed;
+  const _CleanOne(
+      {required this.raw, required this.text, required this.removed});
+}
+
 class M3u8AdFilter {
   M3u8AdFilter._();
 
@@ -66,11 +91,14 @@ class M3u8AdFilter {
     return adKeywords.any((String k) => lower.contains(k.toLowerCase()));
   }
 
-  /// [dropAdSegments] 区分两条链路（**两者都不会丢正片**）：
-  ///   * true（下载）：命中关键字时丢弃整个分片块（含夹着的标签），
-  ///     不留悬空标签，concat 清单更干净
-  ///   * false（在线播放）：严格照网页端，只跳过 EXTINF 行 + URL 行，
-  ///     夹在中间的 KEY 等标签保留
+  /// [dropAdSegments] 区分两种块处理（**两者都不会丢正片**）：
+  ///   * true：命中关键字时丢弃整个分片块（含夹着的标签）
+  ///   * false（在线播放 / 下载侧现行）：严格照网页端，只跳过 EXTINF 行
+  ///     + URL 行，夹在中间的 KEY 等标签保留
+  ///
+  /// 【第四十一轮】播放页与下载侧已统一走 false：下载以前走默认的
+  /// true，会把夹着的 KEY 标签整块删掉（KEY 持续作用于后续分片），
+  /// 规则也与播放页分叉。现在两条链路共用 `_cleanOne()` 这一个真源。
   static String filter(String m3u8Content, {bool dropAdSegments = true}) {
     if (m3u8Content.isEmpty) return '';
     final List<String> lines = m3u8Content.split('\n');
@@ -127,7 +155,9 @@ class M3u8AdFilter {
         .split('\n')
         .where((String l) => l.trim().isNotEmpty && !l.trim().startsWith('#'))
         .length;
-    final int after = filter(raw)
+    // 【第四十一轮】与播放页/_cleanOne 同口径（dropAdSegments:false），
+    // 否则「已跳过 N 个广告分片」的统计和实际清单会分叉。
+    final int after = filter(raw, dropAdSegments: false)
         .split('\n')
         .where((String l) => l.trim().isNotEmpty && !l.trim().startsWith('#'))
         .length;
@@ -189,17 +219,60 @@ class M3u8AdFilter {
       responseType: ResponseType.bytes,
       headers: <String, String>{'User-Agent': _ua, 'Accept': '*/*'},
     ));
+    // 【第四十一轮】与下载侧原 _dio 一致地忽略自签证书，避免把
+    // 「原本能下载的源」变成抓清单失败。
+    (d.httpClientAdapter as IOHttpClientAdapter).onHttpClientCreate = (c) {
+      c.badCertificateCallback = (_, __, ___) => true;
+      return c;
+    };
     final Response<dynamic> r = await d.get<dynamic>(url);
     return utf8.decode(r.data as List<int>, allowMalformed: true);
+  }
+
+  /// 【第四十一轮】播放页与下载侧共用的「一份清单」处理结果。
+  /// 下载侧不再自己写一套过滤差异，直接拿播放页同一条链路的产出。
+  static Future<_CleanOne> _cleanOne(String url) async {
+    final String raw = await _fetch(url);
+    // 与播放页完全一致：网页端逐行语义（dropAdSegments:false），
+    // 只删 DISCONTINUITY 标记行 + 命中 7 关键字的 EXTINF/URL 块，
+    // 夹着的 KEY 标签保留，绝不按 DISCONTINUITY 丢正片分片。
+    final String clean =
+        _absolutize(filter(raw, dropAdSegments: false), Uri.parse(url));
+    return _CleanOne(raw: raw, text: clean, removed: removedCount(raw));
+  }
+
+  /// 下载侧入口：返回「播放页正在播的那份清单」——同一抓包方式、
+  /// 同一过滤规则、master 子清单同样过滤、分片/KEY URL 已绝对化。
+  /// 下载侧按它逐行取分片，做到「播放页播哪些分片就下哪些分片」，
+  /// 不再出现「在线没广告、下载 MP4 里广告一秒没少」。
+  static Future<CleanPlaylist> fetchCleanForDownload(String originalUrl) async {
+    final _CleanOne first = await _cleanOne(originalUrl);
+    String text = first.text;
+    String baseUrl = originalUrl;
+    int removed = first.removed;
+    if (text.contains('#EXT-X-STREAM-INF')) {
+      final List<String> ls = text.split('\n');
+      for (int i = 0; i < ls.length; i++) {
+        if (ls[i].trim().startsWith('#EXT-X-STREAM-INF') && i + 1 < ls.length) {
+          // _absolutize 已把子清单地址补成绝对 URL
+          final String subUrl = ls[i + 1].trim();
+          final _CleanOne sub = await _cleanOne(subUrl);
+          text = sub.text;
+          baseUrl = subUrl;
+          removed += sub.removed;
+          break;
+        }
+      }
+    }
+    return CleanPlaylist(text: text, baseUrl: baseUrl, removed: removed);
   }
 
   /// 在线播放入口：返回「已经去广告」的可播放地址。
   /// 失败时静默回退原始 URL，绝不让播放页白屏。
   static Future<String> prepare(String originalUrl) async {
     try {
-      final Uri base = Uri.parse(originalUrl);
-      final String raw = await _fetch(originalUrl);
-      String clean = filter(raw, dropAdSegments: false);
+      final _CleanOne first = await _cleanOne(originalUrl);
+      String clean = first.text;
 
       // 主清单：自己抓第一份子清单、同样过滤，再把子清单地址改成本地文件。
       // 否则播放器会去请求未过滤的原始子清单，广告又回来了。
@@ -207,18 +280,14 @@ class M3u8AdFilter {
         final List<String> ls = clean.split('\n');
         for (int i = 0; i < ls.length; i++) {
           if (ls[i].trim().startsWith('#EXT-X-STREAM-INF') && i + 1 < ls.length) {
-            final String subUrl = _resolve(base, ls[i + 1].trim());
-            final String subClean = _absolutize(
-                filter(await _fetch(subUrl), dropAdSegments: false),
-                Uri.parse(subUrl));
+            final String subUrl = ls[i + 1].trim();
+            final String subClean = (await _cleanOne(subUrl)).text;
             final File sub = await _write(subClean, 'sub');
             ls[i + 1] = Uri.file(sub.path).toString();
             break;
           }
         }
         clean = ls.join('\n');
-      } else {
-        clean = _absolutize(clean, base);
       }
 
       final File f = await _write(clean, 'main');
