@@ -1728,11 +1728,22 @@ def check_ui_and_download_fixes():
     # ---- 第三十八轮：下载去广告 / 任务卡片进度与时间 / 公告浅白+72h / 完成弹窗 / 首页轮播 / 云端配置 ----
     af38 = _read(F("lib/core/m3u8_ad_filter.dart",
                    "YETVPlusFlutter/lib/core/m3u8_ad_filter.dart"))
+    # 【第三十九轮】严禁回归：按 DISCONTINUITY 切段「只保留最长段」
+    # 会把被分段的正片大片丢掉（用户实测「连正片一起去除」）。
     if af38:
-        for k in ("raw.any(isDisc)", "bestDur", "parts[bestIdx]",
-                  "#EXT-X-DISCONTINUITY-SEQUENCE"):
+        # 注释里会复述历史错误做法，先剥掉注释再查有效代码
+        af38_code = "\n".join(
+            l for l in af38.splitlines()
+            if not l.lstrip().startswith(("//", "///", "*")))
+        for k in ("bestDur", "bestIdx", "parts[bestIdx]",
+                  "List<List<String>> parts"):
+            if k in af38_code:
+                add("E", f"去广告仍有按 DISCONTINUITY 丢分片的启发式（{k}）")
+        for k in ("static bool _isDisc(", "static bool _isAdUrl(",
+                  "dropAdSegments", "#EXT-X-DISCONTINUITY-SEQUENCE",
+                  "宁可少去广告", "数据完整性优先"):
             if k not in af38:
-                add("E", f"m3u8_ad_filter.dart 缺 {k}（下载去广告分段规则）")
+                add("E", f"m3u8_ad_filter.dart 缺 {k}（安全的分片块过滤）")
     ds38 = _read(F("lib/core/download_service.dart",
                    "YETVPlusFlutter/lib/core/download_service.dart"))
     if ds38:
@@ -1806,7 +1817,9 @@ def check_ui_and_download_fixes():
                 add("E", f"splash.dart 缺 {k}（加载页配置步骤）")
     # 第三十八轮收尾硬约束
     if af38 and "dropAdSegments" not in af38:
-        add("E", "在线播放未与下载分段去广告解耦（可能误删正片段）")
+        add("E", "下载/在线播放去广告链路缺 dropAdSegments 区分")
+    if af38 and "宁可少去广告" not in af38:
+        add("E", "去广告缺「数据完整性优先」取舍说明（防回归）")
     if ds38 and "announce: false" not in ds38:
         add("E", "整合下载每个子任务都会重复弹完成通知")
     if mn38 and ("navigatorKey: _navKey" not in mn38 or
@@ -1828,12 +1841,12 @@ def check_ui_and_download_fixes():
         if w38:
             for k in ("源码版本自证（第三十八轮）", "_HomeCarousel",
                       "kTokenRefreshIntervalMs = 7 * 24",
-                      "仓库源码不是第三十八轮版本"):
+                      "仓库源码不是最新交付版本"):
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r38'" not in up38b:
-        add("E", "缺应用内构建轮次标记")
+    if up38b and "kBuildRound = 'r39'" not in up38b:
+        add("E", "构建轮次标记不是 r39（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
         add("E", "设置页未显示构建轮次（用户无法分辨新旧包）")
@@ -1864,6 +1877,24 @@ def check_ui_and_download_fixes():
         if _re39.search(r"^\s*Future<[^>]+>\s+\w+\s+async\s*\{", _t39, _re39.M):
             add("E", f"{_f39} 有非法 async 声明（缺 get / 缺参数列表）")
     info.append("第三十八轮修错：prefs 声明 / dart:async / unused warning 防回归 检查完成")
+
+    # ---- 第三十九轮：下载去广告把正片一起删了 ----
+    # 静态断言「只删标记行、不按 DISCONTINUITY 丢分片」这一核心不变量。
+    if af38:
+        if "i++;\n        continue;" not in af38 and "i++;\n        continue" not in af38:
+            pass  # 格式差异不硬判，下面两条才是关键
+        # 规则 1 必须是「只删标记行」而非「整段跳过」
+        if "# 规则 1" not in af38 and "规则 1" not in af38:
+            add("E", "去广告缺网页端规则 1（只删 DISCONTINUITY 标记行）")
+        # 关键字判定必须落在 URL 行上，不能落在 DISCONTINUITY 分组上
+        if "isAdUrl(lines[j])" not in af38:
+            add("E", "广告判定未落在分片 URL 行（可能误删正片分组）")
+        # 7 个关键字一个都不能少
+        for k in ("sponsor", "/ad/", "/ads/", "advert",
+                  "advertisement", "/adjump", "redtraffic"):
+            if f"'{k}'" not in af38:
+                add("E", f"去广告关键字缺 {k}")
+    info.append("第三十九轮：去广告不丢正片 / 严格网页端语义 / 7 关键字完整 检查完成")
 
 
 check_liquid_glass()

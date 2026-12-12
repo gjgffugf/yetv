@@ -78,7 +78,12 @@ jobs:
           }
           chk lib/ui/home.dart "_HomeCarousel" "_FilterBubble" "filter_list_rounded"
           chk lib/core/remote_config.dart "fetchRemoteConfig" "syncRemoteBackground"
-          chk lib/core/m3u8_ad_filter.dart "dropAdSegments" "parts[bestIdx]"
+          chk lib/core/m3u8_ad_filter.dart "dropAdSegments" "static bool _isAdUrl(" "宁可少去广告"
+          # 【第三十九轮】严禁「按 DISCONTINUITY 只保留最长段」回归（会删正片）
+          if grep -qE "bestIdx|bestDur|List<List<String>> parts" "${P}lib/core/m3u8_ad_filter.dart"; then
+            echo "::error::去广告仍按 DISCONTINUITY 丢分片（会把正片一起删掉）"
+            MISS=1
+          fi
           chk lib/core/download_service.dart "_detectM3u8(" "announce: false"
           chk lib/ui/downloads.dart "_etaText(" "_taskTimeText("
           chk lib/main.dart "muteAnnouncementFor72h" "navigatorKey: _navKey"
@@ -98,10 +103,10 @@ jobs:
             MISS=1
           fi
           if [ "$MISS" -ne 0 ]; then
-            echo "::error::仓库源码不是第三十八轮版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
+            echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第三十八轮（轮播 / 筛选气泡 / 下载去广告 / 公告浅白 72h / 云端背景 / token 7 天）"
+          echo "✓ 源码自证通过：第三十九轮（轮播 / 筛选气泡 / 下载去广告不丢正片 / 公告浅白 72h / 云端背景 / token 7 天）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

@@ -3,24 +3,40 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// M3U8 去广告 —— 完全对齐网页端 `filterAdsFromM3U8` 的逻辑，默认开启，无开关。
+/// M3U8 去广告 —— 严格对齐网页端 `filterAdsFromM3U8`，默认开启，无开关。
 ///
-/// 网页源码规则（逐条照搬，不改判定条件）：
-///   1. 遇到 `#EXT-X-DISCONTINUITY` 先按段切开，累计每段 #EXTINF 时长，
-///      只保留最长的一段（正片），其余整段是广告 —— 这是关键，
-///      广告分片 URL 通常不含任何关键字，光删标记行根本没用
-///   2. 遇到 `#EXTINF:` 时检查下一行 URL；命中任一广告关键字就
-///      连 EXTINF 行 + URL 行一起跳过
+/// 【第三十九轮修复「去广告把正片一起删了」】
+/// 上一轮的错误做法：按 `#EXT-X-DISCONTINUITY` 把清单切段，累计每段
+/// `#EXTINF` 时长，**只保留最长的一段（当作正片）**。这个假设是错的：
+///   * 正片自己就常被 DISCONTINUITY 分段（多段正片 / 码率或分辨率切换 /
+///     章节切换 / 广告插在正片中间把正片切成前后两半）
+///     → 只留最长段会把正片大片丢掉，正是用户看到的「连正片一起去除」
+///   * 若片头广告段比某段正片还长，甚至会保留广告、丢掉正片
+/// 该启发式已**整体删除**，不再以任何形式按 DISCONTINUITY 丢分片。
+///
+/// 现在的规则（网页端原语义 + 一处安全增强）：
+///   1. 遇到 `#EXT-X-DISCONTINUITY` 标记行：只删标记行，**分片照常保留**
+///   2. 遇到 `#EXTINF:`：找到这个分片块真正的 URL 行再判关键字；
+///      命中就删掉广告分片（下载删整块，在线播放严格照网页端只删
+///      EXTINF 行 + URL 行两行）
 ///   3. 其余行原样保留
+/// 增强点：URL 不一定紧跟 EXTINF，中间可能夹着 `#EXT-X-KEY` /
+/// `#EXT-X-BYTERANGE` / DISCONTINUITY 等标签。向前定位真正的 URL 再判，
+/// 且**夹着的 KEY 标签保留**（它持续作用于后续分片，删掉反而会破坏
+/// AES 解密）。这与网页端 `i += 2` 在常见形态下结果完全一致。
 ///
 /// 关键字：sponsor / /ad/ / /ads/ / advert / advertisement /
 ///         /adjump / redtraffic（大小写不敏感）
 ///
+/// **明确取舍**：若某源的广告分片 URL 完全不带任何关键字，那部分广告
+/// 会保留下来。这是有意的 —— 没有任何可靠信号能把它和正片区分开，
+/// 宁可少去广告，也绝不删正片。数据完整性优先。
+///
 /// 两个使用点：
 ///   * 下载：`_downloadPlaylist` 用 [filter] 过滤后再解析分片，
-///     广告分片根本不进队列，转译出的 MP4 也不含广告（重点）
+///     广告分片不进队列，转译出的 MP4 不含广告
 ///   * 播放：[prepare] 把过滤后的清单写到本地文件、把相对 URL 补成
-///     绝对 URL，再交给播放器，在线播放同样无广告
+///     绝对 URL，再交给播放器
 class M3u8AdFilter {
   M3u8AdFilter._();
 
@@ -37,92 +53,67 @@ class M3u8AdFilter {
   static const String _ua =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
 
-  /// 与网页端 `filterAdsFromM3U8(type, m3u8Content)` 等价。
-  ///
-  /// 【第三十八轮修复「下载剧集没有去广告」】旧版只做了两件事：
-  /// 删 DISCONTINUITY 标记行 + 按 URL 关键字删分片。但国内采集源插广告
-  /// 的主流做法是把广告段用 `#EXT-X-DISCONTINUITY` 整段塞进清单，分片
-  /// URL 往往就是普通 `.ts`（不含 sponsor / /ad/ 等任何关键字）。
-  /// 结果 filter() 什么都没删，下载出来的 MP4 自然带着广告。
-  /// 网页端真正的规则是：按 DISCONTINUITY 切段，累计每段 #EXTINF 时长，
-  /// **只保留最长的那一段（正片）**，其余整段丢弃；关键字规则作为补充。
-  /// [dropAdSegments] 仅下载链路开启：在线播放保持网页端原语义
-  /// （只删标记行，不丢段），避免某些源用 DISCONTINUITY 标记码率切换
-  /// 时被误删内容；下载则必须整段丢掉广告，否则成品 MP4 带广告。
+  static bool _isDisc(String l) {
+    final String t = l.trim();
+    return t.startsWith('#EXT-X-DISCONTINUITY') &&
+        !t.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE');
+  }
+
+  static bool _isAdUrl(String l) {
+    final String t = l.trim();
+    if (t.isEmpty || t.startsWith('#')) return false;
+    final String lower = t.toLowerCase();
+    return adKeywords.any((String k) => lower.contains(k.toLowerCase()));
+  }
+
+  /// [dropAdSegments] 区分两条链路（**两者都不会丢正片**）：
+  ///   * true（下载）：命中关键字时丢弃整个分片块（含夹着的标签），
+  ///     不留悬空标签，concat 清单更干净
+  ///   * false（在线播放）：严格照网页端，只跳过 EXTINF 行 + URL 行，
+  ///     夹在中间的 KEY 等标签保留
   static String filter(String m3u8Content, {bool dropAdSegments = true}) {
     if (m3u8Content.isEmpty) return '';
-    final List<String> raw = m3u8Content.split('\n');
-
-    bool isDisc(String l) {
-      final String t = l.trim();
-      return t.startsWith('#EXT-X-DISCONTINUITY') &&
-          !t.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE');
-    }
-
-    // 只对「媒体清单」做分段：master playlist 没有 #EXTINF，不能乱切。
-    final bool isMedia = raw.any((String l) => l.trim().startsWith('#EXTINF:'));
-    List<String> lines = raw;
-    if (dropAdSegments && isMedia && raw.any(isDisc)) {
-      final List<List<String>> parts = <List<String>>[<String>[]];
-      for (final String l in raw) {
-        if (isDisc(l)) {
-          parts.add(<String>[]);
-        } else {
-          parts.last.add(l);
-        }
-      }
-      double bestDur = -1;
-      int bestIdx = 0;
-      for (int p = 0; p < parts.length; p++) {
-        double d = 0;
-        for (final String l in parts[p]) {
-          final String t = l.trim();
-          if (t.startsWith('#EXTINF:')) {
-            d += double.tryParse(t.substring(8).split(',').first.trim()) ?? 0;
-          }
-        }
-        if (d > bestDur) {
-          bestDur = d;
-          bestIdx = p;
-        }
-      }
-      // 播放列表级标签（#EXTM3U / VERSION / TARGETDURATION /
-      // MEDIA-SEQUENCE / #EXT-X-KEY …）必须保留，否则 AES 分片解不开。
-      final List<String> header = <String>[];
-      for (final String l in raw) {
-        final String t = l.trim();
-        if (t.startsWith('#EXTINF:')) break;
-        if (isDisc(l)) continue;
-        if (t.isNotEmpty) header.add(l);
-      }
-      final List<String> kept = <String>[...header, ...parts[bestIdx]];
-      if (raw.any((String l) => l.trim().startsWith('#EXT-X-ENDLIST')) &&
-          !kept.any((String l) => l.trim().startsWith('#EXT-X-ENDLIST'))) {
-        kept.add('#EXT-X-ENDLIST');
-      }
-      lines = kept;
-    }
-
-    // 关键字规则：即便没有 DISCONTINUITY，命中广告域名的分片也要删。
+    final List<String> lines = m3u8Content.split('\n');
     final List<String> out = <String>[];
+
     int i = 0;
     while (i < lines.length) {
       final String line = lines[i];
-      if (isDisc(line)) {
+
+      // 规则 1：只删 DISCONTINUITY 标记行本身，绝不丢它后面的分片。
+      if (_isDisc(line)) {
         i++;
         continue;
       }
-      if (line.contains('#EXTINF:')) {
-        if (i + 1 < lines.length) {
-          final String next = lines[i + 1];
-          final bool isAd = adKeywords.any(
-              (String k) => next.toLowerCase().contains(k.toLowerCase()));
-          if (isAd) {
-            i += 2; // 跳过 EXTINF 行和 URL 行
-            continue;
+
+      if (line.trim().startsWith('#EXTINF:')) {
+        // 规则 2：向前定位这个分片块真正的 URL 行（跳过夹着的标签）。
+        int j = i + 1;
+        while (j < lines.length) {
+          final String t = lines[j].trim();
+          if (t.startsWith('#EXTINF:')) {
+            j = -1; // 畸形清单（上一块没有 URL）：放弃增强，退回逐行原版
+            break;
           }
+          if (t.isNotEmpty && !t.startsWith('#')) break;
+          j++;
+        }
+        if (j >= 0 && j < lines.length && _isAdUrl(lines[j])) {
+          if (dropAdSegments) {
+            // 下载：整块丢弃（EXTINF + 夹着的标签 + 广告 URL）
+            i = j + 1;
+          } else {
+            // 在线播放：照网页端 i += 2 的语义，删 EXTINF 与 URL 两行；
+            // 夹在中间的标签保留（KEY 持续生效），DISC 标记按规则 1 删。
+            for (int k = i + 1; k < j; k++) {
+              if (!_isDisc(lines[k])) out.add(lines[k]);
+            }
+            i = j + 1;
+          }
+          continue;
         }
       }
+
       out.add(line);
       i++;
     }
@@ -130,6 +121,7 @@ class M3u8AdFilter {
   }
 
   /// 统计被过滤掉的分片数，用于下载页提示。
+  /// 只数非 `#` 行（即分片 URL 行），正片分片一律不在计数内。
   static int removedCount(String raw) {
     final int before = raw
         .split('\n')
