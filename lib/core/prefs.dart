@@ -216,25 +216,75 @@ class Prefs {
       (await sp).setStringList('search_history', []);
 
   // ---- 观看进度（集数记忆）----
-  Future<double> getProgress(String videoKey, int index) async =>
-      (await sp).getDouble('wp_${videoKey}_$index') ?? 0.0;
-  Future<void> setProgress(String videoKey, int index, double p) async =>
-      (await sp).setDouble('wp_${videoKey}_$index', p.clamp(0.0, 1.0));
-  Future<bool> isFinished(String videoKey, int index) async =>
-      (await sp).getBool('wf_${videoKey}_$index') ?? false;
-  Future<void> setFinished(String videoKey, int index, bool v) async =>
-      (await sp).setBool('wf_${videoKey}_$index', v);
+  /// 【第四十六轮】进度版本：每次写盘自增。详情页/播放页监听它即时刷新
+  /// 选集按钮，不再依赖「从播放页返回时手动 setState」这一条脆弱路径。
+  final ValueNotifier<int> progressVersion = ValueNotifier<int>(0);
+
+  /// 第四十轮把 videoKey 改成「标题键」，但详情页、播放页、下载页、直链
+  /// 页传进来的键并不总来自同一处（有的来自 _base.videoKey，有的是
+  /// 'direct:xxx'，有的仍是 source::id）。单独一个前缀会让「写 A 读 B」，
+  /// 表现为集数按钮上的已观看进度不生效。
+  /// 统一在这里做别名双写/合并读：调用方把片名一起传进来即可。
+  static List<String> progressAliases(String videoKey, String title) {
+    final out = <String>[videoKey.trim()];
+    final t = VideoItem.progressKeyForTitle(title);
+    if (t.isNotEmpty && !out.contains(t)) out.add(t);
+    return out.where((e) => e.isNotEmpty).toList();
+  }
+
+  Future<double> getProgress(String videoKey, int index, {String title = ''}) async {
+    final p = await sp;
+    double best = 0;
+    for (final a in progressAliases(videoKey, title)) {
+      final v = p.getDouble('wp_${a}_$index') ?? 0.0;
+      if (v > best) best = v;
+    }
+    return best;
+  }
+
+  Future<void> setProgress(String videoKey, int index, double p,
+      {String title = ''}) async {
+    final sp0 = await sp;
+    final v = p.clamp(0.0, 1.0);
+    for (final a in progressAliases(videoKey, title)) {
+      await sp0.setDouble('wp_${a}_$index', v);
+    }
+    progressVersion.value++;
+  }
+
+  Future<bool> isFinished(String videoKey, int index, {String title = ''}) async {
+    final p = await sp;
+    for (final a in progressAliases(videoKey, title)) {
+      if (p.getBool('wf_${a}_$index') ?? false) return true;
+    }
+    return false;
+  }
+
+  Future<void> setFinished(String videoKey, int index, bool v,
+      {String title = ''}) async {
+    final sp0 = await sp;
+    for (final a in progressAliases(videoKey, title)) {
+      await sp0.setBool('wf_${a}_$index', v);
+    }
+    progressVersion.value++;
+  }
 
   /// 一次遍历读出某部片全部集数的观看进度，供选集网格批量使用
   /// （避免每格一个 FutureBuilder / 一次 SharedPreferences 读取）。
-  Future<Map<int, double>> allProgress(String videoKey) async {
+  /// 别名前缀合并，同一集取较大值，避免旧键与新键互相遮蔽。
+  Future<Map<int, double>> allProgress(String videoKey,
+      {String title = ''}) async {
     final p = await sp;
-    final prefix = 'wp_${videoKey}_';
     final out = <int, double>{};
-    for (final k in p.getKeys()) {
-      if (!k.startsWith(prefix)) continue;
-      final idx = int.tryParse(k.substring(prefix.length));
-      if (idx != null) out[idx] = p.getDouble(k) ?? 0.0;
+    for (final a in progressAliases(videoKey, title)) {
+      final prefix = 'wp_${a}_';
+      for (final k in p.getKeys()) {
+        if (!k.startsWith(prefix)) continue;
+        final idx = int.tryParse(k.substring(prefix.length));
+        if (idx == null) continue;
+        final v = p.getDouble(k) ?? 0.0;
+        if (v > (out[idx] ?? 0.0)) out[idx] = v;
+      }
     }
     return out;
   }

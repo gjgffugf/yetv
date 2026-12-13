@@ -151,6 +151,59 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第四十六轮：集数按钮「已观看进度」恢复生效（2026-12-13）
+
+### 反馈
+
+「之前让你做的那个集数按钮显示已观看进度好像不生效了」——
+按钮边框、顶部进度轨、从左填充色块都不再随观看出现。
+
+### 三个叠加根因
+
+1. **写 A 读 B（别名不一致）**：第四十轮把 `VideoItem.videoKey` 改成
+   `progressKeyForTitle(title)`，但详情页、播放页、下载页、直链页传进来的
+   键并不总来自同一处（`_base.videoKey` / `direct:hash` / 下载任务里记的
+   旧 `source::id`）。`Prefs` 只按单一前缀 `wp_${videoKey}_` 读写，
+   于是播放页写进一个键、详情页读另一个键，按钮永远是空的。
+2. **最后一段进度永远不落盘**：进度只靠 5 秒 `Timer.periodic` 写。
+   - 用户在两次 tick 之间返回 → `dispose()` 直接 cancel timer，那一段丢
+   - 切集时 `_pickEpisode` 直接改 `_index` 再 `_start()`，下一次 tick 写的
+     **是新集**，旧集进度停在 5 秒前或 0
+   第四十三轮改 `dispose()` 暂停逻辑时也没补 flush，问题被放大。
+3. **异步竞态冲掉新值**：播放页 `_loadProgress()` 是 `await` 的，旧版
+   `_progress.value = m` 整张替换；若 5 秒定时器先写入当前集，随后
+   `_loadProgress` 返回磁盘旧快照，进度条又会闪没。
+   详情页则只靠 `Navigator.pop().then()` 清 `_progressKey` 这一条路径刷新，
+   版本/来源一变就漏。
+
+### 修复
+
+- `Prefs.progressAliases(videoKey, title)` 统一别名，`setProgress` /
+  `setFinished` **双写**，`getProgress` / `isFinished` / `allProgress`
+  **合并读**（同集取较大值）。旧键与新键不再互相遮蔽。
+- 新增 `Prefs.progressVersion`（`ValueNotifier<int>`），每次写盘自增；
+  详情页选集区用 `ValueListenableBuilder` 监听，`_progressFor` 缓存键带
+  版本号，播放页一写盘，详情页自动拿到新快照。
+- 播放页 `_saveProgress()` 统一为「立刻落盘 + 更新 notifier」，并在
+  **切集前、退出页前**各调一次；`_loadProgress()` 改成合并而非覆盖。
+- 完成态加 `_finishedWrittenEpisode` 去重：`VideoPlayerController` 的
+  listener 每帧触发，否则 `progressVersion` 会被刷爆、后台详情页疯狂 rebuild。
+- 续播 `getProgress` 同样带标题别名，2%~95% 跳回原来位置。
+
+### 防回归
+
+自检与两份工作流「源码版本自证」要求 `progressVersion` /
+`progressAliases` / `_finishedWrittenEpisode` / dispose 与切集前的
+`_saveProgress()` / `_loadProgress` 合并逻辑，并禁止有效代码出现无别名的
+`widget.prefs.setProgress(widget.videoKey, _index, p);`。
+反向测试把旧写法注回，自证准确报「集数进度会写 A 读 B」并退出 1。
+构建轮次 **`v1.0.2 · r46`**。
+
+> 仍是源码交付：沙盒无 Flutter / Android SDK，未实机编译。
+> 覆盖仓库源码后重跑 CI，并下载新 artifact 重新安装。
+
+---
+
 ## 第四十五轮：Flutter 引擎 AAR 本地预取，规避远程 522（2026-12-13）
 
 ### 报错
@@ -694,7 +747,7 @@ info / 1 条 warning，**都不致命**（`--no-fatal-warnings`）。6 个 error
 根目录 `.github/workflows/build-both.yml`。
 
 **② 应用内构建轮次**
-`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r45`）。
+`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r46`）。
 以后反馈界面问题时，截图带上这一行就能立刻确认是不是最新包。
 
 ### 正确更新姿势（三步，缺一不可）

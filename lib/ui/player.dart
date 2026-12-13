@@ -103,6 +103,8 @@ class _PlayerPageState extends State<PlayerPage> {
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
   /// 观看记录去重：同一片同一集只写一次，避免 5 秒定时器反复写磁盘
   int _lastWrittenEpisode = -1;
+  /// 【第四十六轮】完成态去重：进度 listener 每帧触发，不能每帧写盘
+  int _finishedWrittenEpisode = -1;
   /// 【第四十三轮】修复「返回首页后后台还在播视频」。
   /// _start() 是 async：await M3u8AdFilter.prepare() / c.initialize() 期间
   /// 用户可能已经点返回，旧版没有任何 disposed / 退出检查，异步流程会在
@@ -142,9 +144,18 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   /// 选集网格一次性批量读进度（与详情页同口径，仍然是 0 基集号）。
+  /// 【第四十六轮】合并而不是覆盖：_loadProgress 是 await 的，5 秒定时器
+  /// 可能先把当前集写进 _progress.value，旧版整张替换会把这个新值冲掉，
+  /// 表现为「按钮上的进度时有时无」。别名由 Prefs 统一处理。
   Future<void> _loadProgress() async {
-    final m = await widget.prefs.allProgress(widget.videoKey);
-    _progress.value = m;
+    final m = await widget.prefs.allProgress(widget.videoKey,
+        title: widget.title);
+    if (_disposed) return;
+    final merged = <int, double>{...m};
+    _progress.value.forEach((i, p) {
+      if (p > (merged[i] ?? 0)) merged[i] = p;
+    });
+    _progress.value = merged;
   }
 
   Future<void> _checkNetworkThenStart() async {
@@ -226,7 +237,8 @@ class _PlayerPageState extends State<PlayerPage> {
       await c.play();
       // 续播：2%~95% 才跳（离线本地文件不写观看记录）
       if (!widget.offline) {
-        final p = await widget.prefs.getProgress(widget.videoKey, _index);
+        final p = await widget.prefs.getProgress(widget.videoKey, _index,
+            title: widget.title);
         if (p > 0.02 && p < 0.95 && c.value.duration.inMilliseconds > 0) {
           await c.seekTo(Duration(
               milliseconds: (c.value.duration.inMilliseconds * p).round()));
@@ -285,8 +297,14 @@ class _PlayerPageState extends State<PlayerPage> {
       _lastBufferedMs = bufferedMs;
       _lastBufferedAt = nowMs;
     }
+    // 完成态只写一次：controller 的 listener 每帧都会进来，若每帧都
+    // setFinished，progressVersion 会被刷爆，后台详情页跟着疯狂 rebuild。
     if (v.position >= v.duration && v.duration.inMilliseconds > 0) {
-      widget.prefs.setFinished(widget.videoKey, _index, true);
+      if (_finishedWrittenEpisode != _index) {
+        _finishedWrittenEpisode = _index;
+        unawaited(widget.prefs.setFinished(widget.videoKey, _index, true,
+            title: widget.title));
+      }
     }
     setState(() {});
   }
@@ -304,14 +322,23 @@ class _PlayerPageState extends State<PlayerPage> {
     ));
   }
 
+  /// 【第四十六轮】把「当前集当前位置」立刻落盘并同步到选集按钮。
+  /// 定时器、切集前、退出页前都走这一条，避免最后一段 5 秒窗口永远丢。
   void _saveProgress() {
     final c = _ctrl;
     if (c == null || !c.value.isInitialized || c.value.duration.inMilliseconds <= 0) return;
-    final p = c.value.position.inMilliseconds / c.value.duration.inMilliseconds;
-    widget.prefs.setProgress(widget.videoKey, _index, p);
+    final p = (c.value.position.inMilliseconds / c.value.duration.inMilliseconds)
+        .clamp(0.0, 1.0);
+    unawaited(widget.prefs.setProgress(widget.videoKey, _index, p,
+        title: widget.title));
     // 让播放页自己的选集按钮实时跟上（旧版只写磁盘、界面不刷新）。
-    _progress.value = <int, double>{..._progress.value, _index: p};
-    if (p > 0.95) widget.prefs.setFinished(widget.videoKey, _index, true);
+    if (!_disposed) {
+      _progress.value = <int, double>{..._progress.value, _index: p};
+    }
+    if (p > 0.95) {
+      unawaited(widget.prefs.setFinished(widget.videoKey, _index, true,
+          title: widget.title));
+    }
     _writeWatchRecord();
   }
 
@@ -491,14 +518,20 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _pickEpisode(int i) {
-    if (i >= _episodes.length) return;
+    if (i >= _episodes.length || i == _index) return;
+    // 【第四十六轮】切集前先把旧集当前位置落盘：旧版直接改 _index 再
+    // _start()，下一次 5 秒定时器写的是新集，旧集进度永远停在 5 秒前或 0，
+    // 集数按钮上就看不到已观看进度。
+    _saveProgress();
     final url = _episodes[i];
     setState(() {
       _index = i;
       _playUrl = url;
     });
+    _finishedWrittenEpisode = -1;
     _writeWatchRecord(); // 换集立刻更新「观看至第 N 集」
     _start(); // 实际播放地址变了才重新加载
+    unawaited(_loadProgress()); // 把新集的磁盘进度并回选集按钮
   }
 
   void _switchVariant(int v) {
@@ -545,6 +578,11 @@ class _PlayerPageState extends State<PlayerPage> {
     // 先暂停再释放，避免 dispose 与 ExoPlayer 释放竞态时留一段尾音。
     final c0 = _ctrl;
     if (c0 != null && c0.value.isInitialized) unawaited(c0.pause());
+    // 【第四十六轮】退出播放页前把最后一段进度落盘：5 秒定时器在
+    // dispose 里被 cancel，若用户正好在两次 tick 之间返回，这一段永远丢，
+    // 回详情页看集数按钮就是「进度不生效」。fire-and-forget 即可，
+    // SharedPreferences 会写进自己的异步队列，不依赖本页还活着。
+    try { _saveProgress(); } catch (_) {}
     _hideTimer?.cancel();
     _longPressTimer?.cancel();
     _bannerTimer?.cancel();

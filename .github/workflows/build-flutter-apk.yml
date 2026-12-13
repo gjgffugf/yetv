@@ -93,6 +93,14 @@ jobs:
             echo "::error::首页仍残留旧两行分类栏（旧代码）"
             MISS=1
           fi
+          # 【第四十六轮】集数按钮已观看进度
+          chk lib/core/prefs.dart "progressVersion" "progressAliases" "title = ''"
+          chk lib/ui/player.dart "_finishedWrittenEpisode" "try { _saveProgress(); } catch (_) {}" "final merged = <int, double>{...m};"
+          chk lib/ui/detail.dart "ValueListenableBuilder<int>" "progressVersion.value"
+          if grep -qF "widget.prefs.setProgress(widget.videoKey, _index, p);" lib/ui/player.dart; then
+            echo "::error::仍用无别名的旧 setProgress，集数进度会写 A 读 B"
+            MISS=1
+          fi
           # 【第四十五轮】引擎 AAR 本地预取，规避远程 522
           chk android/prefetch_flutter_engine.sh "bin/internal/engine.version" "YETV_FLUTTER_ENGINE_MAVEN" "504b"
           chk android/build.gradle.kts "exclusiveContent" "forRepository" 'includeGroup("io.flutter")'
@@ -160,7 +168,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第四十五轮（引擎 AAR 本地预取 / 522 快速跳过 / 页面区域过渡 / 退出暂停 / 后台唤醒锁 / 下载前剥离广告）"
+          echo "✓ 源码自证通过：第四十六轮（集数进度恢复 / 引擎 AAR 本地预取 / 522 快速跳过 / 页面区域过渡 / 退出暂停 / 后台唤醒锁）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

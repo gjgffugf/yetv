@@ -34,11 +34,15 @@ class _DetailPageState extends State<DetailPage> {
   String _progressKey = '';
   Future<Map<int, double>>? _progressFuture;
 
-  Future<Map<int, double>> _progressFor(String key, int n) {
-    final k = '$key:$n';
+  Future<Map<int, double>> _progressFor(String key, int n,
+      {String title = ''}) {
+    // 【第四十六轮】缓存键带上 progressVersion：Prefs 每次写进度都自增，
+    // 所以播放页写盘后回到本页（甚至本页在后台被刷新）会自动拿到新
+    // Future，不再只靠 Navigator.pop 的 .then 手动清缓存这一条路径。
+    final k = '$key:$n:${widget.prefs.progressVersion.value}';
     if (_progressKey == k && _progressFuture != null) return _progressFuture!;
     _progressKey = k;
-    _progressFuture = widget.prefs.allProgress(key);
+    _progressFuture = widget.prefs.allProgress(key, title: title);
     return _progressFuture!;
   }
 
@@ -466,10 +470,16 @@ class _DetailPageState extends State<DetailPage> {
                                           style: TextStyle(
                                               color: c.hint, fontSize: 13)),
                                     )
-                                  : FutureBuilder<Map<int, double>>(
-                                      key: ValueKey('$_variant:$seg:$_asc'),
+                                  : ValueListenableBuilder<int>(
+                                      valueListenable:
+                                          widget.prefs.progressVersion,
+                                      builder: (_, __, ___) =>
+                                      FutureBuilder<Map<int, double>>(
+                                      key: ValueKey(
+                                          '$_variant:$seg:$_asc:${widget.prefs.progressVersion.value}'),
                                       future: _progressFor(
-                                          _base.videoKey, eps.length),
+                                          _base.videoKey, eps.length,
+                                          title: _title),
                                       builder: (_, psnap) {
                                         final progress = psnap.data ??
                                             const <int, double>{};
@@ -556,6 +566,7 @@ class _DetailPageState extends State<DetailPage> {
                                         });
                                       },
                                     ),
+                                      ),
                         const SizedBox(height: 30),
                       ],
                     ),
