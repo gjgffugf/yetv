@@ -1736,8 +1736,10 @@ def check_ui_and_download_fixes():
         af38_code = "\n".join(
             l for l in af38.splitlines()
             if not l.lstrip().startswith(("//", "///", "*")))
+        # 【第四十二轮】List<List<String>> parts 现在用于「下载前广告段分析」，
+        # 与「只保留最长段」无关；真正禁止的是下面的最长段启发式。
         for k in ("bestDur", "bestIdx", "parts[bestIdx]",
-                  "List<List<String>> parts"):
+                  "只保留最长的一段", "最长段"):
             if k in af38_code:
                 add("E", f"去广告仍有按 DISCONTINUITY 丢分片的启发式（{k}）")
         for k in ("static bool _isDisc(", "static bool _isAdUrl(",
@@ -1846,8 +1848,8 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r41'" not in up38b:
-        add("E", "构建轮次标记不是 r41（用户会误判装的是旧包）")
+    if up38b and "kBuildRound = 'r42'" not in up38b:
+        add("E", "构建轮次标记不是 r42（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
         add("E", "设置页未显示构建轮次（用户无法分辨新旧包）")
@@ -1913,8 +1915,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r41'" not in up40:
-        add("E", "构建轮次不是 r41")
+    if up40 and "kBuildRound = 'r42'" not in up40:
+        add("E", "构建轮次不是 r42")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1931,7 +1933,7 @@ def check_ui_and_download_fixes():
         for k in ("class CleanPlaylist", "class _CleanOne",
                   "static Future<_CleanOne> _cleanOne(String url)",
                   "fetchCleanForDownload", "dropAdSegments: false",
-                  "_absolutize(filter(raw, dropAdSegments: false)",
+                  "final AdStripResult stripped = stripAdSegments(raw)",
                   "filter(raw, dropAdSegments: false)"):
             if k not in af41:
                 add("E", f"m3u8_ad_filter.dart 缺 {k}（播放页/下载侧未共用去广告真源）")
@@ -1954,8 +1956,8 @@ def check_ui_and_download_fixes():
             if k in code41:
                 add("E", f"下载侧仍残留自有去广告/抓清单逻辑 {k}")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r41'" not in up41:
-        add("E", "构建轮次不是 r41")
+    if up41 and "kBuildRound = 'r42'" not in up41:
+        add("E", "构建轮次不是 r42")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w41 = _read(wf41)
@@ -1964,6 +1966,50 @@ def check_ui_and_download_fixes():
                 if k not in w41:
                     add("E", f"{wf41} 源码自证缺第四十一轮特征 {k}")
     info.append("第四十一轮：下载复用播放页去广告链路 / 单一真源 检查完成")
+    # ---- 第四十二轮：下载前剥离广告分片，再开始下载 ----
+    af42 = _read(F("lib/core/m3u8_ad_filter.dart",
+                   "YETVPlusFlutter/lib/core/m3u8_ad_filter.dart"))
+    if af42:
+        for k in ("class AdStripResult", "static AdStripResult stripAdSegments",
+                  "#EXT-X-CUE-OUT", "#EXT-X-CUE-IN", "SCTE35-OUT",
+                  "_registrable(", "hostsExclusive", "otherDomain",
+                  "mainCount >= segs.length * 2", "class CleanPlaylist",
+                  "static List<String> segmentsOf(",
+                  "segments: isMaster ? const <String>[]",
+                  "stripped.removed + removedCount(stripped.text)"):
+            if k not in af42:
+                add("E", f"m3u8_ad_filter.dart 缺 {k}（下载前剥离未落地）")
+        # 绝不能回归「只保留最长段」
+        if "只保留最长的一段" in "\n".join(
+                l for l in af42.splitlines()
+                if not l.lstrip().startswith(("//", "///", "*"))):
+            add("E", "去广告回归了会删正片的「最长段」启发式")
+    ds42 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds42:
+        for k in ("正在剥离广告分片…", "已剥离 ${cp.removed} 个广告分片",
+                  "cp.segments.length", "cp.segments, token",
+                  "剥离后的分片清单与下载队列不一致",
+                  "$i-${_segHash(segs[i])}.seg", "static String _segHash(",
+                  "list.writeln(\"file '${segNames[i]}'\")"):
+            if k not in ds42:
+                add("E", f"download_service.dart 缺 {k}（下载前剥离/内容寻址未落地）")
+        code42 = "\n".join(l for l in ds42.splitlines()
+                           if not l.lstrip().startswith(("//", "///", "*")))
+        if "'$i.seg'" in code42 or '"$i.seg"' in code42:
+            add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
+    up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up42 and "kBuildRound = 'r42'" not in up42:
+        add("E", "构建轮次不是 r42")
+    for wf42 in (".github/workflows/build-both.yml",
+                 "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
+        w42 = _read(wf42)
+        if w42:
+            for k in ("stripAdSegments", "cp.segments, token", "_segHash",
+                      "正在剥离广告分片"):
+                if k not in w42:
+                    add("E", f"{wf42} 源码自证缺第四十二轮特征 {k}")
+    info.append("第四十二轮：下载前剥离广告 / 内容寻址分片缓存 检查完成")
 
     # ---- 第三十九轮：下载去广告把正片一起删了 ----
     # 静态断言「只删标记行、不按 DISCONTINUITY 丢分片」这一核心不变量。

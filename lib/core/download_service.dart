@@ -1168,14 +1168,24 @@ class DownloadService extends ChangeNotifier {
   /// 分叉，还会把夹在 EXTINF 与 URL 之间的 KEY 标签整块删掉；现在下载的就是
   /// 「播放页正在播的那份清单」，广告分片在解析 segs 之前已经被剥离。
   Future<void> _downloadM3u8(DownloadTask t, CancelToken token) async {
+    // 【第四十二轮】下载前就把广告分片剥离完毕，拿到明确的分片列表后
+    // 才进入 _downloadPlaylist 发起第一个分片请求。
+    t.message = '正在剥离广告分片…';
+    _notify();
     final CleanPlaylist cp = await M3u8AdFilter.fetchCleanForDownload(t.url);
-    await _downloadPlaylist(t, cp.baseUrl, cp.text, cp.removed, token);
+    t.adRemoved = cp.removed;
+    t.message = cp.removed > 0
+        ? '已剥离 ${cp.removed} 个广告分片 · 待下载 ${cp.segments.length} 个'
+        : '清单检查完成 · 待下载 ${cp.segments.length} 个分片';
+    _notify();
+    await _downloadPlaylist(
+        t, cp.baseUrl, cp.text, cp.removed, cp.segments, token);
   }
 
   Future<void> _downloadPlaylist(DownloadTask t, String playlistUrl,
-      String text, int removed, CancelToken token) async {
-    // text 已是播放页同款去广告后的清单；此处只负责解析，不再二次过滤，
-    // 避免出现「统计说删了 N 个、实际清单口径却不同」的分叉。
+      String text, int removed, List<String> expected, CancelToken token) async {
+    // text 已是播放页同款「下载前剥离」后的清单；此处只负责解析，
+    // 不再二次过滤，避免出现「统计说删了 N 个、实际清单口径却不同」的分叉。
     final lines = const LineSplitter()
         .convert(text)
         .map((e) => e.trim())
@@ -1183,7 +1193,6 @@ class DownloadService extends ChangeNotifier {
         .toList();
     if (removed > 0) {
       t.adRemoved = removed;
-      t.message = '已跳过 $removed 个广告分片';
       _notify();
     }
 
@@ -1223,6 +1232,24 @@ class DownloadService extends ChangeNotifier {
       }
     }
 
+    // 【第四十二轮】下载队列与「下载前剥离」得到的分片清单必须逐项一致。
+    // 解析若出现分叉（相对 URL、master 未展开等），宁可明确报错，也不
+    // 悄悄把广告分片重新带回队列。
+    if (expected.isNotEmpty) {
+      bool same = segs.length == expected.length;
+      if (same) {
+        for (int i = 0; i < segs.length; i++) {
+          if (segs[i] != expected[i]) {
+            same = false;
+            break;
+          }
+        }
+      }
+      if (!same) {
+        throw StateError('剥离后的分片清单与下载队列不一致（已阻止下载）');
+      }
+    }
+
     // 预取所有密钥（同一地址只取一次）
     for (final ku in segKeyUrls) {
       if (ku != null && !keyCache.containsKey(ku)) {
@@ -1253,12 +1280,19 @@ class DownloadService extends ChangeNotifier {
     t.message = '共 ${segs.length} 个分片 · $threads 线程';
     _notify();
 
+    // 【第四十二轮】分片缓存按「索引 + URL 哈希」内容寻址。
+    // 旧版只按 `$i.seg` 命名：同一任务重新下载时，若清单已剥离广告，
+    // 索引 0 会直接复用上次留下的**广告分片**，于是「逻辑去广告了、
+    // 成品里广告还在」。现在 URL 一变文件名就变，旧文件不会被复用。
+    final segNames = List<String>.generate(
+        segs.length, (i) => '$i-${_segHash(segs[i])}.seg');
+
     // 每批 threads 个分片并发拉取，批内仍按 i 顺序写入，保证时间戳不乱
     for (var base = 0; base < segs.length; base += threads) {
       final end = (base + threads).clamp(0, segs.length);
       await Future.wait(List.generate(end - base, (k) async {
         final i = base + k;
-        final segFile = File('${segDir.path}/$i.seg');
+        final segFile = File('${segDir.path}/${segNames[i]}');
         if (await segFile.exists() && await segFile.length() > 0) return;
         final u = _resolve(playlistUrl, segs[i]);
         var data = await _fetchBytes(u, token);
@@ -1277,7 +1311,7 @@ class DownloadService extends ChangeNotifier {
       }));
 
       for (var i = base; i < end; i++) {
-        final data = await File('${segDir.path}/$i.seg').readAsBytes();
+        final data = await File('${segDir.path}/${segNames[i]}').readAsBytes();
         sink.add(data);
         done++;
         writtenBefore += data.length;
@@ -1307,7 +1341,7 @@ class DownloadService extends ChangeNotifier {
     final concat = File('${segDir.path}/concat.txt');
     final list = StringBuffer();
     for (var i = 0; i < segs.length; i++) {
-      list.writeln("file '$i.seg'");
+      list.writeln("file '${segNames[i]}'");
     }
     await concat.writeAsString(list.toString(), flush: true);
     t.concatPath = concat.path;
@@ -1359,6 +1393,16 @@ class DownloadService extends ChangeNotifier {
         }
         return builder.takeBytes();
       }, token);
+
+  /// 32 位 FNV-1a，输出定长 8 位 hex。跨进程稳定、无需额外依赖，
+  /// 只用于给分片缓存文件名绑定 URL，不参与任何正确性判断。
+  static String _segHash(String s) {
+    int h = 0x811c9dc5;
+    for (final int c in utf8.encode(s)) {
+      h = ((h ^ c) * 0x01000193) & 0x7fffffff;
+    }
+    return h.toRadixString(16).padLeft(8, '0');
+  }
 
   static String _resolve(String base, String ref) {
     if (ref.startsWith('http://') || ref.startsWith('https://')) return ref;

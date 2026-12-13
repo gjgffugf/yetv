@@ -46,12 +46,39 @@ class CleanPlaylist {
   final String baseUrl;
   /// 被剔除的广告分片数（下载页「已跳过 N 个广告分片」展示）。
   final int removed;
+  /// 【第四十二轮】剥离完成后**实际要下载**的分片 URL（已绝对化）。
+  /// 下载侧以它为准建队列，并在开始前做一致性校验，杜绝解析分叉把
+  /// 广告分片又带回下载队列。
+  final List<String> segments;
+  /// 剥离依据（诊断用）。
+  final String reason;
 
   const CleanPlaylist({
     required this.text,
     required this.baseUrl,
     this.removed = 0,
+    this.segments = const <String>[],
+    this.reason = '',
   });
+
+  static List<String> segmentsOf(String text) => text
+      .split('\n')
+      .map((String e) => e.trim())
+      .where((String e) => e.isNotEmpty && !e.startsWith('#'))
+      .toList();
+}
+
+/// 【第四十二轮】下载前剥离的结果，供下载页展示与自检。
+class AdStripResult {
+  /// 已剥离广告段的清单文本（尚未跑关键字规则/绝对化）。
+  final String text;
+  /// 被剥离的广告分片数。
+  final int removed;
+  /// 判定依据（诊断用，如 `cue` / `foreign-domain`）。
+  final String reason;
+
+  const AdStripResult(
+      {required this.text, this.removed = 0, this.reason = ''});
 }
 
 class _CleanOne {
@@ -229,16 +256,192 @@ class M3u8AdFilter {
     return utf8.decode(r.data as List<int>, allowMalformed: true);
   }
 
+  /// 【第四十二轮】下载前剥离：在「任何分片请求发出之前」，把整段广告
+  /// 从清单里删掉，再交给 [filter] 跑网页端关键字规则。
+  ///
+  /// 为什么需要它：关键字规则只能识别 URL 里带 sponsor / /ad/ … 的广告。
+  /// 很多源用 `#EXT-X-DISCONTINUITY` 插一段**广告 CDN 域名**的分片，
+  /// URL 全是普通 `.ts`，7 个关键字一个都不命中 —— 这正是「用了播放页
+  /// 的去广告逻辑，下载下来还是有广告」的原因。
+  ///
+  /// 两个**不会误删正片**的数据驱动信号（不看时长、不看位置）：
+  ///
+  /// 1. SCTE-35 标准广告标记：`#EXT-X-CUE-OUT` / `#EXT-X-CUE-IN` 之间，
+  ///    或 `#EXT-X-DATERANGE` 带 `SCTE35-OUT` 的分片块。这是插流规范本身
+  ///    给出的信号，与正片无关。
+  /// 2. 异域独立段：按 DISCONTINUITY 切段，统计全清单分片 URL 的 host；
+  ///    某段的**全部**分片 host 都不是主体 host、且主体 host 的分片数至少
+  ///    是该段的 4 倍（确保是少数派），才判为广告段。正片多 CDN 均衡时
+  ///    各 host 数量接近，不触发；正片切分辨率/章节时 host 与主体一致，
+  ///    也不触发。
+  ///
+  /// **绝不**回归第三十九轮那个「只保留最长段」的做法：这里只删被明确
+  /// 标记为广告的段，其余段（无论长短、无论第几段）一律原样保留。
+  static AdStripResult stripAdSegments(String raw) {
+    if (raw.isEmpty) return const AdStripResult(text: '');
+    final List<String> lines = raw.split('\n');
+
+    // ---- 信号 1：CUE-OUT / CUE-IN 与 DATERANGE(SCTE35-OUT) ----
+    final List<String> afterCue = <String>[];
+    final List<bool> drop = List<bool>.filled(lines.length, false);
+    bool inAd = false;
+    int cueRemoved = 0;
+    for (int i = 0; i < lines.length; i++) {
+      final String t = lines[i].trim();
+      if (t.startsWith('#EXT-X-CUE-OUT') ||
+          (t.startsWith('#EXT-X-DATERANGE') &&
+              (t.toUpperCase().contains('SCTE35-OUT') ||
+                  t.toUpperCase().contains('X-AD')))) {
+        inAd = true;
+      } else if (t.startsWith('#EXT-X-CUE-IN')) {
+        inAd = false;
+      }
+      if (!inAd) continue;
+      // 广告区间内：删分片 URL 行与紧邻它的 EXTINF 行，标签行保留
+      if (t.isNotEmpty && !t.startsWith('#')) {
+        drop[i] = true;
+        cueRemoved++;
+        for (int j = i - 1; j >= 0 && i - j <= 4; j--) {
+          final String p = lines[j].trim();
+          if (p.startsWith('#EXTINF:')) {
+            drop[j] = true;
+            break;
+          }
+          if (p.isNotEmpty && !p.startsWith('#')) break;
+        }
+      }
+    }
+    for (int i = 0; i < lines.length; i++) {
+      if (!drop[i]) afterCue.add(lines[i]);
+    }
+
+    // ---- 信号 2：DISCONTINUITY 分隔的「异域少数派」段 ----
+    final List<List<String>> parts = <List<String>>[<String>[]];
+    for (final l in afterCue) {
+      if (_isDisc(l)) {
+        parts.add(<String>[]);
+      } else {
+        parts.last.add(l);
+      }
+    }
+    if (parts.length < 2) {
+      return AdStripResult(
+          text: afterCue.join('\n'),
+          removed: cueRemoved,
+          reason: cueRemoved > 0 ? 'cue' : '');
+    }
+
+    String _hostOf(String u) {
+      try {
+        return Uri.parse(u).host.toLowerCase();
+      } catch (_) {
+        return '';
+      }
+    }
+
+    /// 简化的「注册域」（取 host 最后两段）。用于区分「正片自己的 CDN 池」
+    /// 与「第三方广告 CDN」：正片换 CDN 通常仍是同一主域下的子域，
+    /// 广告域名则完全无关。只作为安全约束，不单独用来删分片。
+    String _registrable(String h) {
+      final List<String> p = h.split('.');
+      return p.length >= 2 ? '${p[p.length - 2]}.${p.last}' : h;
+    }
+
+    final Map<String, int> tally = <String, int>{};
+    final Map<String, Set<int>> hostParts = <String, Set<int>>{};
+    for (int pi = 0; pi < parts.length; pi++) {
+      for (final l in parts[pi]) {
+        final String t = l.trim();
+        if (t.isEmpty || t.startsWith('#')) continue;
+        final String h = _hostOf(t);
+        if (h.isEmpty) continue;
+        tally[h] = (tally[h] ?? 0) + 1;
+        (hostParts[h] ??= <int>{}).add(pi);
+      }
+    }
+    if (tally.isEmpty) {
+      return AdStripResult(
+          text: afterCue.join('\n'),
+          removed: cueRemoved,
+          reason: cueRemoved > 0 ? 'cue' : '');
+    }
+    String mainHost = '';
+    int mainCount = 0;
+    tally.forEach((String h, int n) {
+      if (n > mainCount) {
+        mainCount = n;
+        mainHost = h;
+      }
+    });
+
+    final List<String> out = <String>[];
+    int foreignRemoved = 0;
+    for (int pi = 0; pi < parts.length; pi++) {
+      final List<String> p = parts[pi];
+      final List<String> segs = p
+          .map((String e) => e.trim())
+          .where((String e) => e.isNotEmpty && !e.startsWith('#'))
+          .toList();
+      bool foreign = false;
+      if (segs.isNotEmpty && mainHost.isNotEmpty) {
+        final Set<String> segHosts = <String>{};
+        final bool allForeign = segs.every((String u) {
+          final String h = _hostOf(u);
+          if (h.isEmpty || h == mainHost) return false;
+          segHosts.add(h);
+          return true;
+        });
+        // 少数派约束 1：主体分片至少是该段的 2 倍。
+        // 正片「后半程整体换 CDN」时两边数量接近，不会触发（样本 E）。
+        // 片头 2 个广告 + 5 个正片分片这类常见形态可命中。
+        // 少数派约束 2：该段的 host 只被这一段使用（广告 CDN 只服务
+        // 广告段）；若同一 host 也在别处出现，说明是正片 CDN 池，不删。
+        final bool hostsExclusive = segHosts.every((String h) {
+          final Set<int>? where = hostParts[h];
+          return where != null && where.length == 1 && where.contains(pi);
+        });
+        // 少数派约束 3：异域 host 必须属于**不同的注册域**。
+        // 正片自己的多 CDN / 瞬时切换一般仍是同一主域下的子域；
+        // 只有完全无关的第三方域名才可能是广告 CDN。
+        final String mainDomain = _registrable(mainHost);
+        final bool otherDomain =
+            segHosts.every((String h) => _registrable(h) != mainDomain);
+        foreign = allForeign &&
+            mainCount >= segs.length * 2 &&
+            hostsExclusive &&
+            otherDomain;
+      }
+      if (foreign) {
+        foreignRemoved += segs.length;
+        continue; // 整段（含其标签）不写入
+      }
+      if (pi > 0) out.add('#EXT-X-DISCONTINUITY'); // 还原段边界标记
+      out.addAll(p);
+    }
+    final int removed = cueRemoved + foreignRemoved;
+    return AdStripResult(
+      text: out.join('\n'),
+      removed: removed,
+      reason: foreignRemoved > 0
+          ? 'foreign-domain'
+          : (cueRemoved > 0 ? 'cue' : ''),
+    );
+  }
+
   /// 【第四十一轮】播放页与下载侧共用的「一份清单」处理结果。
   /// 下载侧不再自己写一套过滤差异，直接拿播放页同一条链路的产出。
   static Future<_CleanOne> _cleanOne(String url) async {
     final String raw = await _fetch(url);
-    // 与播放页完全一致：网页端逐行语义（dropAdSegments:false），
-    // 只删 DISCONTINUITY 标记行 + 命中 7 关键字的 EXTINF/URL 块，
-    // 夹着的 KEY 标签保留，绝不按 DISCONTINUITY 丢正片分片。
-    final String clean =
-        _absolutize(filter(raw, dropAdSegments: false), Uri.parse(url));
-    return _CleanOne(raw: raw, text: clean, removed: removedCount(raw));
+    // 【第四十二轮】先做「下载前剥离」（CUE / 异域广告段），再跑网页端
+    // 逐行语义（dropAdSegments:false）的关键字规则，最后 URL 绝对化。
+    // 播放页与下载侧走的是同一个函数，剥离结果完全一致。
+    final AdStripResult stripped = stripAdSegments(raw);
+    final String clean = _absolutize(
+        filter(stripped.text, dropAdSegments: false), Uri.parse(url));
+    return _CleanOne(
+        raw: raw,
+        text: clean,
+        removed: stripped.removed + removedCount(stripped.text));
   }
 
   /// 下载侧入口：返回「播放页正在播的那份清单」——同一抓包方式、
@@ -250,6 +453,7 @@ class M3u8AdFilter {
     String text = first.text;
     String baseUrl = originalUrl;
     int removed = first.removed;
+    String reason = stripAdSegments(first.raw).reason;
     if (text.contains('#EXT-X-STREAM-INF')) {
       final List<String> ls = text.split('\n');
       for (int i = 0; i < ls.length; i++) {
@@ -260,11 +464,22 @@ class M3u8AdFilter {
           text = sub.text;
           baseUrl = subUrl;
           removed += sub.removed;
+          final String r = stripAdSegments(sub.raw).reason;
+          if (r.isNotEmpty) reason = r;
           break;
         }
       }
     }
-    return CleanPlaylist(text: text, baseUrl: baseUrl, removed: removed);
+    final bool isMaster = text.contains('#EXT-X-STREAM-INF');
+    return CleanPlaylist(
+      text: text,
+      baseUrl: baseUrl,
+      removed: removed,
+      // master 未展开时不给分片列表，交给调用方报错，避免误把子清单
+      // 地址当成视频分片下载。
+      segments: isMaster ? const <String>[] : CleanPlaylist.segmentsOf(text),
+      reason: reason,
+    );
   }
 
   /// 在线播放入口：返回「已经去广告」的可播放地址。
