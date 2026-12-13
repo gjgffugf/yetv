@@ -151,6 +151,66 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第四十五轮：Flutter 引擎 AAR 本地预取，规避远程 522（2026-12-13）
+
+### 报错
+
+```
+:connectivity_plus:releaseCompileClasspath
+> Could not resolve io.flutter:flutter_embedding_release:1.0.0-9512026...029f
+> Could not get resource https://storage.flutter-io.cn/download.flutter.io/...pom
+> Could not GET https://download.flutter.io/...pom
+> Received status code 522 from server:
+```
+
+**522 ≠ 429**：522 是 Cloudflare 连接超时（源站不可达），不是限流。
+第四十三轮修掉了误打 Maven Central 的 429，但那 10 次 × 2s 的 HTTP
+重试对 522 只会把构建拖到 5 分钟以上 —— Gradle 会依次打遍所有仓库，
+每一次 522 都要等超时，于是日志里反复出现 `Retrying Gradle Build: #1`。
+
+### 修复：编译前预取 + exclusiveContent 独占
+
+`android/prefetch_flutter_engine.sh`：
+- 版本号从 `$FLUTTER_ROOT/bin/internal/engine.version` 读（40 位 commit hash），
+  Flutter Gradle 插件用的正是 `1.0.0-<hash>`，无需猜版本
+- 按序尝试 6 个源：GCS（flutter-action 本身就从这里下 SDK，可达性最好）
+  → `storage.flutter-io.cn` → `download.flutter.io` → 清华 TUNA →
+  中科大 USTC → 腾讯云；任一命中 `pom + aar` 即停
+- AAR 校验前两字节 `PK`（zip）、pom 校验含 `<project`，防止把 522 的
+  HTML 错误页当成功；`.module` 可选
+- 产物写成本地 Maven 仓库结构的目录，路径写进 `YETV_FLUTTER_ENGINE_MAVEN`
+- **全部失败只发 warning 不阻断**，由远程仓库继续兜底
+
+`android/build.gradle.kts`：有本地仓库时用 `exclusiveContent` 把
+`io.flutter` 组**唯一**绑定到本地仓库，Gradle 完全不会去打那几个 522 域名；
+没有则回退 GCS + 中国官方镜像（不再放 CF 前端 `download.flutter.io`）。
+`mavenCentral { content { excludeGroup("io.flutter") } }` 保留，第四十三轮
+那个 429 不会回归。
+
+`android/mirrors.init.gradle`：本地引擎仓库插到所有镜像之前（正常分支与
+降级重建分支都做），并把 HTTP 重试从 10 次 × 2s 收敛到 **3 次 × 1.2s**，
+让偶发失败快速跳过而不是拖满 5 分钟。
+
+两份工作流在 `flutter pub get` 前新增「预取 Flutter 引擎 AAR」步骤，
+编译步骤开头打印 `本地引擎仓库: ...`，日志一眼可确认走的是哪条路径。
+
+### 防回归
+
+自检与两份工作流「源码版本自证」要求 `prefetch_flutter_engine.sh` 的
+`engine.version` / `YETV_FLUTTER_ENGINE_MAVEN` / `504b` / 多源列表，
+`build.gradle.kts` 有效代码必须出现 `exclusiveContent {`、
+`mirrors.init.gradle` 的 `max.retries': '3'` 与 `def localEngine`。
+反向测试：注掉 `exclusiveContent`，自证准确报「远程 522 仍会被打到」并退出 1。
+沙盒无 Flutter 时预取脚本走 warning 优雅退出（rc=0），不阻断构建。
+构建轮次 **`v1.0.2 · r45`**。
+
+> 仍是源码交付：沙盒无 Flutter / Android SDK，未实机编译；这批用户提供的
+> 站点与 GitHub 链接在当前环境全部不可达，无法替你实测哪个镜像最快，
+> 所以做成 6 源按序兜底。重跑后看日志里「✓ 引擎 AAR 已落地本地 Maven: ...」
+> 就知道这次命中的是哪个源。
+
+---
+
 ## 第四十四轮：过渡动画作用于上方页面区域（2026-12-13）
 
 ### 反馈
@@ -634,7 +694,7 @@ info / 1 条 warning，**都不致命**（`--no-fatal-warnings`）。6 个 error
 根目录 `.github/workflows/build-both.yml`。
 
 **② 应用内构建轮次**
-`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r44`）。
+`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r45`）。
 以后反馈界面问题时，截图带上这一行就能立刻确认是不是最新包。
 
 ### 正确更新姿势（三步，缺一不可）

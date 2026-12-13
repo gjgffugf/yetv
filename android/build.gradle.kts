@@ -1,18 +1,30 @@
+// 【第四十五轮】修复 CI 的 522：storage.flutter-io.cn / download.flutter.io
+// 都是 Cloudflare 前端，源站不可达时返回 522（连接超时），不是 429 限流。
+// 第四十三轮加的 10 次 HTTP 重试对 522 只会把构建拖到 5 分钟以上。
+// 现在编译前用 android/prefetch_flutter_engine.sh 把
+// io.flutter:flutter_embedding_release 的 pom+aar 取到本地 Maven 仓库，
+// 这里用 exclusiveContent 把 io.flutter 组**唯一**绑定到本地仓库 ——
+// 所有远程 522 域名一个都不会被打到。预取全失败时才回退远程仓库兜底。
+val localFlutterEngine = System.getenv("YETV_FLUTTER_ENGINE_MAVEN")
+
 allprojects {
     repositories {
-        // 【第四十三轮】修复 :connectivity_plus:releaseCompileClasspath 解析
-        // io.flutter:flutter_embedding_release 时打 repo.maven.apache.org 撞 429。
-        // 根因：Flutter 插件把引擎仓库动态注入 project.repositories，但
-        // mirrors.init.gradle 的降级「清空并重建」分支 / 子项目过早评估
-        // (evaluationDependsOn(":app")) 会把它弄丢，Gradle 只好去 Maven
-        // Central 找一个根本不在那里的 AAR，共享出口 IP 下必回 429。
-        // 这里显式声明引擎仓库，并从 google()/mavenCentral() 排除 io.flutter，
-        // 让该组只走引擎仓库，既消掉 429 也少一次无效网络往返。
-        maven("https://storage.flutter-io.cn/download.flutter.io")
-        maven("https://storage.googleapis.com/download.flutter.io")
+        if (!localFlutterEngine.isNullOrBlank() &&
+            file(localFlutterEngine).isDirectory) {
+            exclusiveContent {
+                forRepository {
+                    maven { url = uri(localFlutterEngine) }
+                }
+                filter { includeGroup("io.flutter") }
+            }
+        } else {
+            // 兜底顺序：GCS（最稳）→ 中国官方镜像。不再放 download.flutter.io
+            // 这个 CF 前端，它在共享出口 IP 下最容易 522。
+            maven("https://storage.googleapis.com/download.flutter.io")
+            maven("https://storage.flutter-io.cn/download.flutter.io")
+        }
         google()
-        // Kotlin DSL 的 mavenCentral { content {} } 是标准写法；把 io.flutter
-        // 组排除掉，Gradle 就不会再去 repo.maven.apache.org 打那个 429。
+        // 把 io.flutter 从 Maven Central 排除，杜绝第四十三轮那个 429。
         mavenCentral {
             content { excludeGroup("io.flutter") }
         }

@@ -46,6 +46,10 @@ def FLUTTER_ENGINE_URLS = [
 
 def prependMirrors = { handler ->
     if (handler == null) return
+    // 【第四十五轮】CI 预取脚本落地的本地引擎 Maven 仓库，优先于一切。
+    // 522 是源站不可达，Gradle 每打一个远程引擎仓库都要等超时；本地命中
+    // 后完全不会走到那些域名。
+    def localEngine = System.getenv('YETV_FLUTTER_ENGINE_MAVEN')
     try {
         def snapshot = handler.toList()
         def existing = snapshot.collect { r ->
@@ -53,6 +57,13 @@ def prependMirrors = { handler ->
         }.findAll { it }
 
         int i = 0
+        // exclusiveContent 注册的本地仓库 URL 会被 Gradle 规范化成 file:/...，
+        // 与原始路径字符串不同，用包含判断避免重复注册。
+        if (localEngine && !existing.any { it.contains(localEngine) }) {
+            def lr = handler.maven { it.setUrl(localEngine) }
+            handler.remove(lr)
+            handler.add(i++, lr)
+        }
         MIRROR_URLS.each { url ->
             if (!existing.contains(url)) {
                 // 用 setUrl(String)：init script 闭包里没有 Project.uri()，
@@ -83,10 +94,14 @@ def prependMirrors = { handler ->
                 } catch (Exception ignored3) {}
             }
             handler.clear()
+            if (localEngine) {
+                try { handler.maven { it.setUrl(localEngine) } } catch (Exception ignored5) {}
+            }
             MIRROR_URLS.each { url -> handler.maven { it.setUrl(url) } }
             FLUTTER_ENGINE_URLS.each { url -> handler.maven { it.setUrl(url) } }
             originalUrls.each { url ->
-                if (!MIRROR_URLS.contains(url) && !FLUTTER_ENGINE_URLS.contains(url)) {
+                if (url != localEngine &&
+                    !MIRROR_URLS.contains(url) && !FLUTTER_ENGINE_URLS.contains(url)) {
                     try { handler.maven { it.setUrl(url) } } catch (Exception ignored4) {}
                 }
             }
@@ -117,18 +132,17 @@ gradle.settingsEvaluated { settings ->
     try { prependMirrors(settings.dependencyResolutionManagement.repositories) } catch (ignored) {}
 }
 
-// 3) 【第四十三轮】注释里承诺过但一直没落地的一组 HTTP 参数：
-//    共享出口 IP 偶发 429 时，Gradle 默认重试次数少、退避短，容易
-//    「重试 #1 100ms」后直接把仓库判为 disabled，连锁全挂。
-//    这些是 Gradle 内部 HTTP client 读取的 system property，必须在
-//    任何仓库解析开始前设置（init script 顶层正好满足）。
+// 3) 【第四十三轮引入 / 第四十五轮收敛】Gradle 内部 HTTP client 参数。
+//    429（限流）需要退避重试，但 522（源站不可达）重试多少次都连不上：
+//    第四十三轮的 10 次 × 2s 让一次失败拖到 5 分钟以上。
+//    现在引擎 AAR 已改为本地预取，重试只用于偶发抖动，收敛到 3 次 × 1.2s。
 [
-    'org.gradle.internal.http.connectionTimeout': '60000',
-    'org.gradle.internal.http.socketTimeout': '120000',
-    'org.gradle.internal.http.max.retries': '10',
-    'org.gradle.internal.http.retry.interval': '2000',
+    'org.gradle.internal.http.connectionTimeout': '30000',
+    'org.gradle.internal.http.socketTimeout': '60000',
+    'org.gradle.internal.http.max.retries': '3',
+    'org.gradle.internal.http.retry.interval': '1200',
 ].each { k, v ->
     try { System.setProperty(k, v) } catch (Exception ignored) {}
 }
 
-println('[mirrors] Gradle 仓库镜像已注入（腾讯优先，Flutter 引擎仓库保留，429 已加退避）')
+println('[mirrors] Gradle 仓库镜像已注入（本地引擎仓库优先，Flutter 引擎仓库保留，522 快速跳过）')

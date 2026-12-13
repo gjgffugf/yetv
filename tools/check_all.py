@@ -1848,7 +1848,7 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r44'" not in up38b:
+    if up38b and "kBuildRound = 'r45'" not in up38b:
         add("E", "构建轮次标记不是 r42（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
@@ -1915,8 +1915,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r44'" not in up40:
-        add("E", "构建轮次不是 r44")
+    if up40 and "kBuildRound = 'r45'" not in up40:
+        add("E", "构建轮次不是 r45")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1956,8 +1956,8 @@ def check_ui_and_download_fixes():
             if k in code41:
                 add("E", f"下载侧仍残留自有去广告/抓清单逻辑 {k}")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r44'" not in up41:
-        add("E", "构建轮次不是 r44")
+    if up41 and "kBuildRound = 'r45'" not in up41:
+        add("E", "构建轮次不是 r45")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w41 = _read(wf41)
@@ -1999,8 +1999,8 @@ def check_ui_and_download_fixes():
         if "'$i.seg'" in code42 or '"$i.seg"' in code42:
             add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
     up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up42 and "kBuildRound = 'r44'" not in up42:
-        add("E", "构建轮次不是 r44")
+    if up42 and "kBuildRound = 'r45'" not in up42:
+        add("E", "构建轮次不是 r45")
     for wf42 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w42 = _read(wf42)
@@ -2061,8 +2061,8 @@ def check_ui_and_download_fixes():
     if ds43 and "_maybeStopForeground()" not in ds43:
         add("E", "download_service.dart 缺 _maybeStopForeground（唤醒锁不释放会耗电）")
     up43 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up43 and "kBuildRound = 'r44'" not in up43:
-        add("E", "构建轮次不是 r44")
+    if up43 and "kBuildRound = 'r45'" not in up43:
+        add("E", "构建轮次不是 r45")
     for wf43 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w43 = _read(wf43)
@@ -2093,8 +2093,8 @@ def check_ui_and_download_fixes():
         if "setState(() => _current = r);" in code44:
             add("E", "onSelect 仍同步换页（硬切会先于过渡动画发生）")
     up44 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up44 and "kBuildRound = 'r44'" not in up44:
-        add("E", "构建轮次不是 r44")
+    if up44 and "kBuildRound = 'r45'" not in up44:
+        add("E", "构建轮次不是 r45")
     for wf44 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w44 = _read(wf44)
@@ -2105,6 +2105,48 @@ def check_ui_and_download_fixes():
                 if k not in w44:
                     add("E", f"{wf44} 源码自证缺第四十四轮特征 {k}")
     info.append("第四十四轮：页面区域过渡 / 遮罩峰值换页 / 不覆盖 Dock 检查完成")
+    # ---- 第四十五轮：Flutter 引擎 AAR 本地预取（规避远程 522） ----
+    pf45 = _read(F("android/prefetch_flutter_engine.sh",
+                   "YETVPlusFlutter/android/prefetch_flutter_engine.sh"))
+    # Kotlin 原版是 Compose 工程，没有 Flutter 引擎 AAR，无需该脚本
+    if flut and not pf45:
+        add("E", "缺 android/prefetch_flutter_engine.sh（522 无本地兜底）")
+    elif pf45:
+        for k in ("bin/internal/engine.version", "1.0.0-$EV",
+                  "YETV_FLUTTER_ENGINE_MAVEN",
+                  "https://storage.googleapis.com/download.flutter.io",
+                  "https://mirrors.tuna.tsinghua.edu.cn/flutter/download.flutter.io",
+                  "504b", "for EXT in pom aar", "GITHUB_ENV"):
+            if k not in pf45:
+                add("E", f"prefetch_flutter_engine.sh 缺 {k}")
+    bg45 = _read(F("android/build.gradle.kts",
+                   "YETVPlusFlutter/android/build.gradle.kts"))
+    if bg45:
+        for k in ("val localFlutterEngine", "exclusiveContent",
+                  "forRepository", 'includeGroup("io.flutter")',
+                  'content { excludeGroup("io.flutter") }'):
+            if k not in bg45:
+                add("E", f"build.gradle.kts 缺 {k}（io.flutter 未绑定本地仓库）")
+    mi45 = _read(F("android/mirrors.init.gradle",
+                   "YETVPlusFlutter/android/mirrors.init.gradle"))
+    if mi45:
+        for k in ("def localEngine", "url != localEngine",
+                  "'org.gradle.internal.http.max.retries': '3'",
+                  "522 快速跳过"):
+            if k not in mi45:
+                add("E", f"mirrors.init.gradle 缺 {k}")
+    up45 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up45 and "kBuildRound = 'r45'" not in up45:
+        add("E", "构建轮次不是 r45")
+    for wf45 in (".github/workflows/build-both.yml",
+                 "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
+        w45 = _read(wf45)
+        if w45:
+            for k in ("预取 Flutter 引擎 AAR", "prefetch_flutter_engine.sh",
+                      "本地引擎仓库:"):
+                if k not in w45:
+                    add("E", f"{wf45} 缺 {k}")
+    info.append("第四十五轮：引擎 AAR 本地预取 / exclusiveContent / 522 快速跳过 检查完成")
 
     # ---- 第三十九轮：下载去广告把正片一起删了 ----
     # 静态断言「只删标记行、不按 DISCONTINUITY 丢分片」这一核心不变量。

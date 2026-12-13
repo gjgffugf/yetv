@@ -93,6 +93,14 @@ jobs:
             echo "::error::首页仍残留旧两行分类栏（旧代码）"
             MISS=1
           fi
+          # 【第四十五轮】引擎 AAR 本地预取，规避远程 522
+          chk android/prefetch_flutter_engine.sh "bin/internal/engine.version" "YETV_FLUTTER_ENGINE_MAVEN" "504b"
+          chk android/build.gradle.kts "exclusiveContent" "forRepository" 'includeGroup("io.flutter")'
+          chk android/mirrors.init.gradle "def localEngine" "'org.gradle.internal.http.max.retries': '3'"
+          if ! grep -qE '^[[:space:]]+exclusiveContent \{' android/build.gradle.kts; then
+            echo "::error::build.gradle.kts 有效代码未用 exclusiveContent 独占 io.flutter 组（远程 522 仍会被打到）"
+            MISS=1
+          fi
           # 【第四十四轮】过渡动画作用于上方页面区域，遮罩峰值才换页
           chk lib/main.dart "_PageSwitchPainter" "_pendingRoute" "_switchTimer" "bottom: 76.0 + MediaQuery.paddingOf(context).bottom" "milliseconds: 190"
           if grep -qF "setState(() => _current = r);" lib/main.dart; then
@@ -152,7 +160,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第四十四轮（页面区域过渡 / 遮罩峰值换页 / 429 引擎仓库 / 退出暂停 / 后台唤醒锁 / 下载前剥离广告）"
+          echo "✓ 源码自证通过：第四十五轮（引擎 AAR 本地预取 / 522 快速跳过 / 页面区域过渡 / 退出暂停 / 后台唤醒锁 / 下载前剥离广告）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4
@@ -285,6 +293,17 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-<由 AGP 自动解析>}"
           bash rust_builder/build_android.sh
           ls -lh android/app/src/main/jniLibs/arm64-v8a/libyetv_glass.so
+      - name: 预取 Flutter 引擎 AAR（规避远程 522）
+        run: |
+          set -e
+          if [ -f android/prefetch_flutter_engine.sh ]; then
+            bash android/prefetch_flutter_engine.sh
+          elif [ -f YETVPlusFlutter/android/prefetch_flutter_engine.sh ]; then
+            bash YETVPlusFlutter/android/prefetch_flutter_engine.sh
+          else
+            echo "::warning::缺 android/prefetch_flutter_engine.sh（仓库仍是旧代码）"
+          fi
+
       - name: 拉取依赖
         run: flutter pub get
 
@@ -298,6 +317,7 @@ jobs:
         run: |
           set -e
           set -o pipefail
+          echo "本地引擎仓库: ${YETV_FLUTTER_ENGINE_MAVEN:-<未落地，回退远程>}"
           flutter build apk --release --no-pub --target-platform android-arm64 --split-per-abi 2>&1 | tee /tmp/flutter-build.log
           # 【第三十三轮】--target-platform 只过滤 Flutter 自身产物，
           # 第三方 AAR（ffmpeg-kit）的 .so 仍三套全进；--split-per-abi
