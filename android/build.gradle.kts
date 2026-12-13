@@ -1,7 +1,21 @@
 allprojects {
     repositories {
+        // 【第四十三轮】修复 :connectivity_plus:releaseCompileClasspath 解析
+        // io.flutter:flutter_embedding_release 时打 repo.maven.apache.org 撞 429。
+        // 根因：Flutter 插件把引擎仓库动态注入 project.repositories，但
+        // mirrors.init.gradle 的降级「清空并重建」分支 / 子项目过早评估
+        // (evaluationDependsOn(":app")) 会把它弄丢，Gradle 只好去 Maven
+        // Central 找一个根本不在那里的 AAR，共享出口 IP 下必回 429。
+        // 这里显式声明引擎仓库，并从 google()/mavenCentral() 排除 io.flutter，
+        // 让该组只走引擎仓库，既消掉 429 也少一次无效网络往返。
+        maven("https://storage.flutter-io.cn/download.flutter.io")
+        maven("https://storage.googleapis.com/download.flutter.io")
         google()
-        mavenCentral()
+        // Kotlin DSL 的 mavenCentral { content {} } 是标准写法；把 io.flutter
+        // 组排除掉，Gradle 就不会再去 repo.maven.apache.org 打那个 429。
+        mavenCentral {
+            content { excludeGroup("io.flutter") }
+        }
     }
 }
 rootProject.buildDir = file("../build")

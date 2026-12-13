@@ -103,6 +103,14 @@ class _PlayerPageState extends State<PlayerPage> {
   static const _channel = MethodChannel('com.yetvplus.nativeapp/system');
   /// 观看记录去重：同一片同一集只写一次，避免 5 秒定时器反复写磁盘
   int _lastWrittenEpisode = -1;
+  /// 【第四十三轮】修复「返回首页后后台还在播视频」。
+  /// _start() 是 async：await M3u8AdFilter.prepare() / c.initialize() 期间
+  /// 用户可能已经点返回，旧版没有任何 disposed / 退出检查，异步流程会在
+  /// 页面销毁后继续建 controller 并 await c.play() —— 声音在首页响起来，
+  /// 且播放器已不在树上，只能重进该影视才能暂停。
+  bool _disposed = false;
+  bool _leaving = false;
+  ModalRoute<dynamic>? _route;
   /// 【第四十轮】播放页选集网格的观看进度。旧版这里完全不读进度，
   /// 所以「视频已经看到一半，按钮上却没有进度」；详情页有、播放页没有。
   /// 用 ValueNotifier 局部刷新，5 秒一次的进度保存不会重建整页。
@@ -191,6 +199,9 @@ class _PlayerPageState extends State<PlayerPage> {
       if (mounted) setState(() => _step = '正在去除广告分片…');
       playUrl = await M3u8AdFilter.prepare(playUrl);
     }
+    // 去广告是网络请求，期间用户极可能已经返回：这里必须停手，
+    // 否则下面会在已销毁的页面上创建 controller 并 play()。
+    if (_disposed || _leaving) return;
 
     // 离线播放用 file controller；在线才走 networkUrl + UA/Referer
     final c = widget.offline
@@ -207,6 +218,11 @@ class _PlayerPageState extends State<PlayerPage> {
     c.addListener(_onTick);
     try {
       await c.initialize();
+      // initialize() 同样是 await：转场/返回可能就发生在这几秒里。
+      if (_disposed || _leaving) {
+        await c.dispose();
+        return;
+      }
       await c.play();
       // 续播：2%~95% 才跳（离线本地文件不写观看记录）
       if (!widget.offline) {
@@ -495,10 +511,40 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 【第四十三轮】pop 转场一开始就暂停：elasticRoute 有动画，
+    // 页面在动画期间仍 mounted、还没走到 dispose，声音会多响几百毫秒。
+    final ModalRoute<dynamic>? r = ModalRoute.of(context);
+    if (!identical(r, _route)) {
+      _route?.animation?.removeStatusListener(_onRouteStatus);
+      _route = r;
+      r?.animation?.addStatusListener(_onRouteStatus);
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus s) {
+    if (s == AnimationStatus.reverse || s == AnimationStatus.dismissed) {
+      _leaving = true;
+      final c = _ctrl;
+      if (c != null && c.value.isInitialized) unawaited(c.pause());
+    } else if (s == AnimationStatus.forward) {
+      // 手势返回被取消（iOS 侧滑回弹）：允许后续 _start 继续
+      _leaving = false;
+    }
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
+    _leaving = true;
+    _route?.animation?.removeStatusListener(_onRouteStatus);
     try {
       context.read<AppState>().setFullscreen(false);
     } catch (_) {}
+    // 先暂停再释放，避免 dispose 与 ExoPlayer 释放竞态时留一段尾音。
+    final c0 = _ctrl;
+    if (c0 != null && c0.value.isInitialized) unawaited(c0.pause());
     _hideTimer?.cancel();
     _longPressTimer?.cancel();
     _bannerTimer?.cancel();

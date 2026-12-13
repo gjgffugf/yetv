@@ -1848,7 +1848,7 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r42'" not in up38b:
+    if up38b and "kBuildRound = 'r44'" not in up38b:
         add("E", "构建轮次标记不是 r42（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
@@ -1915,8 +1915,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r42'" not in up40:
-        add("E", "构建轮次不是 r42")
+    if up40 and "kBuildRound = 'r44'" not in up40:
+        add("E", "构建轮次不是 r44")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1956,8 +1956,8 @@ def check_ui_and_download_fixes():
             if k in code41:
                 add("E", f"下载侧仍残留自有去广告/抓清单逻辑 {k}")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r42'" not in up41:
-        add("E", "构建轮次不是 r42")
+    if up41 and "kBuildRound = 'r44'" not in up41:
+        add("E", "构建轮次不是 r44")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w41 = _read(wf41)
@@ -1999,8 +1999,8 @@ def check_ui_and_download_fixes():
         if "'$i.seg'" in code42 or '"$i.seg"' in code42:
             add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
     up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up42 and "kBuildRound = 'r42'" not in up42:
-        add("E", "构建轮次不是 r42")
+    if up42 and "kBuildRound = 'r44'" not in up42:
+        add("E", "构建轮次不是 r44")
     for wf42 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w42 = _read(wf42)
@@ -2010,6 +2010,101 @@ def check_ui_and_download_fixes():
                 if k not in w42:
                     add("E", f"{wf42} 源码自证缺第四十二轮特征 {k}")
     info.append("第四十二轮：下载前剥离广告 / 内容寻址分片缓存 检查完成")
+    # ---- 第四十三轮：429 / 栏目切换动画 / 退出播放页暂停 / 后台下载保活 ----
+    bg43 = _read(F("android/build.gradle.kts",
+                   "YETVPlusFlutter/android/build.gradle.kts"))
+    if bg43:
+        for k in ("storage.flutter-io.cn/download.flutter.io",
+                  "storage.googleapis.com/download.flutter.io",
+                  'content { excludeGroup("io.flutter") }'):
+            if k not in bg43:
+                add("E", f"android/build.gradle.kts 缺 {k}（io.flutter 会打 mavenCentral 撞 429）")
+    mi43 = _read(F("android/mirrors.init.gradle",
+                   "YETVPlusFlutter/android/mirrors.init.gradle"))
+    if mi43:
+        for k in ("def FLUTTER_ENGINE_URLS", "保留原有仓库",
+                  "org.gradle.internal.http.max.retries",
+                  "org.gradle.internal.http.retry.interval"):
+            if k not in mi43:
+                add("E", f"mirrors.init.gradle 缺 {k}（引擎仓库会被清空 / 429 无退避）")
+        if "handler.clear()" in mi43 and "originalUrls" not in mi43:
+            add("E", "mirrors.init.gradle 仍会清空原有仓库")
+    pl43 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl43:
+        for k in ("bool _disposed = false", "bool _leaving = false",
+                  "AnimationStatus.reverse", "if (_disposed || _leaving) return;",
+                  "if (_disposed || _leaving) {\n        await c.dispose();",
+                  "unawaited(c0.pause())", "_route?.animation?.removeStatusListener"):
+            if k not in pl43:
+                add("E", f"player.dart 缺 {k}（退出播放页后仍会后台播放）")
+    mn43 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn43:
+        for k in ("_PageSwitchPainter", "_switchAnim.forward(from: 0)",
+                  "SingleTickerProviderStateMixin", "_switchAnim.dispose()"):
+            if k not in mn43:
+                add("E", f"main.dart 缺 {k}（栏目切换无过渡动画）")
+        # 过渡层绝不能回归会破坏折射的层 widget
+        code43 = "\n".join(l for l in mn43.splitlines()
+                           if not l.lstrip().startswith(("//", "///", "*")))
+        if "AnimatedSwitcher(" in code43:
+            add("E", "main.dart 回归了 AnimatedSwitcher（会 push OpacityLayer 破坏玻璃折射）")
+    sv43 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/DownloadForegroundService.kt",
+                   "YETVPlusFlutter/android/app/src/main/kotlin/com/yetvplus/nativeapp/DownloadForegroundService.kt"))
+    if sv43:
+        for k in ("PowerManager.PARTIAL_WAKE_LOCK", "WIFI_MODE_FULL_HIGH_PERF",
+                  "private fun acquireLocks()", "private fun releaseLocks()",
+                  "override fun onDestroy()"):
+            if k not in sv43:
+                add("E", f"DownloadForegroundService.kt 缺 {k}（后台下载会被 Doze 冻结）")
+    ds43 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds43 and "_maybeStopForeground()" not in ds43:
+        add("E", "download_service.dart 缺 _maybeStopForeground（唤醒锁不释放会耗电）")
+    up43 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up43 and "kBuildRound = 'r44'" not in up43:
+        add("E", "构建轮次不是 r44")
+    for wf43 in (".github/workflows/build-both.yml",
+                 "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
+        w43 = _read(wf43)
+        if w43:
+            for k in ("storage.flutter-io.cn", "_TabSwitchPainter",
+                      "PARTIAL_WAKE_LOCK", "bool _disposed = false"):
+                if k not in w43:
+                    add("E", f"{wf43} 源码自证缺第四十三轮特征 {k}")
+    info.append("第四十三轮：429 引擎仓库 / 栏目过渡 / 退出暂停 / 后台保活 检查完成")
+    # ---- 第四十四轮：过渡动画作用于「上方页面区域」而非 Dock / 事后扫光 ----
+    mn44 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if mn44:
+        for k in ("_PageSwitchPainter", "_pendingRoute", "_switchTimer",
+                  "Timer(const Duration(milliseconds: 190)",
+                  "bottom: 76.0 + MediaQuery.paddingOf(context).bottom",
+                  "_switchTimer?.cancel();", "setState(() => _current = p)"):
+            if k not in mn44:
+                add("E", f"main.dart 缺 {k}（页面区域过渡未落地 / 仍是硬切）")
+        # 过渡层绝不能铺满整屏（会盖住 Dock，观感像 Dock 的动画）
+        if "class _TabSwitchPainter" in mn44:
+            add("E", "main.dart 仍存在旧整屏 _TabSwitchPainter")
+        code44 = "\n".join(l for l in mn44.splitlines()
+                           if not l.lstrip().startswith(("//", "///", "*")))
+        if "painter: _PageSwitchPainter(" in code44 and \
+           "bottom: 76.0 + MediaQuery.paddingOf(context).bottom" not in code44:
+            add("E", "页面过渡层未限制在 Dock 上方")
+        # 换页必须发生在动画之后，不能同步 setState
+        if "setState(() => _current = r);" in code44:
+            add("E", "onSelect 仍同步换页（硬切会先于过渡动画发生）")
+    up44 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
+    if up44 and "kBuildRound = 'r44'" not in up44:
+        add("E", "构建轮次不是 r44")
+    for wf44 in (".github/workflows/build-both.yml",
+                 "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
+        w44 = _read(wf44)
+        if w44:
+            for k in ("_PageSwitchPainter", "_pendingRoute",
+                      "76.0 + MediaQuery.paddingOf(context).bottom",
+                      "milliseconds: 190"):
+                if k not in w44:
+                    add("E", f"{wf44} 源码自证缺第四十四轮特征 {k}")
+    info.append("第四十四轮：页面区域过渡 / 遮罩峰值换页 / 不覆盖 Dock 检查完成")
 
     # ---- 第三十九轮：下载去广告把正片一起删了 ----
     # 静态断言「只删标记行、不按 DISCONTINUITY 丢分片」这一核心不变量。

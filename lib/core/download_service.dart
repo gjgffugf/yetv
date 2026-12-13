@@ -293,7 +293,9 @@ class DownloadService extends ChangeNotifier {
 
   DownloadService() {
     _dio = Dio(BaseOptions(
-      connectTimeout: const Duration(seconds: 30),
+      // 【第四十三轮】后台弱网/Doze 恢复时，30s 连接超时会让「长时间不动」
+      // 更明显；缩到 15s，交给 _withRetry 的 4 次退避尽快换连接重试。
+      connectTimeout: const Duration(seconds: 15),
       receiveTimeout: const Duration(seconds: 60),
       validateStatus: (_) => true,
       responseType: ResponseType.stream,
@@ -682,6 +684,7 @@ class DownloadService extends ChangeNotifier {
       }
     } finally {
       _activeBundles.remove(t.id);
+      unawaited(_maybeStopForeground());
     }
   }
 
@@ -822,7 +825,16 @@ class DownloadService extends ChangeNotifier {
         speed: '',
         active: false,
       );
+      await _maybeStopForeground();
     }
+  }
+
+  /// 【第四十三轮】没有活跃任务时停掉前台服务，让 Service.onDestroy
+  /// 释放 CPU/WiFi 唤醒锁，避免下载完仍持续耗电。
+  Future<void> _maybeStopForeground() async {
+    if (_activeBundles.isNotEmpty) return;
+    if (tasks.any((t) => t.active)) return;
+    await DownloadForeground.stop();
   }
 
   /// 当前任务是否是 m3u8：有些采集源的剧集地址不带 `.m3u8` 后缀

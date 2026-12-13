@@ -351,8 +351,24 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell>
+    with SingleTickerProviderStateMixin {
   String _current = 'home';
+  /// 【第四十三轮】切换底部栏目时的过渡动画。
+  /// 刻意用「自绘扫光层」而不是 AnimatedSwitcher / FadeTransition /
+  /// ScaleTransition：那些会 push OpacityLayer + TransformLayer，把玻璃卡片
+  /// 与 AppBackground 隔开，Luna 的 BackdropFilter 采不到背景，整屏会退回
+  /// 纯色块（第十二 / 十七轮的教训）。CustomPaint 只在自己 canvas 上画，
+  /// 渲染树里不会多出任何 layer。
+  late final AnimationController _switchAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 420),
+  );
+  /// 【第四十四轮】待切换的栏目：先播过渡动画，等遮罩到峰值再换页，
+  /// 让 IndexedStack 的硬切被遮住（旧版同步 setState 换页，硬切先发生、
+  /// 扫光只是事后装饰，看起来仍是直接跳变）。
+  String? _pendingRoute;
+  Timer? _switchTimer;
   late final List<Widget> _pages;
   /// 【第三十五轮】一次冷启动只弹一次公告；后台加载可能早于 MainShell
   /// 创建（法阵开屏 1.4s），pendingAnnouncement 会一直留到本页挂载。
@@ -477,6 +493,8 @@ class _MainShellState extends State<MainShell> {
     context.read<AppState>().removeListener(_onAnnouncement);
     context.read<DownloadService>().completionNotice
         .removeListener(_onDownloadCompleted);
+    _switchTimer?.cancel();
+    _switchAnim.dispose();
     super.dispose();
   }
 
@@ -522,6 +540,28 @@ class _MainShellState extends State<MainShell> {
               children: _pages,
             ),
           ),
+          // 【第四十四轮】栏目切换过渡只作用于「上方页面区域」，
+          // 不覆盖 Dock（Dock 的水滴 spring 动画独立进行），也不包住
+          // IndexedStack：纯 CustomPaint 自绘，渲染树里不新增 layer，
+          // 否则 Luna 的 BackdropFilter 采不到壁纸、整屏退回纯色块。
+          // 遮罩先升后降，峰值恰好是 _switchTimer 换页的时刻，硬切被盖住。
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 76.0 + MediaQuery.paddingOf(context).bottom,
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _switchAnim,
+                builder: (_, __) => CustomPaint(
+                  painter: _PageSwitchPainter(
+                    _switchAnim.value,
+                    dark: st.darkMode,
+                  ),
+                ),
+              ),
+            ),
+          ),
           // Dock 直接叠在 body 上：AppBackground 与影视网格都在它背后，
           // 渐变模糊能采到壁纸，而不是露出一截黑色 bottomNavigationBar。
           Positioned(
@@ -532,7 +572,22 @@ class _MainShellState extends State<MainShell> {
               tabs: tabs,
               current: _current,
               brand: st.brand,
-              onSelect: (r) => setState(() => _current = r),
+              onSelect: (r) {
+                if (r == _current) return;
+                // 先启动「上方页面区域」的淡出→淡入过渡，约 190ms 后
+                // （遮罩峰值、420ms 动画的 45%）才真正换 IndexedStack。
+                // Dock 自己的水滴 spring 吸附照常，不受影响。
+                _switchTimer?.cancel();
+                _pendingRoute = r;
+                _switchAnim.forward(from: 0);
+                _switchTimer = Timer(const Duration(milliseconds: 190), () {
+                  if (!mounted) return;
+                  final String? p = _pendingRoute;
+                  if (p == null) return;
+                  _pendingRoute = null;
+                  setState(() => _current = p);
+                });
+              },
             ),
           ),
         ],
@@ -542,6 +597,81 @@ class _MainShellState extends State<MainShell> {
   }
 }
 
+
+/// 【第四十四轮】上方页面区域的切换过渡（不是 Dock 的动画）。
+///
+/// 旧版是「同步 setState 换页 + 事后整屏扫光」：IndexedStack 硬切先发生，
+/// 扫光只是新页上叠一层光，用户看到的就是页面直接跳变；且 Positioned.fill
+/// 连 Dock 一起盖住，观感像 Dock 的动画。
+///
+/// 现在过渡层严格限定在页面区域（bottom 让出 Dock），并在遮罩峰值处
+/// 由 _switchTimer 换页，形成「旧页淡出 → 换页 → 新页淡入」。
+/// 依旧是纯 CustomPaint 自绘：不用 Opacity/Transform widget 包页面，
+/// 渲染树里不新增 layer，Luna 的 BackdropFilter 仍能采到壁纸。
+/// 遮罩只用白色微光，深浅模式都不会出现「瞬间变回黑色主题」。
+class _PageSwitchPainter extends CustomPainter {
+  final double t;
+  final bool dark;
+  const _PageSwitchPainter(this.t, {required this.dark});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t >= 1 || size.isEmpty) return;
+    // 钟形包络：0→1（t=0.45）→0，峰值正是 190ms 换页时刻
+    const double peak = 0.45;
+    final double bell = t < peak
+        ? Curves.easeOut.transform(t / peak)
+        : 1 - Curves.easeIn.transform(((t - peak) / (1 - peak)).clamp(0.0, 1.0));
+    if (bell <= 0.001) return;
+
+    final Rect all = Offset.zero & size;
+
+    // 整片柔和白色微光：旧页被"抬亮"淡出，新页从亮中淡入
+    final Paint base = Paint()
+      ..color = Colors.white.withOpacity((dark ? 0.13 : 0.10) * bell);
+    canvas.drawRect(all, base);
+
+    // 上下羽化，避免遮罩出现一条硬边界
+    for (final bool top in const <bool>[true, false]) {
+      final double h = size.height * 0.16;
+      final Rect r = top
+          ? Rect.fromLTWH(0, 0, size.width, h)
+          : Rect.fromLTWH(0, size.height - h, size.width, h);
+      final Paint feather = Paint()
+        ..shader = LinearGradient(
+          begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+          end: top ? Alignment.bottomCenter : Alignment.topCenter,
+          colors: <Color>[
+            Colors.white.withOpacity(0.08 * bell),
+            Colors.white.withOpacity(0),
+          ],
+        ).createShader(r);
+      canvas.drawRect(r, feather);
+    }
+
+    // 液态玻璃感的折射带：自左上向右下扫过页面区域
+    final double e = Curves.easeInOut.transform(t);
+    final double cy = -size.height * 0.2 + size.height * 1.4 * e;
+    final double bandH = size.height * 0.30;
+    final Rect band = Rect.fromLTWH(0, cy - bandH / 2, size.width, bandH);
+    final Paint sweep = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[
+          Colors.white.withOpacity(0),
+          Colors.white.withOpacity(0.16 * bell),
+          Colors.white.withOpacity(0),
+        ],
+      ).createShader(band)
+      ..blendMode = BlendMode.srcOver;
+    canvas.drawRect(band, sweep);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PageSwitchPainter old) =>
+      old.t != t || old.dark != dark;
+}
 
 /// 公告弹窗（【第三十八轮】）：
 /// * 固定浅白背景 + 深色文字，**不读 AppState / GlassScope / 主题色**，

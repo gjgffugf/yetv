@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.net.wifi.WifiManager
 
 /**
  * 后台下载前台服务。
@@ -140,13 +142,53 @@ class DownloadForegroundService : Service() {
         }
     }
 
+    // 【第四十三轮】修复「下载在后台很慢甚至长时间不动」。
+    // startForeground 只提升进程优先级，挡不住 Doze：CPU 休眠后 Dart
+    // isolate 被挂起、WiFi 进入省电、网络窗口被收紧，于是 Dio 的 stream
+    // 长时间没有数据、界面上的进度也不动。PARTIAL_WAKE_LOCK 保持 CPU，
+    // WifiLock 保持 WiFi 全速，两者与前台服务配合才算真正保活。
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        try {
+            if (wakeLock?.isHeld != true) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "yetvplus:download"
+                ).apply { setReferenceCounted(false); acquire() }
+            }
+        } catch (_: Exception) {}
+        try {
+            if (wifiLock?.isHeld != true) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE)
+                        as WifiManager
+                wifiLock = wm.createWifiLock(
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                    "yetvplus:download"
+                ).apply { setReferenceCounted(false); acquire() }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseLocks() {
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}
+        wakeLock = null
+        wifiLock = null
+    }
+
     override fun onCreate() {
         super.onCreate()
         ensureChannel(this)
+        acquireLocks()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel(this)
+        acquireLocks()
         val n = builder(this)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("YETV PLUS 后台下载")
@@ -156,6 +198,11 @@ class DownloadForegroundService : Service() {
             .build()
         startForeground(NOTI_ID, n)
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        releaseLocks()
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

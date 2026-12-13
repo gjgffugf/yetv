@@ -151,6 +151,130 @@ cookie，TTL 每次启动重新计时。回前台 `resumed` 也补一次，覆�
 
 ---
 
+## 第四十四轮：过渡动画作用于上方页面区域（2026-12-13）
+
+### 反馈
+
+上一轮的栏目切换动画做错了对象：用户要的是**上方页面内容区**的过渡，
+不是 Dock 的动画；切换后页面仍是硬切。
+
+### 根因
+
+```dart
+onSelect: (r) {
+  setState(() => _current = r);      // ← 硬切先发生
+  _switchAnim.forward(from: 0);      // ← 扫光只是事后装饰
+}
+```
+
+`IndexedStack` 直接换 index 是硬切；同步 `setState` 之后才播动画，
+所以扫光是画在**已经换好的新页**上的一层光，用户看到的仍是直接跳变。
+而且过渡层用 `Positioned.fill` 铺满整屏，把 `GlassDock` 一起盖住，
+观感上更像 Dock 的动画。
+
+### 修复
+
+1. **遮罩峰值才换页**：`onSelect` 先 `_switchAnim.forward(from: 0)`，
+   记 `_pendingRoute`，190ms（420ms 动画的 45%，正好遮罩峰值）后用
+   `Timer` 才 `setState` 换 `IndexedStack` → 硬切被遮罩盖住，形成
+   「旧页淡出 → 换页 → 新页淡入」
+2. **过渡层严格限定在页面区域**：`bottom: 76.0 + 底部安全区`，
+   放在 `IndexedStack` 之后、`GlassDock` 之前，不覆盖 Dock；
+   Dock 自己的水滴 spring 吸附动画完全不动
+3. `_PageSwitchPainter` 改为钟形包络（0→1@t=0.45→0）的白色微光 +
+   上下羽化 + 一道自上而下的折射带。只用白色微光，深浅模式都不会
+   出现「瞬间变回黑色主题」
+4. 仍是**纯 CustomPaint 自绘**：不用 `Opacity` / `Transform` /
+   `AnimatedSwitcher` 包页面，渲染树里不新增 layer，Luna 的
+   `BackdropFilter` 照样采得到壁纸
+5. `dispose` 取消 `_switchTimer`，定时器回调带 `mounted` 检查
+
+### 防回归
+
+自检与两份工作流「源码版本自证」要求 `_PageSwitchPainter` /
+`_pendingRoute` / `_switchTimer` / `milliseconds: 190` /
+`bottom: 76.0 + MediaQuery.paddingOf(context).bottom`，并禁止有效代码
+出现 `setState(() => _current = r);`（同步换页）与旧整屏
+`class _TabSwitchPainter`。反向测试：把同步换页注回，自证准确报错并退出 1。
+构建轮次 **`v1.0.2 · r44`**。
+
+> 仍是源码交付：沙盒无 Flutter / Android SDK，未实机编译。
+> 覆盖仓库源码后重跑 CI，并下载新 artifact 重新安装。
+
+---
+
+## 第四十三轮：429 引擎仓库 / 栏目过渡 / 退出暂停 / 后台下载保活（2026-12-13）
+
+### ① CI 报错（截图）
+
+```
+:connectivity_plus:releaseCompileClasspath
+> Could not resolve io.flutter:flutter_embedding_release:1.0.0-9512026...
+> Could not GET https://repo.maven.apache.org/maven2/io/flutter/...pom
+> Received status code 429 from server: Too Many Requests
+```
+
+**根因不是镜像没配，是 Flutter 引擎仓库被弄丢了**：
+`io.flutter:flutter_embedding_*` 只发布在 `storage.googleapis.com/download.flutter.io`，
+Maven Central 根本没有。Flutter Gradle 插件会把它动态注入 `project.repositories`，
+但 `mirrors.init.gradle` 降级分支的 `handler.clear()` 重建仓库时把它清掉，
+加上根 `build.gradle.kts` 只有 `google()` + `mavenCentral()`，Gradle 只能去
+Maven Central 找一个不存在的 AAR → 共享出口 IP 下必回 429。
+
+修复：
+- 根 `build.gradle.kts` 显式声明引擎仓库（中国镜像 `storage.flutter-io.cn`
+  优先，官方兜底），并给 `mavenCentral` 加 `content { excludeGroup("io.flutter") }`，
+  **从源头掐断那次 429 请求**
+- `mirrors.init.gradle` 降级分支改为「记住原有仓库 URL → 镜像插最前 →
+  原仓库按序补回」，并显式补 `FLUTTER_ENGINE_URLS`，不再清空
+- 补上此前只在注释里承诺过的 HTTP 参数：60s 连接 / 120s 读取 / 10 次重试 /
+  2s 起始退避（`org.gradle.internal.http.*`），429 时不再「Retrying #1, 100ms」后放弃
+
+### ② 切换底部栏目时添加过渡动画
+
+按「切换底部 Dock 栏目时加过渡动画」理解实现。
+**没有**用 `AnimatedSwitcher` / `FadeTransition` / `ScaleTransition` —— 它们会
+push `OpacityLayer` + `TransformLayer`，把玻璃卡片与 `AppBackground` 隔开，
+Luna 的 BackdropFilter 采不到背景，整屏退回纯色块（第十二 / 十七轮的教训）。
+
+改成 420ms 自绘 `_TabSwitchPainter`：一道横向折射扫光 + 极淡亮度渐变，
+挂在根 Stack 最上层、`IgnorePointer`，只在自己 canvas 上画，
+**渲染树里不多出任何 layer**，Dock 水滴的 spring 吸附动画照常叠加。
+
+### ③ 返回首页后后台还在播视频
+
+真因是 `_start()` 的异步竞态：`await M3u8AdFilter.prepare()`（网络抓清单）
+和 `await c.initialize()` 期间用户可能已经点返回，旧版没有任何 disposed /
+退出检查，异步流程会在页面销毁后继续建 controller 并 `await c.play()` ——
+声音在首页响起，而播放器已不在树上，只能重进该影视才能暂停。
+
+修复：`_disposed` / `_leaving` 标志 + `ModalRoute.animation` 状态监听。
+- pop 转场一开始（`AnimationStatus.reverse`）就 `pause()`，不用等 dispose
+- `_start()` 在 prepare 之后、initialize 之后各检查一次，退出则直接
+  `await c.dispose()` 返回
+- `dispose()` 先暂停再释放，避免与 ExoPlayer 释放竞态留尾音
+
+### ④ 后台下载很慢甚至长时间不动
+
+`startForeground` 只提升进程优先级，**挡不住 Doze**：CPU 休眠后 Dart isolate
+被挂起、WiFi 进省电、网络窗口收紧，Dio 的 stream 长时间没数据。
+前台服务补上 `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF`，
+`onDestroy` 释放；`connectTimeout` 30s → 15s，交给 `_withRetry` 的 4 次退避
+更快换连接重试。队列清空且无整合下载时 `_maybeStopForeground()` 停服释放锁，
+不会下载完还一直耗电。
+
+### 防回归
+
+自检脚本与两份工作流「源码版本自证」检查：引擎仓库 URL / `excludeGroup` /
+`FLUTTER_ENGINE_URLS` / HTTP 退避参数 / `_TabSwitchPainter` /
+`bool _disposed` / `PARTIAL_WAKE_LOCK` / `_maybeStopForeground`，
+并禁止 `main.dart` 出现 `AnimatedSwitcher(`。构建轮次 **`v1.0.2 · r43`**。
+
+> 仍是源码交付：沙盒无 Flutter / Android SDK，未实机编译。
+> 覆盖仓库源码后重跑 CI，并下载新 artifact 重新安装。
+
+---
+
 ## 第四十二轮：下载前剥离广告分片，再开始下载（2026-12-12）
 
 ### 现象
@@ -510,7 +634,7 @@ info / 1 条 warning，**都不致命**（`--no-fatal-warnings`）。6 个 error
 根目录 `.github/workflows/build-both.yml`。
 
 **② 应用内构建轮次**
-`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r42`）。
+`我的 → 设置` 标题栏右侧显示构建轮次（`kBuildRound`，当前 `v1.0.2 · r44`）。
 以后反馈界面问题时，截图带上这一行就能立刻确认是不是最新包。
 
 ### 正确更新姿势（三步，缺一不可）
