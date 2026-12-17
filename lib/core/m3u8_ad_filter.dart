@@ -111,6 +111,17 @@ class M3u8AdFilter {
         !t.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE');
   }
 
+  /// 【第四十七轮】结构化剥离的安全帽：删除量不得超过全清单分片的 30%。
+  /// 正常贴片广告远低于此；超过说明清单异常（滑动窗口 / CUE 标记缺失 /
+  /// host 分布被 CDN 轮换改变），此时宁可保留广告也绝不误删正片。
+  static bool _overSafetyCap(int removed, List<String> lines) {
+    final int total = lines
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty && !e.startsWith('#'))
+        .length;
+    return total == 0 || removed * 100 > total * 30;
+  }
+
   static bool _isAdUrl(String l) {
     final String t = l.trim();
     if (t.isEmpty || t.startsWith('#')) return false;
@@ -282,23 +293,38 @@ class M3u8AdFilter {
     final List<String> lines = raw.split('\n');
 
     // ---- 信号 1：CUE-OUT / CUE-IN 与 DATERANGE(SCTE35-OUT) ----
-    final List<String> afterCue = <String>[];
-    final List<bool> drop = List<bool>.filled(lines.length, false);
-    bool inAd = false;
-    int cueRemoved = 0;
+    // 【第四十七轮】必须先切出「闭合区间」再删：
+    // 旧版从 CUE-OUT 起把 inAd 置 true，只有 CUE-IN 才置 false。
+    // 很多源只给 CUE-OUT（CUE-IN 在下一份清单/下一个窗口），于是广告
+    // 标记之后的**所有正片分片**都被 drop —— 这正是「剥离广告把正片
+    // 也删了」。现在只处理有 CUE-IN 或以 DISCONTINUITY 段边界闭合的
+    // 区间；到清单末尾仍未闭合的区间整体放弃，一个分片都不删。
+    final List<List<int>> cueRanges = <List<int>>[];
+    int cueStart = -1;
     for (int i = 0; i < lines.length; i++) {
       final String t = lines[i].trim();
-      if (t.startsWith('#EXT-X-CUE-OUT') ||
+      final bool cueOut = t.startsWith('#EXT-X-CUE-OUT') ||
           (t.startsWith('#EXT-X-DATERANGE') &&
               (t.toUpperCase().contains('SCTE35-OUT') ||
-                  t.toUpperCase().contains('X-AD')))) {
-        inAd = true;
-      } else if (t.startsWith('#EXT-X-CUE-IN')) {
-        inAd = false;
+                  t.toUpperCase().contains('X-AD')));
+      if (cueOut) {
+        if (cueStart < 0) cueStart = i;
+      } else if (cueStart >= 0 &&
+          (t.startsWith('#EXT-X-CUE-IN') || _isDisc(t))) {
+        cueRanges.add(<int>[cueStart, i]);
+        cueStart = -1;
       }
-      if (!inAd) continue;
-      // 广告区间内：删分片 URL 行与紧邻它的 EXTINF 行，标签行保留
-      if (t.isNotEmpty && !t.startsWith('#')) {
+    }
+    if (cueStart >= 0) cueRanges.add(<int>[cueStart, lines.length]);
+
+    final List<String> afterCue = <String>[];
+    final List<bool> drop = List<bool>.filled(lines.length, false);
+    int cueRemoved = 0;
+    for (final List<int> r in cueRanges) {
+      if (r[1] >= lines.length) continue; // 未闭合：宁可留广告，不删正片
+      for (int i = r[0]; i < r[1]; i++) {
+        final String t = lines[i].trim();
+        if (t.isEmpty || t.startsWith('#')) continue;
         drop[i] = true;
         cueRemoved++;
         for (int j = i - 1; j >= 0 && i - j <= 4; j--) {
@@ -325,6 +351,9 @@ class M3u8AdFilter {
       }
     }
     if (parts.length < 2) {
+      if (_overSafetyCap(cueRemoved, lines)) {
+        return AdStripResult(text: raw, removed: 0, reason: 'safety-cap');
+      }
       return AdStripResult(
           text: afterCue.join('\n'),
           removed: cueRemoved,
@@ -360,6 +389,9 @@ class M3u8AdFilter {
       }
     }
     if (tally.isEmpty) {
+      if (_overSafetyCap(cueRemoved, lines)) {
+        return AdStripResult(text: raw, removed: 0, reason: 'safety-cap');
+      }
       return AdStripResult(
           text: afterCue.join('\n'),
           removed: cueRemoved,
@@ -374,8 +406,10 @@ class M3u8AdFilter {
       }
     });
 
-    final List<String> out = <String>[];
-    int foreignRemoved = 0;
+    // 【第四十七轮】先收集候选段，再统一裁决。断点续传重新抓清单时，
+    // 服务端可能返回滑动窗口 / 不同 CDN 节点，host 分布会变：若直接
+    // 逐段删，某一段正片可能恰好满足「异域少数派」而被整段丢掉。
+    final List<int> foreignCandidates = <int>[];
     for (int pi = 0; pi < parts.length; pi++) {
       final List<String> p = parts[pi];
       final List<String> segs = p
@@ -393,7 +427,8 @@ class M3u8AdFilter {
         });
         // 少数派约束 1：主体分片至少是该段的 2 倍。
         // 正片「后半程整体换 CDN」时两边数量接近，不会触发（样本 E）。
-        // 片头 2 个广告 + 5 个正片分片这类常见形态可命中。
+        // 片头 2 个广告 + 8 个正片分片这类常见形态可命中；
+        // 真正的防误删靠下面的 30% 安全帽、段数上限与注册域约束。
         // 少数派约束 2：该段的 host 只被这一段使用（广告 CDN 只服务
         // 广告段）；若同一 host 也在别处出现，说明是正片 CDN 池，不删。
         final bool hostsExclusive = segHosts.every((String h) {
@@ -411,12 +446,33 @@ class M3u8AdFilter {
             hostsExclusive &&
             otherDomain;
       }
-      if (foreign) {
-        foreignRemoved += segs.length;
-        continue; // 整段（含其标签）不写入
-      }
+      if (foreign) foreignCandidates.add(pi);
+    }
+
+    // 安全帽：结构化剥离（CUE + 异域段）总数不得超过全清单分片的 30%，
+    // 且被删段不超过总段数的 1/3。正常贴片广告远低于这个比例；一旦
+    // 超过，说明这次清单的 host/标记分布异常（常见于断点续传重抓的
+    // 滑动窗口），整体放弃结构化剥离，只保留关键字规则 —— 宁可留广告。
+    int foreignRemoved = 0;
+    for (final int pi in foreignCandidates) {
+      foreignRemoved += parts[pi]
+          .map((String e) => e.trim())
+          .where((String e) => e.isNotEmpty && !e.startsWith('#'))
+          .length;
+    }
+    final bool safe = !_overSafetyCap(cueRemoved + foreignRemoved, lines) &&
+        foreignCandidates.length * 3 <= parts.length;
+    if (!safe) {
+      // 返回原始清单：_cleanOne 仍会跑网页端关键字规则，只是不再做
+      // 结构化剥离（本次清单的标记/host 分布不足以安全判定广告段）。
+      return AdStripResult(text: raw, removed: 0, reason: 'safety-cap');
+    }
+
+    final List<String> out = <String>[];
+    for (int pi = 0; pi < parts.length; pi++) {
+      if (foreignCandidates.contains(pi)) continue; // 整段（含其标签）不写入
       if (pi > 0) out.add('#EXT-X-DISCONTINUITY'); // 还原段边界标记
-      out.addAll(p);
+      out.addAll(parts[pi]);
     }
     final int removed = cueRemoved + foreignRemoved;
     return AdStripResult(

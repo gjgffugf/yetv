@@ -780,6 +780,60 @@ class DownloadService extends ChangeNotifier {
     return null;
   }
 
+  /// 【第四十七轮】分片缓存目录。冻结清单与它同目录、同生命周期，
+  /// cancel(id) 删除目录时一起清掉。
+  Future<Directory> _segDirOf(DownloadTask t) async =>
+      Directory('${(await dir).path}/seg_${t.id}');
+
+  File _frozenFile(Directory segDir) => File('${segDir.path}/manifest.json');
+
+  /// 一次任务只抓一次清单、只剥离一次广告，并把结果冻结到磁盘。
+  /// 断点续传直接复用它：很多源每次请求 m3u8 会返回滑动窗口 / 不同
+  /// CDN 节点，重新抓再重新剥离会与已缓存的分片对不上，甚至把正片
+  /// 段判成广告段删掉（「断点续传后正片被删了」的根因）。
+  Future<CleanPlaylist?> _readFrozen(DownloadTask t) async {
+    try {
+      final f = _frozenFile(await _segDirOf(t));
+      if (!await f.exists()) return null;
+      final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      final String text = (m['text'] ?? '') as String;
+      final List<String> segs = ((m['segments'] ?? const <dynamic>[]) as List)
+          .map((dynamic e) => e.toString())
+          .toList();
+      if (text.isEmpty || segs.isEmpty) return null;
+      // 清单文本与分片列表必须自洽，损坏就重新抓
+      final List<String> parsed = CleanPlaylist.segmentsOf(text);
+      if (parsed.length != segs.length) return null;
+      for (int i = 0; i < segs.length; i++) {
+        if (parsed[i] != segs[i]) return null;
+      }
+      return CleanPlaylist(
+        text: text,
+        baseUrl: (m['baseUrl'] ?? t.url) as String,
+        removed: (m['removed'] ?? 0) as int,
+        segments: segs,
+        reason: (m['reason'] ?? '') as String,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _freeze(DownloadTask t, CleanPlaylist cp) async {
+    final Directory segDir = await _segDirOf(t);
+    await segDir.create(recursive: true);
+    final File f = _frozenFile(segDir);
+    final File tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(jsonEncode(<String, dynamic>{
+      'text': cp.text,
+      'baseUrl': cp.baseUrl,
+      'removed': cp.removed,
+      'segments': cp.segments,
+      'reason': cp.reason,
+    }), flush: true);
+    await tmp.rename(f.path);
+  }
+
   Future<String> _partPath(DownloadTask t) async =>
       '${(await dir).path}/${_safe(t.title)}_${t.episodeIndex + 1}.part';
 
@@ -1184,11 +1238,24 @@ class DownloadService extends ChangeNotifier {
     // 才进入 _downloadPlaylist 发起第一个分片请求。
     t.message = '正在剥离广告分片…';
     _notify();
-    final CleanPlaylist cp = await M3u8AdFilter.fetchCleanForDownload(t.url);
+    // 【第四十七轮】断点续传复用冻结清单，不重新抓、不重新剥离。
+    final CleanPlaylist? frozen = await _readFrozen(t);
+    final CleanPlaylist cp;
+    if (frozen != null) {
+      cp = frozen;
+      t.message = '断点续传 · 复用已冻结清单（${cp.segments.length} 个分片）';
+    } else {
+      // 确实要重抓：先清掉旧分片缓存，避免新旧清单的 $i-hash 互相
+      // 复用（同一索引可能对应完全不同的分片）。
+      final Directory segDir = await _segDirOf(t);
+      if (await segDir.exists()) await segDir.delete(recursive: true);
+      cp = await M3u8AdFilter.fetchCleanForDownload(t.url);
+      await _freeze(t, cp);
+      t.message = cp.removed > 0
+          ? '已剥离 ${cp.removed} 个广告分片 · 待下载 ${cp.segments.length} 个'
+          : '清单检查完成 · 待下载 ${cp.segments.length} 个分片';
+    }
     t.adRemoved = cp.removed;
-    t.message = cp.removed > 0
-        ? '已剥离 ${cp.removed} 个广告分片 · 待下载 ${cp.segments.length} 个'
-        : '清单检查完成 · 待下载 ${cp.segments.length} 个分片';
     _notify();
     await _downloadPlaylist(
         t, cp.baseUrl, cp.text, cp.removed, cp.segments, token);
@@ -1319,7 +1386,14 @@ class DownloadService extends ChangeNotifier {
             crypter.decryptBytes(enc.Encrypted(data), iv: enc.IV(iv)),
           );
         }
-        await segFile.writeAsBytes(data, flush: true);
+        // 【第四十七轮】原子落盘：先写 .tmp 再 rename。
+        // 旧版直接 writeAsBytes 到 .seg，进程在写一半时被杀会留下截断
+        // 文件；断点续传按「exists && length>0」跳过它，concat 就拼进
+        // 一个不完整分片，表现为正片少一段 / 后半段花屏。
+        final File tmp = File('${segDir.path}/${segNames[i]}.tmp');
+        await tmp.writeAsBytes(data, flush: true);
+        if (await segFile.exists()) await segFile.delete();
+        await tmp.rename(segFile.path);
       }));
 
       for (var i = base; i < end; i++) {
