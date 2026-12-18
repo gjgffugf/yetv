@@ -137,6 +137,9 @@ class DownloadTask {
   String outputPath;
   /// ffmpeg concat demuxer 清单（m3u8 分片），转译完成后随分片目录一起删除
   String concatPath;
+  /// 【第四十八轮】HLS 本地化清单：分片/KEY/MAP 全指向本地文件，
+  /// 交给 ffmpeg HLS demuxer 转译（与在线播放器同语义），concat.txt 只作降级。
+  String localPlaylistPath;
   /// 【第三十一轮】过滤广告后清单的 #EXTINF 累加时长（毫秒）。
   /// 交给 ffmpeg 作为转译进度分母，不再等日志里的 Duration: 行。
   int durationMs;
@@ -174,6 +177,7 @@ class DownloadTask {
     this.convertMessage = '',
     this.outputPath = '',
     this.concatPath = '',
+    this.localPlaylistPath = '',
     this.durationMs = 0,
     this.isBundle = false,
     List<BundleChild>? bundleChildren,
@@ -214,6 +218,7 @@ class DownloadTask {
         'convertMessage': convertMessage,
         'outputPath': outputPath,
         'concatPath': concatPath,
+        'localPlaylistPath': localPlaylistPath,
         'durationMs': durationMs,
         'isBundle': isBundle,
         'bundleChildren': bundleChildren.map((e) => e.toJson()).toList(),
@@ -248,6 +253,7 @@ class DownloadTask {
         convertMessage: m['convertMessage'] ?? '',
         outputPath: m['outputPath'] ?? '',
         concatPath: m['concatPath'] ?? '',
+        localPlaylistPath: m['localPlaylistPath'] ?? '',
         durationMs: m['durationMs'] ?? 0,
         isBundle: m['isBundle'] ?? false,
         bundleChildren: (m['bundleChildren'] as List<dynamic>? ?? [])
@@ -274,6 +280,50 @@ class DownloadTask {
       return [];
     }
   }
+}
+
+/// 【第四十八轮 A+B】一次任务冻结的清单快照：
+/// 原始清单（全部分片）+ 干净清单（已剥离广告）+ 广告 URL 标记。
+/// 断点续传只读它，不重抓、不重判；剥离规则改了也只需重算本地化清单。
+class FrozenManifest {
+  final String rawText;
+  final String cleanText;
+  final String baseUrl;
+  final List<String> adUrls;
+  final int removed;
+  final String reason;
+  const FrozenManifest({
+    required this.rawText,
+    required this.cleanText,
+    required this.baseUrl,
+    this.adUrls = const <String>[],
+    this.removed = 0,
+    this.reason = '',
+  });
+}
+
+/// HLS 感知解析出的一个分片（BYTERANGE / KEY / IV / 序号全部带上）。
+class _SegItem {
+  final String file;
+  final String url;
+  final String spec;
+  final String? keyUrl;
+  final Uint8List? ivOverride;
+  final int seq;
+  final int? rangeLen;
+  final int? rangeOff;
+  final bool isAd;
+  const _SegItem({
+    required this.file,
+    required this.url,
+    required this.spec,
+    this.keyUrl,
+    this.ivOverride,
+    this.seq = 0,
+    this.rangeLen,
+    this.rangeOff,
+    this.isAd = false,
+  });
 }
 
 /// 下载引擎：应用私有目录、串行队列、断点续传、m3u8 分片 + AES-128 解密、
@@ -787,31 +837,37 @@ class DownloadService extends ChangeNotifier {
 
   File _frozenFile(Directory segDir) => File('${segDir.path}/manifest.json');
 
-  /// 一次任务只抓一次清单、只剥离一次广告，并把结果冻结到磁盘。
-  /// 断点续传直接复用它：很多源每次请求 m3u8 会返回滑动窗口 / 不同
-  /// CDN 节点，重新抓再重新剥离会与已缓存的分片对不上，甚至把正片
-  /// 段判成广告段删掉（「断点续传后正片被删了」的根因）。
-  Future<CleanPlaylist?> _readFrozen(DownloadTask t) async {
+  /// 一次任务只抓一次「原始」清单、只在本地标记一次广告，并把三者
+  /// 冻结到磁盘。断点续传复用它：很多源每次请求 m3u8 会返回滑动窗口 /
+  /// 不同 CDN 节点，重新抓会与已缓存的分片对不上。
+  /// 【第四十八轮】兼容旧版冻结格式（只有 text/segments）：这种任务直接
+  /// 作废重抓，避免把「剥离后清单」当成原始清单导致正片缺失。
+  Future<FrozenManifest?> _readFrozen(DownloadTask t) async {
     try {
       final f = _frozenFile(await _segDirOf(t));
       if (!await f.exists()) return null;
       final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      final String text = (m['text'] ?? '') as String;
-      final List<String> segs = ((m['segments'] ?? const <dynamic>[]) as List)
+      final String raw = (m['rawText'] ?? '') as String;
+      final String clean = (m['cleanText'] ?? '') as String;
+      if (raw.isEmpty || clean.isEmpty) return null;
+      final List<String> ads = ((m['adUrls'] ?? const <dynamic>[]) as List)
           .map((dynamic e) => e.toString())
           .toList();
-      if (text.isEmpty || segs.isEmpty) return null;
-      // 清单文本与分片列表必须自洽，损坏就重新抓
-      final List<String> parsed = CleanPlaylist.segmentsOf(text);
-      if (parsed.length != segs.length) return null;
-      for (int i = 0; i < segs.length; i++) {
-        if (parsed[i] != segs[i]) return null;
+      final Set<String> adSet = ads.toSet();
+      final List<String> rawSegs = CleanPlaylist.segmentsOf(raw);
+      final List<String> cleanSegs = CleanPlaylist.segmentsOf(clean);
+      if (rawSegs.isEmpty || cleanSegs.isEmpty) return null;
+      final Set<String> rawSet = rawSegs.toSet();
+      // 干净清单里的每一片必须真实存在于原始清单，且未被标成广告
+      for (final String u in cleanSegs) {
+        if (adSet.contains(u) || !rawSet.contains(u)) return null;
       }
-      return CleanPlaylist(
-        text: text,
+      return FrozenManifest(
+        rawText: raw,
+        cleanText: clean,
         baseUrl: (m['baseUrl'] ?? t.url) as String,
+        adUrls: ads,
         removed: (m['removed'] ?? 0) as int,
-        segments: segs,
         reason: (m['reason'] ?? '') as String,
       );
     } catch (_) {
@@ -819,16 +875,17 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
-  Future<void> _freeze(DownloadTask t, CleanPlaylist cp) async {
+  Future<void> _freeze(DownloadTask t, FrozenManifest cp) async {
     final Directory segDir = await _segDirOf(t);
     await segDir.create(recursive: true);
     final File f = _frozenFile(segDir);
     final File tmp = File('${f.path}.tmp');
     await tmp.writeAsString(jsonEncode(<String, dynamic>{
-      'text': cp.text,
+      'rawText': cp.rawText,
+      'cleanText': cp.cleanText,
       'baseUrl': cp.baseUrl,
       'removed': cp.removed,
-      'segments': cp.segments,
+      'adUrls': cp.adUrls,
       'reason': cp.reason,
     }), flush: true);
     await tmp.rename(f.path);
@@ -1010,6 +1067,8 @@ class DownloadService extends ChangeNotifier {
     try {
       final out = await FFmpegBridge.convertTsToMp4(
         t.filePath,
+        localPlaylist:
+            t.localPlaylistPath.isEmpty ? null : t.localPlaylistPath,
         concatList: t.concatPath.isEmpty ? null : t.concatPath,
         title: '${t.title}_${t.episodeIndex + 1}',
         knownDurationMs: t.durationMs,
@@ -1022,13 +1081,15 @@ class DownloadService extends ChangeNotifier {
       );
       if (out != null && t.status == DownloadStatus.converting) {
         // 转译成功后才删分片与清单（之前在合并完就删了，concat 根本读不到）
-        if (t.concatPath.isNotEmpty) {
+        final String anyList =
+            t.concatPath.isNotEmpty ? t.concatPath : t.localPlaylistPath;
+        if (anyList.isNotEmpty) {
           try {
-            await Directory(File(t.concatPath).parent.path)
-                .delete(recursive: true);
+            await Directory(File(anyList).parent.path).delete(recursive: true);
           } catch (_) {}
-          t.concatPath = '';
         }
+        t.concatPath = '';
+        t.localPlaylistPath = '';
         t.outputPath = out;
         t.filePath = out;
         t.convertPercent = 100;
@@ -1223,162 +1284,184 @@ class DownloadService extends ChangeNotifier {
     await sink.close();
   }
 
-  /// m3u8：兼容主清单嵌套一层；分片逐个下载并跳过已存在的（断点续传）；
-  /// #EXT-X:KEY METHOD=AES-128 时自动取密钥并解密。
+  /// m3u8：兼容主清单嵌套一层；#EXT-X-KEY METHOD=AES-128 自动取密钥解密。
   ///
-  /// 【第四十一轮】完全复用 App 播放页的去广告链路：
-  /// `M3u8AdFilter.fetchCleanForDownload()` 内部与 `prepare()` 共用同一个
-  /// `_cleanOne()`（同一 _fetch 请求头、同一 `filter(..., dropAdSegments:false)`
-  /// 网页端逐行语义、master 抓第一份子清单同样过滤、URL 绝对化）。
-  /// 旧版下载侧自己走 `filter(text)` 默认 `dropAdSegments:true`，规则与播放页
-  /// 分叉，还会把夹在 EXTINF 与 URL 之间的 KEY 标签整块删掉；现在下载的就是
-  /// 「播放页正在播的那份清单」，广告分片在解析 segs 之前已经被剥离。
+  /// 【第四十八轮 A+B 融合】抓清单与播放页仍共用同一 `_fetch` /
+  /// `_absolutize`，但下载侧抓的是**原始**清单：先下全部分片，再按冻结
+  /// 标记在本地剥离广告、生成 HLS 本地化清单交给 ffmpeg。
+  /// 旧版（第四十一/四十二轮）下载侧直接拿「剥离后清单」建队列，
+  /// 滑动窗口 / 时效签名 / BYTERANGE / MAP 等语义丢失，正是
+  /// 「播放时没事、一下载就少画面」的根因。
   Future<void> _downloadM3u8(DownloadTask t, CancelToken token) async {
-    // 【第四十二轮】下载前就把广告分片剥离完毕，拿到明确的分片列表后
-    // 才进入 _downloadPlaylist 发起第一个分片请求。
-    t.message = '正在剥离广告分片…';
+    // 【第四十八轮 A+B】冻结「原始」清单 + 本地剥离标记，先下**全部**
+    // 分片，再在本地生成 HLS 本地化清单交给 ffmpeg。
+    t.message = '正在准备清单…';
     _notify();
-    // 【第四十七轮】断点续传复用冻结清单，不重新抓、不重新剥离。
-    final CleanPlaylist? frozen = await _readFrozen(t);
-    final CleanPlaylist cp;
-    if (frozen != null) {
-      cp = frozen;
-      t.message = '断点续传 · 复用已冻结清单（${cp.segments.length} 个分片）';
-    } else {
+    FrozenManifest? cp = await _readFrozen(t);
+    if (cp == null) {
       // 确实要重抓：先清掉旧分片缓存，避免新旧清单的 $i-hash 互相
       // 复用（同一索引可能对应完全不同的分片）。
       final Directory segDir = await _segDirOf(t);
       if (await segDir.exists()) await segDir.delete(recursive: true);
-      cp = await M3u8AdFilter.fetchCleanForDownload(t.url);
+      final RawPlaylist rp = await M3u8AdFilter.fetchRawForDownload(t.url);
+      final AdMarkResult mark = M3u8AdFilter.markAdSegments(rp.text);
+      cp = FrozenManifest(
+        rawText: rp.text,
+        cleanText: mark.cleanText,
+        baseUrl: rp.baseUrl,
+        adUrls: mark.adUrls,
+        removed: mark.removed,
+        reason: mark.reason,
+      );
       await _freeze(t, cp);
+      final int n = CleanPlaylist.segmentsOf(cp.rawText).length;
       t.message = cp.removed > 0
-          ? '已剥离 ${cp.removed} 个广告分片 · 待下载 ${cp.segments.length} 个'
-          : '清单检查完成 · 待下载 ${cp.segments.length} 个分片';
+          ? '已标记 ${cp.removed} 个广告分片 · 待下载全部 $n 个'
+          : '清单检查完成 · 待下载 $n 个分片';
+    } else {
+      t.message = '断点续传 · 复用已冻结清单（${CleanPlaylist.segmentsOf(cp.rawText).length} 个分片）';
     }
     t.adRemoved = cp.removed;
     _notify();
-    await _downloadPlaylist(
-        t, cp.baseUrl, cp.text, cp.removed, cp.segments, token);
+    await _downloadAllSegments(t, cp, token);
   }
 
-  Future<void> _downloadPlaylist(DownloadTask t, String playlistUrl,
-      String text, int removed, List<String> expected, CancelToken token) async {
-    // text 已是播放页同款「下载前剥离」后的清单；此处只负责解析，
-    // 不再二次过滤，避免出现「统计说删了 N 个、实际清单口径却不同」的分叉。
-    final lines = const LineSplitter()
-        .convert(text)
+  /// 【第四十八轮 A+B 融合】
+  /// 1) HLS 感知解析冻结的**原始**清单，BYTERANGE / MAP / KEY / IV / 序号
+  ///    全部带进队列；2) 下载**全部**分片（广告片也在内）到本地，原子落盘；
+  /// 3) 数据全在本地后按冻结标记生成 HLS 本地化清单（已剥离广告，URI
+  ///    全部指向本地文件）；4) 另写 concat.txt 作降级。
+  /// ffmpeg 主路径读本地化清单，HLS demuxer 与在线播放器同语义。
+  Future<void> _downloadAllSegments(
+      DownloadTask t, FrozenManifest cp, CancelToken token) async {
+    final Directory segDir = await _segDirOf(t);
+    await segDir.create(recursive: true);
+    final List<String> lines = const LineSplitter()
+        .convert(cp.rawText)
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
-    if (removed > 0) {
-      t.adRemoved = removed;
-      _notify();
-    }
 
-    // 每个分片记录其加密信息（key 可能在清单中途变化）
-    final segs = <String>[];
-    final segKeyUrls = <String?>[];
-    final segIvOverrides = <Uint8List?>[];
+    final Set<String> adSet = cp.adUrls.toSet();
+    final Map<String, String> segFiles = <String, String>{};
+    final Map<String, String> uriFiles = <String, String>{};
+    final List<_SegItem> items = <_SegItem>[];
+    final Set<String> uriToFetch = <String>{};
     int mediaSeq = 0;
     int totalDurationMs = 0;
     String? keyUrl;
     Uint8List? ivBytes;
-    final keyCache = <String, Uint8List>{};
+    String range = '';
 
-    for (final l in lines) {
+    for (final String l in lines) {
       if (l.startsWith('#EXT-X-MEDIA-SEQUENCE')) {
         mediaSeq = int.tryParse(l.split(':').last.trim()) ?? 0;
       } else if (l.startsWith('#EXT-X-KEY')) {
-        final method = RegExp(r'METHOD=([^,]+)').firstMatch(l)?.group(1);
-        if (method == 'AES-128') {
-          final uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
-          keyUrl = uri != null ? _resolve(playlistUrl, uri) : null;
-          final ivStr = RegExp(r'IV=0x([0-9A-Fa-f]+)').firstMatch(l)?.group(1);
+        final String method =
+            RegExp(r'METHOD=([^,]+)').firstMatch(l)?.group(1) ?? '';
+        final String? uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
+        if (method == 'AES-128' && uri != null) {
+          keyUrl = _resolve(cp.baseUrl, uri);
+          uriToFetch.add(keyUrl!);
+          uriFiles[uri] = keyUrl!;
+          final String? ivStr =
+              RegExp(r'IV=0x([0-9A-Fa-f]+)').firstMatch(l)?.group(1);
           ivBytes = ivStr != null ? _hexToBytes(ivStr) : null;
         } else {
           keyUrl = null;
           ivBytes = null;
         }
+      } else if (l.startsWith('#EXT-X-MAP')) {
+        final String? uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
+        if (uri != null) {
+          final String abs = _resolve(cp.baseUrl, uri);
+          uriToFetch.add(abs);
+          uriFiles[uri] = abs;
+        }
+      } else if (l.startsWith('#EXT-X-BYTERANGE')) {
+        range = l;
       } else if (l.startsWith('#EXTINF:')) {
-        // 【第三十一轮】广告已过滤，累加保留下来的分片时长，作为
-        // ffmpeg 转译进度的分母（不再苦等日志里的 Duration: 行）。
-        final v = double.tryParse(l.substring(8).split(',').first.trim()) ?? 0;
+        range = ''; // BYTERANGE 只在本片 EXTINF 之后有效
+        // 累加原始清单全部分片时长；剥离后的真实分母由干净清单单独算。
+        final double v =
+            double.tryParse(l.substring(8).split(',').first.trim()) ?? 0;
         totalDurationMs += (v * 1000).round();
       } else if (!l.startsWith('#')) {
-        segs.add(l);
-        segKeyUrls.add(keyUrl);
-        segIvOverrides.add(ivBytes);
-      }
-    }
-
-    // 【第四十二轮】下载队列与「下载前剥离」得到的分片清单必须逐项一致。
-    // 解析若出现分叉（相对 URL、master 未展开等），宁可明确报错，也不
-    // 悄悄把广告分片重新带回队列。
-    if (expected.isNotEmpty) {
-      bool same = segs.length == expected.length;
-      if (same) {
-        for (int i = 0; i < segs.length; i++) {
-          if (segs[i] != expected[i]) {
-            same = false;
-            break;
-          }
+        final String spec = range.isEmpty ? l : '$l|$range';
+        final String name = '${items.length}-${_segHash(spec)}.seg';
+        final String file = '${segDir.path}/$name';
+        segFiles[spec] = file;
+        int? rangeLen;
+        int? rangeOff;
+        if (range.isNotEmpty) {
+          final List<String> p = range.split(':').last.trim().split('@');
+          rangeLen = int.tryParse(p[0].trim());
+          if (p.length > 1) rangeOff = int.tryParse(p[1].trim());
         }
-      }
-      if (!same) {
-        throw StateError('剥离后的分片清单与下载队列不一致（已阻止下载）');
+        items.add(_SegItem(
+          file: file,
+          url: _resolve(cp.baseUrl, l),
+          spec: spec,
+          keyUrl: keyUrl,
+          ivOverride: ivBytes,
+          seq: mediaSeq + items.length,
+          rangeLen: rangeLen,
+          rangeOff: rangeOff,
+          // BYTERANGE 片不参与广告标记（同 URL 多 range 会误伤正片），
+          // 宁可少去广告，绝不删正片。
+          isAd: range.isEmpty && adSet.contains(l),
+        ));
+        range = '';
       }
     }
+    if (items.isEmpty) throw StateError('m3u8 中没有分片');
 
-    // 预取所有密钥（同一地址只取一次）
-    for (final ku in segKeyUrls) {
-      if (ku != null && !keyCache.containsKey(ku)) {
-        keyCache[ku] = await _fetchBytes(ku, token);
+    // KEY / MAP 资源本地化（同一地址只取一次，原子落盘）
+    final Map<String, Uint8List> keyCache = <String, Uint8List>{};
+    for (final String u in uriToFetch) {
+      final File f = File('${segDir.path}/uri_${_segHash(u)}.bin');
+      uriFiles[u] = f.path;
+      if (!await f.exists() || await f.length() == 0) {
+        final Uint8List data = await _fetchBytes(u, token);
+        final File tmp = File('${f.path}.tmp');
+        await tmp.writeAsBytes(data, flush: true);
+        if (await f.exists()) await f.delete();
+        await tmp.rename(f.path);
       }
+      keyCache[u] = await f.readAsBytes();
+    }
+    // 清单里 URI 原文（相对路径）也要能映射到本地文件
+    for (final MapEntry<String, String> e in List<MapEntry<String, String>>.of(uriFiles.entries)) {
+      if (e.value.endsWith('.bin') && e.key.startsWith('http')) continue;
+      final String abs = _resolve(cp.baseUrl, e.key);
+      if (uriFiles.containsKey(abs)) uriFiles[e.key] = uriFiles[abs]!;
     }
 
-    if (segs.isEmpty) throw StateError('m3u8 中没有分片');
+    final int threads = await _threads();
+    final int markedAds = items.where((_SegItem e) => e.isAd).length;
+    t.segTotal = items.length;
     t.durationMs = totalDurationMs;
-    t.segTotal = segs.length;
-    t.message = '共 ${segs.length} 个分片';
-
-    final segDir = Directory('${(await dir).path}/seg_${t.id}');
-    await segDir.create(recursive: true);
-    final part = File(await _partPath(t));
-    // 修复「片尾出现片头画面」根因之一：旧实现用 FileMode.append 续写，
-    // 中断恢复后 part 里已有前 N 个分片，循环又把它们重新写一遍 → .ts
-    // 里出现重复片段，播放到末尾会跳回片头。这里每次从头重建。
-    if (await part.exists()) await part.delete();
-    final sink = part.openWrite(mode: FileMode.write);
+    t.message = '共 ${items.length} 个分片（已标记 $markedAds 个广告片）· $threads 线程';
+    _notify();
 
     int done = 0;
     int lastTick = DateTime.now().millisecondsSinceEpoch;
     int bytesSinceTick = 0;
     int writtenBefore = 0;
 
-    final threads = await _threads();
-    t.message = '共 ${segs.length} 个分片 · $threads 线程';
-    _notify();
-
-    // 【第四十二轮】分片缓存按「索引 + URL 哈希」内容寻址。
-    // 旧版只按 `$i.seg` 命名：同一任务重新下载时，若清单已剥离广告，
-    // 索引 0 会直接复用上次留下的**广告分片**，于是「逻辑去广告了、
-    // 成品里广告还在」。现在 URL 一变文件名就变，旧文件不会被复用。
-    final segNames = List<String>.generate(
-        segs.length, (i) => '$i-${_segHash(segs[i])}.seg');
-
-    // 每批 threads 个分片并发拉取，批内仍按 i 顺序写入，保证时间戳不乱
-    for (var base = 0; base < segs.length; base += threads) {
-      final end = (base + threads).clamp(0, segs.length);
+    // 每批 threads 个并发拉取；内容寻址 + 原子落盘，断点续传跳过已完成片
+    for (var base = 0; base < items.length; base += threads) {
+      final int end = (base + threads).clamp(0, items.length);
       await Future.wait(List.generate(end - base, (k) async {
-        final i = base + k;
-        final segFile = File('${segDir.path}/${segNames[i]}');
+        final int i = base + k;
+        final _SegItem it = items[i];
+        final File segFile = File(it.file);
         if (await segFile.exists() && await segFile.length() > 0) return;
-        final u = _resolve(playlistUrl, segs[i]);
-        var data = await _fetchBytes(u, token);
-        final ku = segKeyUrls[i];
+        Uint8List data = await _fetchSegBytes(it, token);
+        final String? ku = it.keyUrl;
         if (ku != null && keyCache.containsKey(ku)) {
-          final kb = keyCache[ku]!;
-          final iv = segIvOverrides[i] ?? _seqIv(mediaSeq + i);
+          final Uint8List kb = keyCache[ku]!;
+          final Uint8List iv = it.ivOverride ?? _seqIv(it.seq);
           final crypter = enc.Encrypter(
             enc.AES(enc.Key(kb), mode: enc.AESMode.cbc, padding: 'PKCS7'),
           );
@@ -1386,58 +1469,112 @@ class DownloadService extends ChangeNotifier {
             crypter.decryptBytes(enc.Encrypted(data), iv: enc.IV(iv)),
           );
         }
-        // 【第四十七轮】原子落盘：先写 .tmp 再 rename。
-        // 旧版直接 writeAsBytes 到 .seg，进程在写一半时被杀会留下截断
-        // 文件；断点续传按「exists && length>0」跳过它，concat 就拼进
-        // 一个不完整分片，表现为正片少一段 / 后半段花屏。
-        final File tmp = File('${segDir.path}/${segNames[i]}.tmp');
+        final File tmp = File('${it.file}.tmp');
         await tmp.writeAsBytes(data, flush: true);
         if (await segFile.exists()) await segFile.delete();
         await tmp.rename(segFile.path);
       }));
 
       for (var i = base; i < end; i++) {
-        final data = await File('${segDir.path}/${segNames[i]}').readAsBytes();
-        sink.add(data);
+        final int len = await File(items[i].file).length();
         done++;
-        writtenBefore += data.length;
+        writtenBefore += len;
         t.segDone = done;
         t.downloadedBytes = writtenBefore;
-        bytesSinceTick += data.length;
-        t.percent = (done * 100 ~/ segs.length).clamp(0, 100);
+        bytesSinceTick += len;
+        t.percent = (done * 100 ~/ items.length).clamp(0, 100);
       }
-
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final int now = DateTime.now().millisecondsSinceEpoch;
       if (now - lastTick >= 400) {
         t.speedBps = (bytesSinceTick * 1000 / (now - lastTick)).round();
         bytesSinceTick = 0;
         lastTick = now;
-        t.message = '分片 $done / ${segs.length} · $threads 线程';
+        t.message = '分片 $done / ${items.length} · $threads 线程';
         _notify();
       }
     }
-    await sink.flush();
-    await sink.close();
 
-    // 生成 ffmpeg concat demuxer 清单。
-    // 修复「片尾出现片头画面」根因之二：直接把多个 TS 分片按字节拼成
-    // 一个 .ts 时，每个分片自带从 0/1.4s 重新开始的 PCR/PTS，`-c copy`
-    // 会遇到时间戳回绕，ffmpeg 把片头帧排到片尾。concat demuxer 会按
-    // 每个分片的 duration 累加时间戳，输出 mp4 顺序才正确。
-    final concat = File('${segDir.path}/concat.txt');
-    final list = StringBuffer();
-    for (var i = 0; i < segs.length; i++) {
-      list.writeln("file '${segNames[i]}'");
+    // ---- 数据全在本地之后才剥离：生成本地化 HLS 清单 ----
+    // cleanText 已剔除广告行并保留 DISCONTINUITY；localizePlaylist 会
+    // 校验每一片都有本地文件，缺一即报错，绝不静默少一段。
+    final String localText = M3u8AdFilter.localizePlaylist(
+        cp.cleanText, segFiles, uriFiles);
+    final File local = File('${segDir.path}/local.m3u8');
+    await local.writeAsString(localText, flush: true);
+    t.localPlaylistPath = local.path;
+
+    // 转译进度分母用**剥离后**清单的 #EXTINF 累加，才是真实成片时长
+    final int cleanMs = _extinfTotalMs(cp.cleanText);
+    if (cleanMs > 0) t.durationMs = cleanMs;
+
+    // 降级 concat demuxer 清单：同一批 .seg，只写正片（绝对路径）。
+    // 必须按「URL + 本片 BYTERANGE」算 spec，否则同 URL 多 range 的源
+    // 查不到本地文件，会在下载完成后误报失败。
+    final StringBuffer list = StringBuffer();
+    String concatRange = '';
+    for (final String l in const LineSplitter().convert(cp.cleanText)) {
+      final String t = l.trim();
+      if (t.isEmpty) continue;
+      if (t.startsWith('#EXTINF:')) {
+        concatRange = '';
+        continue;
+      }
+      if (t.startsWith('#EXT-X-BYTERANGE')) {
+        concatRange = t;
+        continue;
+      }
+      if (t.startsWith('#')) continue;
+      final String spec = concatRange.isEmpty ? t : '$t|$concatRange';
+      final String? p = segFiles[spec];
+      if (p == null) throw StateError('降级清单缺少分片：$spec');
+      list.writeln("file '$p'");
+      concatRange = '';
     }
+    final File concat = File('${segDir.path}/concat.txt');
     await concat.writeAsString(list.toString(), flush: true);
     t.concatPath = concat.path;
 
-    final finalFile = File(await _finalPath(t, '.ts'));
-    if (await finalFile.exists()) await finalFile.delete();
-    await part.rename(finalFile.path);
-    t.filePath = finalFile.path;
-    t.totalBytes = await finalFile.length();
-    // 分片目录要留到转译完成，concat 清单还指着它（取消任务时由 cancel 删）
+    t.filePath = local.path;
+    t.totalBytes = writtenBefore;
+    // 分片目录要留到转译完成，本地化清单与 concat 都指着它
+  }
+
+  /// 累加清单里 #EXTINF 的时长（毫秒），用于 ffmpeg 转译进度分母。
+  static int _extinfTotalMs(String text) {
+    int ms = 0;
+    for (final String l in const LineSplitter().convert(text)) {
+      final String t = l.trim();
+      if (!t.startsWith('#EXTINF:')) continue;
+      final double v = double.tryParse(t.substring(8).split(',').first.trim()) ?? 0;
+      ms += (v * 1000).round();
+    }
+    return ms;
+  }
+
+  /// BYTERANGE 分片按 Range 请求单独落盘；普通分片走 _fetchBytes。
+  Future<Uint8List> _fetchSegBytes(_SegItem it, CancelToken token) {
+    if (it.rangeLen == null) return _fetchBytes(it.url, token);
+    return _withRetry<Uint8List>(() async {
+      final int off = it.rangeOff ?? 0;
+      final int end = off + it.rangeLen! - 1;
+      final Response<ResponseBody> r = await _dio.get<ResponseBody>(
+        it.url,
+        cancelToken: token,
+        options: Options(
+          responseType: ResponseType.stream,
+          headers: <String, String>{
+            'User-Agent': _ua,
+            'Accept': '*/*',
+            'Range': 'bytes=$off-$end',
+          },
+        ),
+      );
+      final BytesBuilder builder = BytesBuilder(copy: false);
+      await for (final c in r.data!.stream) {
+        builder.add(c);
+      }
+      return builder.takeBytes();
+    }, token);
   }
 
   /// 失败自动重试三次（共 4 次尝试）：网络抖动 / 源站 5xx / 连接重置

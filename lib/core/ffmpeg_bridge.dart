@@ -91,6 +91,9 @@ class FFmpegBridge {
   static Future<String?> convertTsToMp4(
     String input, {
     String? concatList,
+    // 【第四十八轮 A+B】本地化 HLS 清单：分片/KEY/MAP 全是本地文件，
+    // 交给 ffmpeg 的 HLS demuxer 读取，与在线播放器同语义。
+    String? localPlaylist,
     required String title,
     // 【第三十一轮】由过滤后的 m3u8 清单 #EXTINF 累加而来，精确且立即可用。
     // 旧版只能等 ffmpeg 打印 `Duration:` 才知道分母，而 `-c copy` 常在一行
@@ -107,19 +110,60 @@ class FFmpegBridge {
 
     final dir = await downloadDir();
     final out = '$dir/${safeName(title)}.mp4';
-    final useConcat = concatList != null && File(concatList).existsSync();
-    // -y 覆盖同名；-c copy 不重编码，编码/分辨率/帧率/音轨全部原样保留。
+    final bool useConcat = concatList != null && File(concatList).existsSync();
+    final bool useLocal = localPlaylist != null && File(localPlaylist).existsSync();
+
+    // 主路径：HLS demuxer 读本地化清单。-allowed_extensions ALL 允许
+    // 本地 .seg/.bin 扩展名；-protocol_whitelist 允许 file + AES crypto。
+    // 失败自动降级 concat demuxer（同一批 .seg，不算新口径），再不行
+    // 才退回单个合并 .ts。
+    if (useLocal) {
+      final String hlsCmd = '-y -progress pipe:1 -allowed_extensions ALL '
+          '-protocol_whitelist file,crypto,data -f hls -i "$localPlaylist" '
+          '-c copy -bsf:a aac_adtstoasc -movflags +faststart "$out"';
+      if (await _runConvert(hlsCmd, out, knownDurationMs, onProgress)) {
+        await _removeTs(input);
+        onProgress(100, '转译完成');
+        return out;
+      }
+      try {
+        final File half = File(out);
+        if (await half.exists()) await half.delete();
+      } catch (_) {}
+      onProgress(0, '本地清单不兼容，改用分片拼接…');
+    }
+
+    // -c copy 不重编码，编码/分辨率/帧率/音轨全部原样保留。
     // concat demuxer 是修复「片尾出现片头画面」的关键：每个 TS 分片自己的
     // PCR/PTS 都从 0 开始，按字节拼接后 ffmpeg -c copy 会按回绕时间戳排序。
-    // -progress pipe:1 输出 `out_time_ms=`，配合已知分母直接算真实 %。
-    // 不关 -nostats：stderr 的 `time=` 仍是 log 回调的兜底来源。
-    final cmd = useConcat
+    final String cmd = useConcat
         ? '-y -progress pipe:1 -f concat -safe 0 -i "$concatList" -c copy '
             '-bsf:a aac_adtstoasc -movflags +faststart "$out"'
         : '-y -progress pipe:1 -fflags +genpts -avoid_negative_ts make_zero '
             '-i "$input" -c copy -bsf:a aac_adtstoasc '
             '-movflags +faststart "$out"';
+    if (!await _runConvert(cmd, out, knownDurationMs, onProgress)) return null;
+    await _removeTs(input);
+    onProgress(100, '转译完成');
+    return out;
+  }
 
+  static Future<void> _removeTs(String input) async {
+    if (!input.toLowerCase().endsWith('.ts')) return;
+    try {
+      await File(input).delete();
+    } catch (_) {}
+  }
+
+  /// 执行一次 ffmpeg 命令，返回是否生成了有效 mp4。
+  /// `-progress pipe:1` 输出 `out_time_ms=`，配合已知分母直接算真实 %；
+  /// 不关 -nostats：stderr 的 `time=` 仍是 log 回调的兜底来源。
+  static Future<bool> _runConvert(
+    String cmd,
+    String out,
+    int knownDurationMs,
+    void Function(int percent, String message) onProgress,
+  ) async {
     int totalMs = knownDurationMs > 0 ? knownDurationMs : 0;
     int last = 0;
     onProgress(0, totalMs > 0 ? '正在转译… 0%' : '正在转译…');
@@ -184,18 +228,13 @@ class FFmpegBridge {
     );
     if (code != 0) {
       onProgress(-1, '转译失败（FFmpeg 返回 $code）');
-      return null;
+      return false;
     }
     final mp4 = File(out);
     if (!await mp4.exists() || await mp4.length() == 0) {
       onProgress(-1, '转译未生成有效文件（检查 Download 写入权限）');
-      return null;
+      return false;
     }
-    // 转译成功后删掉中间的 .ts，避免双份占空间
-    try {
-      await f.delete();
-    } catch (_) {}
-    onProgress(100, '转译完成');
-    return out;
+    return true;
   }
 }

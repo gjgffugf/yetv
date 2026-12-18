@@ -81,6 +81,29 @@ class AdStripResult {
       {required this.text, this.removed = 0, this.reason = ''});
 }
 
+/// 【第四十八轮】下载侧冻结的「原始」清单：已绝对化，但**未剥离广告**。
+/// A+B 融合后先下全部分片，剥离只发生在本地，因此下载队列不再由剥离结果决定。
+class RawPlaylist {
+  final String text;
+  final String baseUrl;
+  const RawPlaylist({required this.text, required this.baseUrl});
+}
+
+/// 本地剥离的**标记**结果：广告分片 URL 集合 + 已剥离的干净清单文本。
+/// 只影响「哪些分片写进本地化清单」，绝不影响「下哪些分片」。
+class AdMarkResult {
+  final String cleanText;
+  final List<String> adUrls;
+  final int removed;
+  final String reason;
+  const AdMarkResult({
+    required this.cleanText,
+    this.adUrls = const <String>[],
+    this.removed = 0,
+    this.reason = '',
+  });
+}
+
 class _CleanOne {
   final String raw;
   final String text;
@@ -137,7 +160,8 @@ class M3u8AdFilter {
   /// 【第四十一轮】播放页与下载侧已统一走 false：下载以前走默认的
   /// true，会把夹着的 KEY 标签整块删掉（KEY 持续作用于后续分片），
   /// 规则也与播放页分叉。现在两条链路共用 `_cleanOne()` 这一个真源。
-  static String filter(String m3u8Content, {bool dropAdSegments = true}) {
+  static String filter(String m3u8Content,
+      {bool dropAdSegments = true, bool keepDiscontinuity = false}) {
     if (m3u8Content.isEmpty) return '';
     final List<String> lines = m3u8Content.split('\n');
     final List<String> out = <String>[];
@@ -147,7 +171,10 @@ class M3u8AdFilter {
       final String line = lines[i];
 
       // 规则 1：只删 DISCONTINUITY 标记行本身，绝不丢它后面的分片。
+      // 【第四十八轮】下载侧的本地化清单要交给 HLS demuxer 处理编码参数
+      // 切换，需保留段边界；在线播放仍严格按网页端语义删除标记行。
       if (_isDisc(line)) {
+        if (keepDiscontinuity) out.add(line);
         i++;
         continue;
       }
@@ -172,7 +199,7 @@ class M3u8AdFilter {
             // 在线播放：照网页端 i += 2 的语义，删 EXTINF 与 URL 两行；
             // 夹在中间的标签保留（KEY 持续生效），DISC 标记按规则 1 删。
             for (int k = i + 1; k < j; k++) {
-              if (!_isDisc(lines[k])) out.add(lines[k]);
+              if (keepDiscontinuity || !_isDisc(lines[k])) out.add(lines[k]);
             }
             i = j + 1;
           }
@@ -575,5 +602,110 @@ class M3u8AdFilter {
     final File f = File('${d.path}/$name');
     await f.writeAsString(text, flush: true);
     return f;
+  }
+
+  /// 【第四十八轮 A+B】下载侧抓「原始」清单。
+  /// 与播放页共用同一个 [_fetch]（同请求头、同自签证书策略）、同一
+  /// [_absolutize] 规则，master 也展开第一份子清单；唯一区别是**不做
+  /// 任何剥离/关键字过滤**，保证全部分片都进入下载队列。
+  static Future<RawPlaylist> fetchRawForDownload(String originalUrl) async {
+    final String first = await _fetch(originalUrl);
+    String text = _absolutize(first, Uri.parse(originalUrl));
+    String base = originalUrl;
+    if (text.contains('#EXT-X-STREAM-INF')) {
+      final List<String> ls = text.split('\n');
+      for (int i = 0; i < ls.length; i++) {
+        if (ls[i].trim().startsWith('#EXT-X-STREAM-INF') && i + 1 < ls.length) {
+          final String subUrl = ls[i + 1].trim();
+          text = _absolutize(await _fetch(subUrl), Uri.parse(subUrl));
+          base = subUrl;
+          break;
+        }
+      }
+    }
+    return RawPlaylist(text: text, baseUrl: base);
+  }
+
+  /// 【第四十八轮 A+B】本地剥离：只生成「标记」，不删任何待下载分片。
+  /// 结构化剥离（CUE / 异域段，含 30% 安全帽）与网页端关键字规则都在
+  /// 数据全在本地之后才参与裁决；改规则只需重算本地化清单再转译，
+  /// 一片都不用重下。
+  static AdMarkResult markAdSegments(String rawText) {
+    final AdStripResult s = stripAdSegments(rawText);
+    // keepDiscontinuity：本地化清单交给 HLS demuxer，段边界要保留
+    final String clean =
+        filter(s.text, dropAdSegments: false, keepDiscontinuity: true);
+    final Set<String> kept = CleanPlaylist.segmentsOf(clean).toSet();
+    final List<String> ads = <String>[];
+    for (final String u in CleanPlaylist.segmentsOf(rawText)) {
+      if (!kept.contains(u)) ads.add(u);
+    }
+    return AdMarkResult(
+        cleanText: clean, adUrls: ads, removed: ads.length, reason: s.reason);
+  }
+
+  /// 【第四十八轮 A+B】把已剥离的清单**本地化**：
+  /// 分片行 / KEY URI / MAP URI 全部改指向本地已下载的文件，BYTERANGE
+  /// 因已按 range 切成独立文件而移除，末尾补 ENDLIST。
+  /// 生成的清单由 ffmpeg 的 HLS demuxer 读取 —— 与在线播放器同语义，
+  /// 编码参数切换、init 段、解密都由 demuxer 自己处理，不再「拍扁成
+  /// URL 数组」导致静默丢段。
+  ///
+  /// [segFiles] key 是分片 URL（BYTERANGE 片为 `URL|#EXT-X-BYTERANGE:...`），
+  /// [uriFiles] key 是清单里的 KEY/MAP URI 原文，两者缺一即报错阻止转译。
+  static String localizePlaylist(
+    String cleanText,
+    Map<String, String> segFiles,
+    Map<String, String> uriFiles,
+  ) {
+    final List<String> out = <String>[];
+    String range = '';
+    for (final String raw in cleanText.split('\n')) {
+      final String l = raw.trimRight();
+      final String t = l.trim();
+      if (t.isEmpty) {
+        out.add(l);
+        continue;
+      }
+      if (t.startsWith('#EXTINF:')) {
+        // BYTERANGE 只在 EXTINF 之后、本片 URL 之前有效；
+        // 广告剥离可能留下孤立标签，不能让它污染下一片。
+        range = '';
+        out.add(l);
+        continue;
+      }
+      if (t.startsWith('#EXT-X-BYTERANGE')) {
+        range = t; // 分片已按 range 切成独立文件，标签不再需要
+        continue;
+      }
+      if (t.startsWith('#EXT-X-KEY') || t.startsWith('#EXT-X-MAP')) {
+        final RegExp re = RegExp(r'URI="([^"]+)"');
+        final Match? m = re.firstMatch(l);
+        if (m != null) {
+          final String? local = uriFiles[m.group(1)!];
+          if (local != null) {
+            out.add(l.replaceRange(m.start, m.end, 'URI="$local"'));
+            continue;
+          }
+        }
+        out.add(l);
+        continue;
+      }
+      if (t.startsWith('#')) {
+        out.add(l);
+        continue;
+      }
+      final String spec = range.isEmpty ? t : '$t|$range';
+      final String? f = segFiles[spec];
+      if (f == null) {
+        throw StateError('本地化清单缺少分片文件：$spec（已阻止转译）');
+      }
+      out.add(f);
+      range = '';
+    }
+    if (!out.any((String e) => e.trim() == '#EXT-X-ENDLIST')) {
+      out.add('#EXT-X-ENDLIST');
+    }
+    return out.join('\n');
   }
 }

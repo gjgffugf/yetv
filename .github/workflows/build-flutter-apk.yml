@@ -68,7 +68,7 @@ jobs:
               MISS=1; return
             fi
             for K in "$@"; do
-              if grep -qF "$K" "$F"; then
+              if grep -qF -- "$K" "$F"; then
                 echo "  OK  $F  <- $K"
               else
                 echo "::error::$F 缺 $K（仓库仍是旧代码）"
@@ -137,17 +137,24 @@ jobs:
             echo "::error::整页 AnimatedSwitcher 会 push OpacityLayer 破坏玻璃折射"
             MISS=1
           fi
+          # 【第四十八轮 A+B 融合】冻结原始清单 → 先下全部分片 → 本地剥离 → HLS 本地化清单
+          chk lib/core/m3u8_ad_filter.dart "class RawPlaylist" "fetchRawForDownload" "static AdMarkResult markAdSegments" "static String localizePlaylist(" "keepDiscontinuity"
+          chk lib/core/download_service.dart "class FrozenManifest" "class _SegItem" "_downloadAllSegments" "M3u8AdFilter.localizePlaylist(" "_fetchSegBytes" "_extinfTotalMs" "localPlaylistPath"
+          chk lib/core/ffmpeg_bridge.dart "-allowed_extensions ALL" "-protocol_whitelist file,crypto,data" "_runConvert"
+          if grep -qF "M3u8AdFilter.fetchCleanForDownload(t.url)" "${P}lib/core/download_service.dart"; then
+            echo "::error::下载侧仍在抓「剥离后」清单（会少下正片分片）"
+            MISS=1
+          fi
           # 【第四十二轮】下载前剥离广告分片，再开始下载
           chk lib/core/m3u8_ad_filter.dart "static AdStripResult stripAdSegments" "#EXT-X-CUE-OUT" "_registrable(" "static List<String> segmentsOf("
-          chk lib/core/download_service.dart "正在剥离广告分片" "cp.segments, token" "static String _segHash(" "剥离后的分片清单与下载队列不一致"
-          if grep -qF "'\$i.seg'" lib/core/download_service.dart; then
+          chk lib/core/download_service.dart "static String _segHash("
+          if grep -qF "'\$i.seg'" "${P}lib/core/download_service.dart"; then
             echo "::error::分片缓存仍按索引命名（会复用旧广告分片）"
             MISS=1
           fi
           # 【第四十一轮】下载侧完全复用播放页去广告链路
           chk lib/core/m3u8_ad_filter.dart "class CleanPlaylist" "fetchCleanForDownload" "static Future<_CleanOne> _cleanOne(String url)"
-          chk lib/core/download_service.dart "M3u8AdFilter.fetchCleanForDownload(t.url)" "cp.baseUrl, cp.text, cp.removed"
-          if grep -qE "M3u8AdFilter\.filter\(|M3u8AdFilter\.removedCount\(|Future<String> _fetchText\(" lib/core/download_service.dart; then
+          if grep -qE "M3u8AdFilter\.filter\(|M3u8AdFilter\.removedCount\(|Future<String> _fetchText\(" "${P}lib/core/download_service.dart"; then
             echo "::error::下载侧仍残留自有去广告/抓清单逻辑（与播放页分叉）"
             MISS=1
           fi
@@ -175,7 +182,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第四十七轮（断点续传冻结清单 / 剥离安全帽 / 集数进度恢复 / 引擎 AAR 本地预取 / 页面区域过渡）"
+          echo "✓ 源码自证通过：第四十八轮（A+B 融合：原始冻结清单 / 全分片本地剥离 / HLS 本地化清单 / 断点续传 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4
