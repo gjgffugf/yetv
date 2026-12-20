@@ -1854,8 +1854,8 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r53'" not in up38b:
-        add("E", "构建轮次标记不是 r53（用户会误判装的是旧包）")
+    if up38b and "kBuildRound = 'r54'" not in up38b:
+        add("E", "构建轮次标记不是 r54（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
         add("E", "设置页未显示构建轮次（用户无法分辨新旧包）")
@@ -1921,8 +1921,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r53'" not in up40:
-        add("E", "构建轮次不是 r53")
+    if up40 and "kBuildRound = 'r54'" not in up40:
+        add("E", "构建轮次不是 r54")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1940,7 +1940,7 @@ def check_ui_and_download_fixes():
                   "static Future<_CleanOne> _cleanOne(String url)",
                   "fetchCleanForDownload", "dropAdSegments: false",
                   "final AdStripResult stripped = stripAdSegments(abs)",
-                  "filter(stripped.text, dropAdSegments: false)"):
+                  "filter(scored, dropAdSegments: false)"):
             if k not in af41:
                 add("E", f"m3u8_ad_filter.dart 缺 {k}（播放页/下载侧未共用去广告真源）")
         # 【第五十轮】绝对化前判定会让 /ads/ 关键字与 host 统计失效
@@ -1972,8 +1972,8 @@ def check_ui_and_download_fixes():
         if "M3u8AdFilter.fetchCleanForDownload(" in code41:
             add("E", "下载侧仍抓「剥离后」清单（会少下正片分片）")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r53'" not in up41:
-        add("E", "构建轮次不是 r53")
+    if up41 and "kBuildRound = 'r54'" not in up41:
+        add("E", "构建轮次不是 r54")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w41 = _read(wf41)
@@ -1992,7 +1992,7 @@ def check_ui_and_download_fixes():
                   "mainCount >= segs.length * 2", "class CleanPlaylist",
                   "static List<String> segmentsOf(",
                   "segments: isMaster ? const <String>[]",
-                  "stripped.removed + removedCount(stripped.text)"):
+                  "stripped.removed + removedCount(scored)"):
             if k not in af42:
                 add("E", f"m3u8_ad_filter.dart 缺 {k}（下载前剥离未落地）")
         # 绝不能回归「只保留最长段」
@@ -2017,8 +2017,8 @@ def check_ui_and_download_fixes():
         if "'$i.seg'" in code42 or '"$i.seg"' in code42:
             add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
     up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up42 and "kBuildRound = 'r53'" not in up42:
-        add("E", "构建轮次不是 r53")
+    if up42 and "kBuildRound = 'r54'" not in up42:
+        add("E", "构建轮次不是 r54")
     for wf42 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w42 = _read(wf42)
@@ -2080,8 +2080,8 @@ def check_ui_and_download_fixes():
     if ds43 and "_maybeStopForeground()" not in ds43:
         add("E", "download_service.dart 缺 _maybeStopForeground（唤醒锁不释放会耗电）")
     up43 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up43 and "kBuildRound = 'r53'" not in up43:
-        add("E", "构建轮次不是 r53")
+    if up43 and "kBuildRound = 'r54'" not in up43:
+        add("E", "构建轮次不是 r54")
     for wf43 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w43 = _read(wf43)
@@ -2112,8 +2112,8 @@ def check_ui_and_download_fixes():
         if "setState(() => _current = r);" in code44:
             add("E", "onSelect 仍同步换页（硬切会先于过渡动画发生）")
     up44 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up44 and "kBuildRound = 'r53'" not in up44:
-        add("E", "构建轮次不是 r53")
+    if up44 and "kBuildRound = 'r54'" not in up44:
+        add("E", "构建轮次不是 r54")
     for wf44 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w44 = _read(wf44)
@@ -2155,8 +2155,8 @@ def check_ui_and_download_fixes():
             if k not in mi45:
                 add("E", f"mirrors.init.gradle 缺 {k}")
     up45 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up45 and "kBuildRound = 'r53'" not in up45:
-        add("E", "构建轮次不是 r53")
+    if up45 and "kBuildRound = 'r54'" not in up45:
+        add("E", "构建轮次不是 r54")
     for wf45 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w45 = _read(wf45)
@@ -2196,8 +2196,8 @@ def check_ui_and_download_fixes():
             if k not in dt46:
                 add("E", f"detail.dart 缺 {k}（详情页进度不会随写盘即时刷新）")
     up46 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up46 and "kBuildRound = 'r53'" not in up46:
-        add("E", "构建轮次不是 r53")
+    if up46 and "kBuildRound = 'r54'" not in up46:
+        add("E", "构建轮次不是 r54")
     for wf46 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w46 = _read(wf46)
@@ -2233,8 +2233,8 @@ def check_ui_and_download_fixes():
             if k not in ds47:
                 add("E", f"download_service.dart 缺 {k}（冻结清单/原子分片未落地）")
     up47 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up47 and "kBuildRound = 'r53'" not in up47:
-        add("E", "构建轮次不是 r53")
+    if up47 and "kBuildRound = 'r54'" not in up47:
+        add("E", "构建轮次不是 r54")
     for wf47 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w47 = _read(wf47)
@@ -2281,8 +2281,8 @@ def check_ui_and_download_fixes():
             if k not in fb48:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（本地 HLS 清单主路径未落地）")
     up48 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up48 and "kBuildRound = 'r53'" not in up48:
-        add("E", "构建轮次不是 r53")
+    if up48 and "kBuildRound = 'r54'" not in up48:
+        add("E", "构建轮次不是 r54")
     for wf48 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w48 = _read(wf48)
@@ -2320,8 +2320,8 @@ def check_ui_and_download_fixes():
             if k not in ds49:
                 add("E", f"download_service.dart 缺 {k}（r49 下载后剥离未落地）")
     up49 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up49 and "kBuildRound = 'r53'" not in up49:
-        add("E", "构建轮次不是 r53")
+    if up49 and "kBuildRound = 'r54'" not in up49:
+        add("E", "构建轮次不是 r54")
     for wf49 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2336,11 +2336,13 @@ def check_ui_and_download_fixes():
     af50 = _read(F("lib/core/m3u8_ad_filter.dart",
                    "YETVPlusFlutter/lib/core/m3u8_ad_filter.dart"))
     if af50:
-        for k in ("out.add('#EXT-X-DISCONTINUITY');",
-                  "网页端闪一下", "#EXT-X-MEDIA-SEQUENCE",
+        for k in ("#EXT-X-MEDIA-SEQUENCE",
                   "static String localizePlaylist("):
             if k not in af50:
                 add("E", f"m3u8_ad_filter.dart 缺 {k}（r50 时间戳/本地化未落地）")
+        # 【第五十四轮】网页端语义是「删全部 DISC 行」，严禁再补 DISC
+        if "if (out.isEmpty || !_isDisc(out.last))" in af50:
+            add("E", "m3u8_ad_filter.dart 仍在删广告块处补 DISC（会把广告段合法化）")
     ds50 = _read(F("lib/core/download_service.dart",
                    "YETVPlusFlutter/lib/core/download_service.dart"))
     if ds50:
@@ -2359,8 +2361,8 @@ def check_ui_and_download_fixes():
             if k not in fb50:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（r50 时长证伪/三层转译未落地）")
     up50 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up50 and "kBuildRound = 'r53'" not in up50:
-        add("E", "构建轮次不是 r53")
+    if up50 and "kBuildRound = 'r54'" not in up50:
+        add("E", "构建轮次不是 r54")
     for wf50 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):

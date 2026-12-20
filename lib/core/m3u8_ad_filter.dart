@@ -200,16 +200,13 @@ class M3u8AdFilter {
           j++;
         }
         if (j >= 0 && j < lines.length && _isAdUrl(lines[j])) {
-          // 【第五十轮】删掉广告分片会在 PTS 上留下一个空洞：正片分片
-          // 内部自带 PCR/PTS，从广告结束处继续，而播放器按清单行序推算
-          // 序号 → 遇到时间戳跳变就重新缓冲。这正是用户反馈的
-          // 「网页端闪一下 / App 在线播放卡一下」。
-          // 在缺口处**显式插入** DISCONTINUITY，让 hls.js / ExoPlayer /
-          // ffmpeg HLS demuxer 都知道这里允许时间戳与编码参数不连续。
-          // 播放页与下载侧共用本函数，两边一起变好，不产生口径分叉。
-          if (out.isEmpty || !_isDisc(out.last)) {
-            out.add('#EXT-X-DISCONTINUITY');
-          }
+          // 【第五十四轮】不再在缺口处补 DISCONTINUITY。
+          // r50 为消除「在线卡一下」补了它，等于显式告诉 ExoPlayer
+          // 「这里允许时间戳/编码参数不连续，照播」，广告段被合法化 ——
+          // 这正是「在线播放也有广告」的直接原因。网页端的去广告按钮
+          // 恰恰相反：删掉**全部** DISC 行，让播放器按连续时间线累加，
+          // 广告分片自身 PTS 与推算值冲突就被自然丢弃（网页端「闪一下」）。
+          // 这里恢复网页端语义，播放页 / 下载侧共用本函数不分叉。
           if (dropAdSegments) {
             // 下载：整块丢弃（EXTINF + 夹着的标签 + 广告 URL）
             i = j + 1;
@@ -529,6 +526,157 @@ class M3u8AdFilter {
     );
   }
 
+  /// 【第五十四轮】移植 MoonTVPlus 增强版 SuperFilterAdsFromM3U8 的
+  /// 「解析结构 → 统计 → 多维打分 → 智能决策 → 重建」思路，作为
+  /// 关键字 / CUE / 异域段之外的**补充**信号。
+  ///
+  /// 为什么需要：很多源把广告分片「改后缀」伪装成与正片完全相同的
+  /// 命名（32hex.ts?hash=），URL 层无任何信号；但广告段通常是**独立
+  /// 编码的少数派短段**，在段统计上仍有特征。
+  ///
+  /// 四个维度，至少命中 2 个才判广告段（降低误判）：
+  ///  1. `# ppvod-ad-injected` 之类的显式注入标记
+  ///  2. 段片数明显偏离主体中位数（<=60% 或 >=180%），且不是首/末段
+  ///  3. 段内分片时长全为整秒短片（<=6s），而主体段存在非整秒时长
+  ///  4. 该段的 URL 路径前缀在全清单占比 < 34%（广告 CDN 独立路径）
+  ///
+  /// 安全帽：删除分片 <= 全清单 30%、删段 <= 总段 1/3、至少保留 2 段；
+  /// 任一不满足则整体放弃，**宁可留广告绝不删正片**。绝不回归
+  /// 第三十九轮「只保留最长段」的做法。
+  static String superStripSegments(String text) {
+    if (text.isEmpty) return text;
+    final List<String> lines = text.split('\n');
+    final List<List<String>> parts = <List<String>>[<String>[]];
+    for (final String l in lines) {
+      if (_isDisc(l)) {
+        parts.add(<String>[]);
+      } else {
+        parts.last.add(l);
+      }
+    }
+    if (parts.length < 3) return text;
+
+    List<String> _segs(List<String> p) => p
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty && !e.startsWith('#'))
+        .toList();
+    double _dur(List<String> p) {
+      double d = 0;
+      for (final String l in p) {
+        final String t = l.trim();
+        if (t.startsWith('#EXTINF:')) {
+          d += double.tryParse(t.substring(8).split(',').first.trim()) ?? 0;
+        }
+      }
+      return d;
+    }
+    List<double> _durs(List<String> p) {
+      final List<double> out = <double>[];
+      for (final String l in p) {
+        final String t = l.trim();
+        if (t.startsWith('#EXTINF:')) {
+          final double v =
+              double.tryParse(t.substring(8).split(',').first.trim()) ?? 0;
+          if (v > 0) out.add(v);
+        }
+      }
+      return out;
+    }
+    String _prefix(String u) {
+      try {
+        final Uri x = Uri.parse(u);
+        final List<String> s = x.pathSegments;
+        if (x.host.isNotEmpty) {
+          return s.length >= 2
+              ? '${x.host}/${s[0]}/${s[1]}'
+              : (s.isNotEmpty ? '${x.host}/${s[0]}' : x.host);
+        }
+        return s.isNotEmpty ? s[0] : u;
+      } catch (_) {
+        return u;
+      }
+    }
+
+    final List<List<String>> segs =
+        parts.map((List<String> p) => _segs(p)).toList();
+    final List<int> counts = segs.map((List<String> s) => s.length).toList();
+    final List<double> durations = parts.map(_dur).toList();
+    final int totalSegs = counts.fold<int>(0, (int a, int b) => a + b);
+    if (totalSegs <= 0) return text;
+
+    final List<int> sorted = List<int>.from(counts)..sort();
+    final int median = sorted[sorted.length ~/ 2];
+    if (median <= 0) return text;
+
+    // 主体段是否存在非整秒时长（广告段常是整齐的 3/4/5s 切片）
+    bool mainHasFractional = false;
+    for (int pi = 0; pi < parts.length; pi++) {
+      if (segs[pi].isEmpty || counts[pi] < median ~/ 2) continue;
+      for (final double d in _durs(parts[pi])) {
+        if ((d - d.roundToDouble()).abs() > 0.001) mainHasFractional = true;
+      }
+    }
+
+    final Map<String, int> prefixTally = <String, int>{};
+    for (final List<String> s in segs) {
+      for (final String u in s) {
+        final String p = _prefix(u);
+        prefixTally[p] = (prefixTally[p] ?? 0) + 1;
+      }
+    }
+
+    final List<int> candidates = <int>[];
+    for (int pi = 0; pi < parts.length; pi++) {
+      if (segs[pi].isEmpty) continue;
+      int score = 0;
+      // 维度 1：显式注入标记
+      if (parts[pi].any((String l) =>
+          l.toLowerCase().contains('ppvod-ad-injected') ||
+          l.toLowerCase().contains('ad-injected'))) {
+        score += 2;
+      }
+      // 维度 2：段片数明显偏离主体，且不是首/末段
+      if (pi > 0 && pi < parts.length - 1 &&
+          (counts[pi] <= median * 0.6 || counts[pi] >= median * 1.8) &&
+          durations[pi] <= 60) {
+        score++;
+      }
+      // 维度 3：全为整秒短片，而主体段有非整秒时长
+      final List<double> ds = _durs(parts[pi]);
+      if (mainHasFractional && ds.isNotEmpty &&
+          ds.every((double d) => d <= 6 && (d - d.roundToDouble()).abs() < 0.001)) {
+        score++;
+      }
+      // 维度 4：路径前缀是少数派（占比 < 34%）
+      final Map<String, int> local = <String, int>{};
+      for (final String u in segs[pi]) {
+        final String p = _prefix(u);
+        local[p] = (local[p] ?? 0) + 1;
+      }
+      if (local.isNotEmpty &&
+          local.keys.every((String p) =>
+              (prefixTally[p] ?? 0) * 100 < totalSegs * 34)) {
+        score++;
+      }
+      if (score >= 2) candidates.add(pi);
+    }
+    if (candidates.isEmpty) return text;
+    int removed = 0;
+    for (final int pi in candidates) removed += counts[pi];
+    if (removed * 100 > totalSegs * 30 ||
+        candidates.length * 3 > parts.length ||
+        parts.length - candidates.length < 2) {
+      return text; // 安全帽：本次统计不足以安全判定，整体放弃
+    }
+    final List<String> out = <String>[];
+    for (int pi = 0; pi < parts.length; pi++) {
+      if (candidates.contains(pi)) continue;
+      if (pi > 0) out.add('#EXT-X-DISCONTINUITY');
+      out.addAll(parts[pi]);
+    }
+    return out.join('\n');
+  }
+
   /// 【第四十一轮】播放页与下载侧共用的「一份清单」处理结果。
   /// 下载侧不再自己写一套过滤差异，直接拿播放页同一条链路的产出。
   static Future<_CleanOne> _cleanOne(String url) async {
@@ -542,11 +690,14 @@ class M3u8AdFilter {
     // 现在两边统一在绝对化文本上判定，且仍共用同一套规则。
     final String abs = _absolutize(raw, Uri.parse(url));
     final AdStripResult stripped = stripAdSegments(abs);
-    final String clean = filter(stripped.text, dropAdSegments: false);
+    // 【第五十四轮】与 fetchRawForDownload 完全相同的顺序：
+    // 绝对化 → CUE/异域段 → 多维段评分 → 网页端关键字规则。
+    final String scored = superStripSegments(stripped.text);
+    final String clean = filter(scored, dropAdSegments: false);
     return _CleanOne(
         raw: raw,
         text: clean,
-        removed: stripped.removed + removedCount(stripped.text));
+        removed: stripped.removed + removedCount(scored));
   }
 
   /// 下载侧入口：返回「播放页正在播的那份清单」——同一抓包方式、
@@ -642,10 +793,13 @@ class M3u8AdFilter {
       final String raw = await _fetch(url);
       final String abs = _absolutize(raw, Uri.parse(url));
       final AdStripResult stripped = stripAdSegments(abs);
+      // 【第五十四轮】不再 keepDiscontinuity:true：播放页的 filter 删掉
+      // 全部 DISC 行（网页端去广告语义），下载侧必须逐字节同源；
+      // 否则本地化清单带着 DISC，ffmpeg 会把广告段当合法不连续段写进 MP4。
+      final String scored = superStripSegments(stripped.text);
       return RawPlaylist(
         text: abs,
-        cleanText: filter(stripped.text,
-            dropAdSegments: false, keepDiscontinuity: true),
+        cleanText: filter(scored, dropAdSegments: false),
         baseUrl: url,
       );
     }

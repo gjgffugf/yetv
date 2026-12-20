@@ -144,7 +144,16 @@ jobs:
           # 【第五十轮】主清单=播放页同款 / 三层转译 / 成片时长证伪
           chk lib/core/ffmpeg_bridge.dart "class _ConvertOutcome" "durationSane(" "file,crypto,data" "成片时长异常" "输出文件不是本次生成的"
           chk lib/core/download_service.dart "offlinePlaylistPath" "local_offline.m3u8" "final String mainText = cp.cleanText;"
-          chk lib/core/m3u8_ad_filter.dart "out.add('#EXT-X-DISCONTINUITY');" "网页端闪一下" "先绝对化、再判定" "final String abs = _absolutize(raw, Uri.parse(url));"
+          chk lib/core/m3u8_ad_filter.dart "static String superStripSegments(" "filter(scored, dropAdSegments: false)" "先绝对化、再判定" "final String abs = _absolutize(raw, Uri.parse(url));"
+          # 【第五十四轮】严禁补 DISC / 下载侧 keepDiscontinuity
+          if grep -qF "if (out.isEmpty || !_isDisc(out.last))" "${P}lib/core/m3u8_ad_filter.dart"; then
+            echo "::error::仍在补 DISCONTINUITY（与网页端删 DISC 语义相反）"
+            MISS=1
+          fi
+          if grep -qF "keepDiscontinuity: true" "${P}lib/core/m3u8_ad_filter.dart"; then
+            echo "::error::下载侧 cleanText 与播放页清单分叉"
+            MISS=1
+          fi
           # 【第五十三轮】转译必须零联网：禁止远程主清单 / 放开网络协议白名单
           if grep -qF '\-f hls -i "$localPlaylist"' "${P}lib/core/ffmpeg_bridge.dart" || \
              grep -qF "http,https,tcp,tls" "${P}lib/core/ffmpeg_bridge.dart"; then
@@ -205,7 +214,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第五十三轮（转译零联网不重下 / 源中文名 / 切源后同集可点 / 重新转译 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第五十四轮（网页端去广告语义 / 转译零联网 / 源中文名 / 切源后同集可点 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4
