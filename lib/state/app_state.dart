@@ -26,6 +26,15 @@ class AppState extends ChangeNotifier {
   String bgPath = '';
   double bgDim = 0.0;
   String siteName = 'YETVPLUS';
+  /// 【第五十三轮】采集源 key → 中文名（服务端配置 + 内置兜底表）。
+  /// 详情页 / 播放页「选择源」用它显示中文名，不再显示 yzzy 这类 key。
+  Map<String, String> sourceNames = <String, String>{};
+
+  void setSourceNames(Map<String, String> names) {
+    if (names.isEmpty) return;
+    sourceNames = <String, String>{...sourceNames, ...names};
+    notifyListeners();
+  }
   String announcement = '';
   bool registerEnabled = false;
   bool oidcEnabled = false;

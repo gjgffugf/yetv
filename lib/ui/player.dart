@@ -973,7 +973,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                         : null,
                                     onTap: () => _switchVariant(i),
                                     child: Text(
-                                      '${widget.variants[i].source.isEmpty ? widget.variants[i].key : widget.variants[i].source} · ${widget.variants[i].episodes.length}集',
+                                      '${sourceDisplayName(widget.variants[i].key, widget.variants[i].source, st.sourceNames)} · ${widget.variants[i].episodes.length}集',
                                       style: const TextStyle(fontSize: 11),
                                     ),
                                   ),

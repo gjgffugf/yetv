@@ -1088,8 +1088,7 @@ class DownloadService extends ChangeNotifier {
     try {
       final out = await FFmpegBridge.convertTsToMp4(
         t.filePath,
-        localPlaylist:
-            t.localPlaylistPath.isEmpty ? null : t.localPlaylistPath,
+        // 【第五十三轮】不再传远程清单：转译只读本地 .seg，零联网。
         offlinePlaylist: t.offlinePlaylistPath.isEmpty
             ? null
             : t.offlinePlaylistPath,

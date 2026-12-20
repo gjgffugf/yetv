@@ -369,7 +369,7 @@ class _DetailPageState extends State<DetailPage> {
                                   onTap: () => _switchSource(i),
                                   child: IntrinsicWidth(
                                     child: Text(
-                                      '${v.source.isEmpty ? v.key : v.source} · ${v.episodes.length}集',
+                                      '${sourceDisplayName(v.key, v.source, st.sourceNames)} · ${v.episodes.length}集',
                                       style: TextStyle(
                                         color: active
                                             ? Colors.white

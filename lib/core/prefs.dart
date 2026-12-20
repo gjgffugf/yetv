@@ -114,6 +114,28 @@ class Prefs {
       (await sp).remove('announcement_muted_until');
 
   /// 公告预拉取缓存：开屏页先取到，进首页立即弹，不再有延迟。
+  /// 【第五十三轮】服务端源中文名缓存，冷启动第一帧就能显示中文名。
+  static const _sourceNamesKey = 'yetvplus_source_names';
+  Future<Map<String, String>> get sourceNamesCache async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final s = sp.getString(_sourceNamesKey) ?? '';
+      if (s.isEmpty) return <String, String>{};
+      return (jsonDecode(s) as Map)
+          .map((dynamic k, dynamic v) =>
+              MapEntry<String, String>('$k', '$v'));
+    } catch (_) {
+      return <String, String>{};
+    }
+  }
+
+  Future<void> setSourceNamesCache(Map<String, String> names) async {
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString(_sourceNamesKey, jsonEncode(names));
+    } catch (_) {}
+  }
+
   Future<String> get announcementCache async =>
       (await sp).getString('announcement_cache') ?? '';
   Future<void> setAnnouncementCache(String v) async =>

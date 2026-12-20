@@ -348,6 +348,61 @@ class Api {
     );
   }
 
+  /// 【第五十三轮】公开的采集源配置：普通用户也能拿到 key→中文名。
+  /// /api/admin/config 往往要求站长权限（401），所以详情页源名先看这里，
+  /// 拿不到再回退 adminConfig 的 SourceConfig 与内置中文名表。
+  /// 返回空 Map 表示接口不可用，调用方静默降级即可。
+  Future<Map<String, String>> sourceNames() async {
+    final Map<String, String> out = <String, String>{};
+    void collect(dynamic node) {
+      if (node is! Map) return;
+      final Map<String, dynamic> m = Map<String, dynamic>.from(node);
+      // 形态 A：{"sources":[{"key":"yzzy","name":"优质资源"}, ...]}
+      for (final String k in <String>['sources', 'SourceConfig',
+          'sourceConfig', 'api_site', 'apiSite']) {
+        final dynamic v = m[k];
+        if (v is List) {
+          for (final dynamic e in v) {
+            if (e is Map) {
+              final Map<String, dynamic> x = Map<String, dynamic>.from(e);
+              final String key = _s(x, ['key', 'Key', 'siteKey']);
+              final String name = _s(x, ['name', 'Name', 'siteName']);
+              if (key.isNotEmpty && name.isNotEmpty) out[key] = name;
+            }
+          }
+        } else if (v is Map) {
+          final Map<String, dynamic> x = Map<String, dynamic>.from(v);
+          // 形态 B：{"api_site":{"yzzy":{"name":"优质资源"}}}
+          x.forEach((dynamic k, dynamic val) {
+            if (val is Map) {
+              final String name = _s(Map<String, dynamic>.from(val),
+                  ['name', 'Name']);
+              if (name.isNotEmpty) out['$k'] = name;
+            }
+          });
+        }
+      }
+      // 形态 C：{"Config":{"SourceConfig":[...]}}
+      for (final String k in <String>['Config', 'config',
+          'SiteConfig', 'siteConfig']) {
+        final dynamic v = m[k];
+        if (v is Map) collect(v);
+      }
+    }
+    try {
+      final dynamic j = await get('/api/config/sources');
+      collect(j);
+      if (out.isNotEmpty) return out;
+    } catch (_) {}
+    try {
+      final r = await raw('/api/config/sources');
+      if (r.code >= 200 && r.code < 300 && r.body.isNotEmpty) {
+        collect(jsonDecode(r.body));
+      }
+    } catch (_) {}
+    return out;
+  }
+
   /// 公告藏在 /api/admin/config → Config.SiteConfig.Announcement
   Future<({String announcement, List<SourceItem> sources, List<UserItem> users, List<String> categories, String role})>
       adminConfig() async {

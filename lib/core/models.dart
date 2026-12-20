@@ -1,6 +1,54 @@
 import 'dart:convert';
 
 /// 与 Kotlin 原版 data/Models.kt 字段一一对应。
+/// 【第五十三轮】采集源 key → 中文名兜底表。
+/// 服务端源名（/api/config/sources 或 adminConfig 的 SourceConfig.name）
+/// 优先；普通用户拿不到管理接口时用它，详情页「选择源」不再显示
+/// yzzy / lzm3u8 这类 key。
+const Map<String, String> kSourceChineseNames = <String, String>{
+  'yzzy': '优质资源', 'yzzyvip': '优质资源', '1080zyk': '1080资源',
+  'lzzy': '量子资源', 'lzm3u8': '量子资源', 'lziapi': '量子资源',
+  'dbzy': '豆瓣资源', 'apibdzy': '百度资源', 'doubanzy': '豆瓣资源',
+  'jszy': '极速资源', 'jsm3u8': '极速资源',
+  'ffzy': '非凡资源', 'ffzyapi': '非凡资源',
+  'dytt': '电影天堂', 'dyttzy': '电影天堂', 'dyttm3u8': '电影天堂',
+  'bfzy': '暴风资源', 'wolong': '卧龙资源', 'ikun': 'iKun资源',
+  'mdzy': '魔都资源', 'modu': '魔都资源', 'maotai': '茅台资源',
+  'hhzy': '豪华资源', 'hhm3u8': '豪华资源', 'suoni': '索尼资源',
+  'wujin': '无尽资源', 'wjm3u8': '无尽资源', 'dbm3u8': '百度资源',
+  'guangsu': '光速资源', 'gsm3u8': '光速资源', 'iqiyizy': '爱奇艺资源',
+  'iqym3u8': '爱奇艺资源', 'ry': '如意资源', 'rycj': '如意资源',
+  'zuid': '最大资源', 'zy360': '360资源', '360': '360资源',
+  'wsyzy': '无水印资源', 'dadi': '大地资源', 'jyzy': '金鹰资源',
+  'jinyingm3u8': '金鹰资源', 'kczy': '快车资源', 'kcm3u8': '快车资源',
+  'sdzy': '闪电资源', 'sdm3u8': '闪电资源', 'bdxzy': '北斗星资源',
+  'yhzy': '樱花资源', 'iku': 'U酷资源', 'ukuapi': 'U酷资源',
+  'p2100': '飘零资源', 'mozhua': '魔爪资源', 'hongniu': '红牛资源',
+  'hnm3u8': '红牛资源', 'kudian': '酷点资源', 'tangrenjie': '唐人街',
+  'haiwaikan': '海外看', 'heimuer': '黑木耳',
+};
+
+/// 【第五十三轮】源的显示名：服务端中文名 > 内置中文名 > source > key。
+/// [names] 是 AppState 里从服务端拉到的 key→name 映射。
+String sourceDisplayName(String key, String source, Map<String, String> names) {
+  for (final String k in <String>[key, source]) {
+    if (k.isEmpty) continue;
+    final String n = (names[k] ?? '').trim();
+    if (n.isNotEmpty) return n;
+    final String zh = kSourceChineseNames[k];
+    if (zh != null) return zh;
+    // key 可能是带后缀的变体（yzzy_1080 等）：长度足够才做包含匹配，
+    // 避免单字母 key 被任意源名吞掉。
+    final String low = k.toLowerCase();
+    if (low.length >= 3) {
+      for (final MapEntry<String, String> e in kSourceChineseNames.entries) {
+        if (low.contains(e.key) || e.key.contains(low)) return e.value;
+      }
+    }
+  }
+  return source.isNotEmpty ? source : key;
+}
+
 class VideoItem {
   final String key;
   final String source;

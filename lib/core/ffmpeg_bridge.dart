@@ -94,11 +94,12 @@ class FFmpegBridge {
   static Future<String?> convertTsToMp4(
     String input, {
     String? concatList,
-    // 【第五十轮】主清单：播放页 prepare() 同款绝对化清单，分片是远程
-    // 绝对 URL，交给 ffmpeg HLS demuxer 联网拉取。与 ExoPlayer 拿到的
-    // 清单逐字节相同，是「在线能去广告、下载不能」最后一个分叉点的解药。
-    String? localPlaylist,
-    // 第二层：同一份清单的本地化版本（指向已下载的 .seg）
+    // 【第五十三轮】转译主路径：同一份 cleanText 的本地化版本
+    // （分片 / KEY / MAP URI 全部指向已下载的 .seg）。
+    // r50 曾把「播放页同款远程清单」设为主路径让 ffmpeg 联网拉分片，
+    // 结果转译时把全部分片又下一遍（用户反馈「转译的时候又下一遍」）。
+    // 本地化清单的分片集合与 cleanText 完全一致（r49 起有可证明校验），
+    // HLS demuxer 语义也一致，只是 URI 换成文件路径 —— 零联网、零重下。
     String? offlinePlaylist,
     required String title,
     // 【第三十一轮】由过滤后的 m3u8 清单 #EXTINF 累加而来，精确且立即可用。
@@ -117,7 +118,6 @@ class FFmpegBridge {
     final dir = await downloadDir();
     final out = '$dir/${safeName(title)}.mp4';
     final bool useConcat = concatList != null && File(concatList).existsSync();
-    final bool useMain = localPlaylist != null && File(localPlaylist).existsSync();
     final bool useOffline =
         offlinePlaylist != null && File(offlinePlaylist).existsSync();
 
@@ -137,27 +137,9 @@ class FFmpegBridge {
       } catch (_) {}
     }
 
-    // ---- 主路径：与在线播放逐字节相同的清单，ffmpeg 联网拉分片 ----
-    // 放开 http/https/tcp/tls 协议；-allowed_extensions ALL 兼顾降级层。
-    if (useMain) {
-      final String hlsCmd = '-y -progress pipe:1 -allowed_extensions ALL '
-          '-protocol_whitelist file,crypto,data,http,https,tcp,tls '
-          '-f hls -i "$localPlaylist" '
-          '-c copy -bsf:a aac_adtstoasc -movflags +faststart "$out"';
-      final _ConvertOutcome r =
-          await _runConvert(hlsCmd, out, knownDurationMs, onProgress);
-      if (durationSane(r)) {
-        await _removeTs(input);
-        onProgress(100, '转译完成');
-        return out;
-      }
-      await dropHalf();
-      onProgress(0, r.ok && !durationSane(r)
-          ? '成片时长异常（疑似含广告），改用本地分片…'
-          : '在线清单不兼容，改用本地分片…');
-    }
-
-    // ---- 第二层：同一份 cleanText 的本地化清单（全本地文件）----
+    // ---- 主路径：同一份 cleanText 的本地化清单（全本地文件）----
+    // 【第五十三轮】不再联网：ffmpeg 只读已经下载好的 .seg，
+    // 转译阶段不会发出任何分片网络请求。
     if (useOffline) {
       final String hlsCmd = '-y -progress pipe:1 -allowed_extensions ALL '
           '-protocol_whitelist file,crypto,data -f hls -i "$offlinePlaylist" '
@@ -170,7 +152,9 @@ class FFmpegBridge {
         return out;
       }
       await dropHalf();
-      onProgress(0, '本地清单不兼容，改用分片拼接…');
+      onProgress(0, r.ok && !durationSane(r)
+          ? '成片时长异常（疑似含广告），改用分片拼接…'
+          : '本地清单不兼容，改用分片拼接…');
     }
 
     // ---- 第三层：concat demuxer，只写 transcript 里的正片 ----

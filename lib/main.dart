@@ -178,10 +178,14 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
       await api.refreshSession();
     } catch (_) {}
     String serverAnn = '';
+    final Map<String, String> names = <String, String>{};
     try {
       final cfg = await api.serverConfig();
       serverAnn = cfg.announcement.trim();
       await prefs.setRegisterEnabled(cfg.enableRegister);
+      // 【第五十三轮】先用缓存，详情页第一帧就是中文源名
+      final cachedNames = await prefs.sourceNamesCache;
+      if (cachedNames.isNotEmpty && mounted) st.setSourceNames(cachedNames);
       await prefs.setRegisterNeedInvite(cfg.requireInvite);
       if (mounted) {
         await st.setSite(cfg.siteName, st.announcement);
@@ -191,7 +195,19 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     try {
       final adm = await api.adminConfig();
       if (adm.role.isNotEmpty && mounted) await st.setRole(adm.role);
+      for (final s in adm.sources) {
+        if (s.key.isNotEmpty && s.name.isNotEmpty) names[s.key] = s.name;
+      }
     } catch (_) {}
+    // 公开的源配置接口（普通用户也可用），优先级最高
+    try {
+      final remote = await api.sourceNames();
+      names.addAll(remote);
+    } catch (_) {}
+    if (names.isNotEmpty) {
+      await prefs.setSourceNamesCache(names);
+      if (mounted) st.setSourceNames(names);
+    }
     // 【第三十八轮】公告完全交给 _bootstrap（加载页期间预取 + 72h
     // 静默判断），这里不再重复拉取、不再重复排队弹窗。
     // 72h 静默期内连公告落盘都不做（角色/注册配置仍照常加载）。
@@ -261,6 +277,14 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
       api.refreshSession().catchError((_) => false);
       api.adminConfig().then((adm) {
         if (adm.role.isNotEmpty && mounted) st.setRole(adm.role);
+        final m = <String, String>{};
+        for (final s in adm.sources) {
+          if (s.key.isNotEmpty && s.name.isNotEmpty) m[s.key] = s.name;
+        }
+        if (m.isNotEmpty && mounted) st.setSourceNames(m);
+      }).catchError((_) {});
+      api.sourceNames().then((m) {
+        if (m.isNotEmpty && mounted) st.setSourceNames(m);
       }).catchError((_) {});
     }
   }
