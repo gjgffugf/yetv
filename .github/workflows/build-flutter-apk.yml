@@ -137,10 +137,14 @@ jobs:
             echo "::error::整页 AnimatedSwitcher 会 push OpacityLayer 破坏玻璃折射"
             MISS=1
           fi
-          # 【第四十八轮 A+B 融合】冻结原始清单 → 先下全部分片 → 本地剥离 → HLS 本地化清单
-          chk lib/core/m3u8_ad_filter.dart "class RawPlaylist" "fetchRawForDownload" "static AdMarkResult markAdSegments" "static String localizePlaylist(" "keepDiscontinuity"
-          chk lib/core/download_service.dart "class FrozenManifest" "class _SegItem" "_downloadAllSegments" "M3u8AdFilter.localizePlaylist(" "_fetchSegBytes" "_extinfTotalMs" "localPlaylistPath"
+          # 【第四十九轮】播放页同款清单 + 下载完成后才剥离 + 可证明校验
+          chk lib/core/m3u8_ad_filter.dart "final String cleanText;" "player-aligned" "markAdSegments(String rawText, String cleanText)" "同一份 raw"
+          chk lib/core/download_service.dart "v49-player-aligned" "cleanText: rp.cleanText" "markAdSegments(rp.text, rp.cleanText)" "下载后剥离校验失败" "降级清单混入广告分片" "_transcriptFiles" "final List<String> transcript =" "'schema': _frozenSchema"
           chk lib/core/ffmpeg_bridge.dart "-allowed_extensions ALL" "-protocol_whitelist file,crypto,data" "_runConvert"
+          if grep -qF "final AdStripResult s = stripAdSegments(rawText);" "${P}lib/core/m3u8_ad_filter.dart"; then
+            echo "::error::markAdSegments 仍自己判定广告（与播放页口径分叉，下载 MP4 会残留广告）"
+            MISS=1
+          fi
           if grep -qF "M3u8AdFilter.fetchCleanForDownload(t.url)" "${P}lib/core/download_service.dart"; then
             echo "::error::下载侧仍在抓「剥离后」清单（会少下正片分片）"
             MISS=1
@@ -182,7 +186,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第四十八轮（A+B 融合：原始冻结清单 / 全分片本地剥离 / HLS 本地化清单 / 断点续传 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第四十九轮（播放页同款清单 / 下载后剥离 / 可证明校验 / 断点续传 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

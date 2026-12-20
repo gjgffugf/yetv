@@ -840,13 +840,17 @@ class DownloadService extends ChangeNotifier {
   /// 一次任务只抓一次「原始」清单、只在本地标记一次广告，并把三者
   /// 冻结到磁盘。断点续传复用它：很多源每次请求 m3u8 会返回滑动窗口 /
   /// 不同 CDN 节点，重新抓会与已缓存的分片对不上。
-  /// 【第四十八轮】兼容旧版冻结格式（只有 text/segments）：这种任务直接
-  /// 作废重抓，避免把「剥离后清单」当成原始清单导致正片缺失。
+  /// 【第四十九轮】schema 校验：r48 冻结的 cleanText 由下载侧自己判定
+  /// （口径与播放页分叉），必须作废重抓，否则升级后旧的续传任务里
+  /// 广告还在。第四十七轮那种只有 text/segments 的格式同样作废。
+  static const String _frozenSchema = 'v49-player-aligned';
+
   Future<FrozenManifest?> _readFrozen(DownloadTask t) async {
     try {
       final f = _frozenFile(await _segDirOf(t));
       if (!await f.exists()) return null;
       final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      if ((m['schema'] ?? '') != _frozenSchema) return null;
       final String raw = (m['rawText'] ?? '') as String;
       final String clean = (m['cleanText'] ?? '') as String;
       if (raw.isEmpty || clean.isEmpty) return null;
@@ -881,6 +885,7 @@ class DownloadService extends ChangeNotifier {
     final File f = _frozenFile(segDir);
     final File tmp = File('${f.path}.tmp');
     await tmp.writeAsString(jsonEncode(<String, dynamic>{
+      'schema': _frozenSchema,
       'rawText': cp.rawText,
       'cleanText': cp.cleanText,
       'baseUrl': cp.baseUrl,
@@ -1293,8 +1298,8 @@ class DownloadService extends ChangeNotifier {
   /// 滑动窗口 / 时效签名 / BYTERANGE / MAP 等语义丢失，正是
   /// 「播放时没事、一下载就少画面」的根因。
   Future<void> _downloadM3u8(DownloadTask t, CancelToken token) async {
-    // 【第四十八轮 A+B】冻结「原始」清单 + 本地剥离标记，先下**全部**
-    // 分片，再在本地生成 HLS 本地化清单交给 ffmpeg。
+    // 【第四十九轮】冻结「原始清单 + 播放页同款干净清单」，先下**全部**
+    // 分片；剥离只在下载完成后、生成转译清单时应用。
     t.message = '正在准备清单…';
     _notify();
     FrozenManifest? cp = await _readFrozen(t);
@@ -1304,10 +1309,11 @@ class DownloadService extends ChangeNotifier {
       final Directory segDir = await _segDirOf(t);
       if (await segDir.exists()) await segDir.delete(recursive: true);
       final RawPlaylist rp = await M3u8AdFilter.fetchRawForDownload(t.url);
-      final AdMarkResult mark = M3u8AdFilter.markAdSegments(rp.text);
+      final AdMarkResult mark =
+          M3u8AdFilter.markAdSegments(rp.text, rp.cleanText);
       cp = FrozenManifest(
         rawText: rp.text,
-        cleanText: mark.cleanText,
+        cleanText: rp.cleanText,
         baseUrl: rp.baseUrl,
         adUrls: mark.adUrls,
         removed: mark.removed,
@@ -1494,11 +1500,29 @@ class DownloadService extends ChangeNotifier {
       }
     }
 
-    // ---- 数据全在本地之后才剥离：生成本地化 HLS 清单 ----
-    // cleanText 已剔除广告行并保留 DISCONTINUITY；localizePlaylist 会
-    // 校验每一片都有本地文件，缺一即报错，绝不静默少一段。
+    // ---- 下载完成，此刻才应用剥离：生成本地化 HLS 清单 ----
+    // cleanText 是播放页同款干净清单（与在线播放逐字节同源），
+    // localizePlaylist 会校验每一片都有本地文件，缺一即报错。
     final String localText = M3u8AdFilter.localizePlaylist(
         cp.cleanText, segFiles, uriFiles);
+
+    // 【第四十九轮】可证明的剥离校验：转译清单里的分片必须且只能是
+    // cleanText 的分片，其余已下载文件一律视为广告片不得进入转译。
+    // 按「URL + 本片 BYTERANGE」的 spec 口径算，否则同 URL 多 range
+    // 的源会把 cleanFiles 算空，误报并阻止转译（r49 首版踩过）。
+    // 这样「下全部分片」与「转译只吃正片」被硬绑定，
+    // ffmpeg 无论走主路径还是 concat 降级，都不可能把广告写进 MP4。
+    final List<String> transcript = _transcriptFiles(cp.cleanText, segFiles);
+    final Set<String> writtenFiles = CleanPlaylist.segmentsOf(localText).toSet();
+    final Set<String> cleanFiles = transcript.toSet();
+    final Set<String> adFiles =
+        items.map((_SegItem e) => e.file).toSet().difference(cleanFiles);
+    if (writtenFiles.length != cleanFiles.length ||
+        writtenFiles.difference(cleanFiles).isNotEmpty ||
+        writtenFiles.intersection(adFiles).isNotEmpty) {
+      throw StateError('下载后剥离校验失败（转译清单含广告或缺正片，已阻止转译）');
+    }
+
     final File local = File('${segDir.path}/local.m3u8');
     await local.writeAsString(localText, flush: true);
     t.localPlaylistPath = local.path;
@@ -1507,28 +1531,14 @@ class DownloadService extends ChangeNotifier {
     final int cleanMs = _extinfTotalMs(cp.cleanText);
     if (cleanMs > 0) t.durationMs = cleanMs;
 
-    // 降级 concat demuxer 清单：同一批 .seg，只写正片（绝对路径）。
-    // 必须按「URL + 本片 BYTERANGE」算 spec，否则同 URL 多 range 的源
-    // 查不到本地文件，会在下载完成后误报失败。
+    // 降级 concat demuxer 清单：与本地化清单**同一份 transcript 真源**，
+    // 不再自己重新解析 cleanText（BYTERANGE 口径曾两次分叉）。
     final StringBuffer list = StringBuffer();
-    String concatRange = '';
-    for (final String l in const LineSplitter().convert(cp.cleanText)) {
-      final String t = l.trim();
-      if (t.isEmpty) continue;
-      if (t.startsWith('#EXTINF:')) {
-        concatRange = '';
-        continue;
+    for (final String p in transcript) {
+      if (adFiles.contains(p)) {
+        throw StateError('降级清单混入广告分片：$p（已阻止转译）');
       }
-      if (t.startsWith('#EXT-X-BYTERANGE')) {
-        concatRange = t;
-        continue;
-      }
-      if (t.startsWith('#')) continue;
-      final String spec = concatRange.isEmpty ? t : '$t|$concatRange';
-      final String? p = segFiles[spec];
-      if (p == null) throw StateError('降级清单缺少分片：$spec');
       list.writeln("file '$p'");
-      concatRange = '';
     }
     final File concat = File('${segDir.path}/concat.txt');
     await concat.writeAsString(list.toString(), flush: true);
@@ -1537,6 +1547,34 @@ class DownloadService extends ChangeNotifier {
     t.filePath = local.path;
     t.totalBytes = writtenBefore;
     // 分片目录要留到转译完成，本地化清单与 concat 都指着它
+  }
+
+  /// 【第四十九轮】按「URL + 本片 BYTERANGE」的 spec 口径，把干净清单
+  /// 映射成**有序**的本地分片文件列表。本地化清单校验、降级 concat
+  /// 清单、广告文件集合三者共用这一份真源，杜绝解析分叉。
+  static List<String> _transcriptFiles(
+      String cleanText, Map<String, String> segFiles) {
+    final List<String> out = <String>[];
+    String range = '';
+    for (final String l in const LineSplitter().convert(cleanText)) {
+      final String t = l.trim();
+      if (t.isEmpty) continue;
+      if (t.startsWith('#EXTINF:')) {
+        range = '';
+        continue;
+      }
+      if (t.startsWith('#EXT-X-BYTERANGE')) {
+        range = t;
+        continue;
+      }
+      if (t.startsWith('#')) continue;
+      final String spec = range.isEmpty ? t : '$t|$range';
+      final String? p = segFiles[spec];
+      if (p == null) throw StateError('干净清单缺少本地文件：$spec');
+      out.add(p);
+      range = '';
+    }
+    return out;
   }
 
   /// 累加清单里 #EXTINF 的时长（毫秒），用于 ffmpeg 转译进度分母。

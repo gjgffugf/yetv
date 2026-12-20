@@ -81,12 +81,20 @@ class AdStripResult {
       {required this.text, this.removed = 0, this.reason = ''});
 }
 
-/// 【第四十八轮】下载侧冻结的「原始」清单：已绝对化，但**未剥离广告**。
-/// A+B 融合后先下全部分片，剥离只发生在本地，因此下载队列不再由剥离结果决定。
+/// 【第四十九轮】下载侧冻结的清单对：
+///  * [text] 原始清单（已绝对化、**未剥离**）→ 决定「下哪些分片」
+///  * [cleanText] 播放页同款干净清单（同一份 raw、同一 strip→filter→
+///    absolutize 顺序）→ 决定「转译哪些分片」，即下载完成后才应用的剥离
+/// 两者来自**同一次 _fetch**，避免滑动窗口源两次抓包不一致。
 class RawPlaylist {
   final String text;
+  final String cleanText;
   final String baseUrl;
-  const RawPlaylist({required this.text, required this.baseUrl});
+  const RawPlaylist({
+    required this.text,
+    required this.cleanText,
+    required this.baseUrl,
+  });
 }
 
 /// 本地剥离的**标记**结果：广告分片 URL 集合 + 已剥离的干净清单文本。
@@ -604,44 +612,58 @@ class M3u8AdFilter {
     return f;
   }
 
-  /// 【第四十八轮 A+B】下载侧抓「原始」清单。
-  /// 与播放页共用同一个 [_fetch]（同请求头、同自签证书策略）、同一
-  /// [_absolutize] 规则，master 也展开第一份子清单；唯一区别是**不做
-  /// 任何剥离/关键字过滤**，保证全部分片都进入下载队列。
+  /// 【第四十九轮】下载侧一次抓包产出两份清单：
+  ///  * [RawPlaylist.text] 原始清单（绝对化、未剥离）→ 下全部分片
+  ///  * [RawPlaylist.cleanText] **播放页同款**干净清单 → 下载完成后转译用
+  ///
+  /// 与播放页 [_cleanOne] 完全相同的顺序：`stripAdSegments(原始 raw)` →
+  /// `filter` → `_absolutize`，且**同一份 raw**（不是绝对化后的文本）。
+  /// 这是「在线播放没广告、下载 MP4 却有广告」的关键：第四十八轮下载侧
+  /// 拿绝对化文本另跑一套 markAdSegments，口径与播放页分叉；现在逐字节
+  /// 对齐，播放页会剥掉的分片，下载侧一定也不会写进转译清单。
+  /// keepDiscontinuity:true 只保留段边界标记给 HLS demuxer，分片集合与
+  /// 播放页完全一致。
   static Future<RawPlaylist> fetchRawForDownload(String originalUrl) async {
-    final String first = await _fetch(originalUrl);
-    String text = _absolutize(first, Uri.parse(originalUrl));
-    String base = originalUrl;
-    if (text.contains('#EXT-X-STREAM-INF')) {
-      final List<String> ls = text.split('\n');
+    Future<RawPlaylist> one(String url) async {
+      final String raw = await _fetch(url);
+      final Uri base = Uri.parse(url);
+      final AdStripResult stripped = stripAdSegments(raw);
+      return RawPlaylist(
+        text: _absolutize(raw, base),
+        cleanText: _absolutize(
+            filter(stripped.text,
+                dropAdSegments: false, keepDiscontinuity: true),
+            base),
+        baseUrl: url,
+      );
+    }
+
+    RawPlaylist rp = await one(originalUrl);
+    if (rp.text.contains('#EXT-X-STREAM-INF')) {
+      final List<String> ls = rp.text.split('\n');
       for (int i = 0; i < ls.length; i++) {
         if (ls[i].trim().startsWith('#EXT-X-STREAM-INF') && i + 1 < ls.length) {
-          final String subUrl = ls[i + 1].trim();
-          text = _absolutize(await _fetch(subUrl), Uri.parse(subUrl));
-          base = subUrl;
+          // 与 prepare()/_cleanOne 同样展开第一份子清单
+          rp = await one(ls[i + 1].trim());
           break;
         }
       }
     }
-    return RawPlaylist(text: text, baseUrl: base);
+    return rp;
   }
 
-  /// 【第四十八轮 A+B】本地剥离：只生成「标记」，不删任何待下载分片。
-  /// 结构化剥离（CUE / 异域段，含 30% 安全帽）与网页端关键字规则都在
-  /// 数据全在本地之后才参与裁决；改规则只需重算本地化清单再转译，
-  /// 一片都不用重下。
-  static AdMarkResult markAdSegments(String rawText) {
-    final AdStripResult s = stripAdSegments(rawText);
-    // keepDiscontinuity：本地化清单交给 HLS demuxer，段边界要保留
-    final String clean =
-        filter(s.text, dropAdSegments: false, keepDiscontinuity: true);
-    final Set<String> kept = CleanPlaylist.segmentsOf(clean).toSet();
+  /// 【第四十九轮】下载完成后的本地剥离裁决：只用两份冻结清单做差集，
+  /// **不再自己跑一遍 stripAdSegments**（避免与播放页口径分叉）。
+  /// 返回的 adUrls 仅用于展示/诊断，不影响下载队列；真正决定成片内容
+  /// 的是 [cleanText] 被写进本地化清单 / concat 清单的那一步。
+  static AdMarkResult markAdSegments(String rawText, String cleanText) {
+    final Set<String> kept = CleanPlaylist.segmentsOf(cleanText).toSet();
     final List<String> ads = <String>[];
     for (final String u in CleanPlaylist.segmentsOf(rawText)) {
       if (!kept.contains(u)) ads.add(u);
     }
     return AdMarkResult(
-        cleanText: clean, adUrls: ads, removed: ads.length, reason: s.reason);
+        cleanText: cleanText, adUrls: ads, removed: ads.length, reason: 'player-aligned');
   }
 
   /// 【第四十八轮 A+B】把已剥离的清单**本地化**：
