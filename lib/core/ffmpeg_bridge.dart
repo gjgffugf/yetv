@@ -88,12 +88,18 @@ class FFmpegBridge {
   /// [concatList] 存在时优先用 concat demuxer 逐个读分片（时间戳正确累加，
   /// 不会片尾跳回片头）；否则退回单个合并 .ts 并强制重新生成 PTS。
   /// [onProgress] 回调 0~100（或 -1 表示失败）；返回生成的 mp4 路径。
+  /// 一次转译的结果：是否成功 + ffmpeg 报告的输出时长（毫秒）。
+  /// 输出时长用于与「剥离后清单 #EXTINF 累加值」比对，能直接证伪
+  /// 「成片里混进了清单外的分片（广告）」。
   static Future<String?> convertTsToMp4(
     String input, {
     String? concatList,
-    // 【第四十八轮 A+B】本地化 HLS 清单：分片/KEY/MAP 全是本地文件，
-    // 交给 ffmpeg 的 HLS demuxer 读取，与在线播放器同语义。
+    // 【第五十轮】主清单：播放页 prepare() 同款绝对化清单，分片是远程
+    // 绝对 URL，交给 ffmpeg HLS demuxer 联网拉取。与 ExoPlayer 拿到的
+    // 清单逐字节相同，是「在线能去广告、下载不能」最后一个分叉点的解药。
     String? localPlaylist,
+    // 第二层：同一份清单的本地化版本（指向已下载的 .seg）
+    String? offlinePlaylist,
     required String title,
     // 【第三十一轮】由过滤后的 m3u8 清单 #EXTINF 累加而来，精确且立即可用。
     // 旧版只能等 ffmpeg 打印 `Duration:` 才知道分母，而 `-c copy` 常在一行
@@ -111,38 +117,78 @@ class FFmpegBridge {
     final dir = await downloadDir();
     final out = '$dir/${safeName(title)}.mp4';
     final bool useConcat = concatList != null && File(concatList).existsSync();
-    final bool useLocal = localPlaylist != null && File(localPlaylist).existsSync();
+    final bool useMain = localPlaylist != null && File(localPlaylist).existsSync();
+    final bool useOffline =
+        offlinePlaylist != null && File(offlinePlaylist).existsSync();
 
-    // 主路径：HLS demuxer 读本地化清单。-allowed_extensions ALL 允许
-    // 本地 .seg/.bin 扩展名；-protocol_whitelist 允许 file + AES crypto。
-    // 失败自动降级 concat demuxer（同一批 .seg，不算新口径），再不行
-    // 才退回单个合并 .ts。
-    if (useLocal) {
-      final String hlsCmd = '-y -progress pipe:1 -allowed_extensions ALL '
-          '-protocol_whitelist file,crypto,data -f hls -i "$localPlaylist" '
-          '-c copy -bsf:a aac_adtstoasc -movflags +faststart "$out"';
-      if (await _runConvert(hlsCmd, out, knownDurationMs, onProgress)) {
-        await _removeTs(input);
-        onProgress(100, '转译完成');
-        return out;
-      }
+    /// 成片时长不得超过「剥离后清单累加时长」的 115%。
+    /// 超了就说明 ffmpeg 实际写进去的分片比干净清单多 —— 广告还在，
+    /// 直接判失败并降级，绝不把这个 MP4 交给用户。
+    bool durationSane(_ConvertOutcome r) {
+      if (!r.ok) return false;
+      if (knownDurationMs <= 0 || r.producedMs <= 0) return true;
+      return r.producedMs <= knownDurationMs * 1.15;
+    }
+
+    Future<void> dropHalf() async {
       try {
         final File half = File(out);
         if (await half.exists()) await half.delete();
       } catch (_) {}
+    }
+
+    // ---- 主路径：与在线播放逐字节相同的清单，ffmpeg 联网拉分片 ----
+    // 放开 http/https/tcp/tls 协议；-allowed_extensions ALL 兼顾降级层。
+    if (useMain) {
+      final String hlsCmd = '-y -progress pipe:1 -allowed_extensions ALL '
+          '-protocol_whitelist file,crypto,data,http,https,tcp,tls '
+          '-f hls -i "$localPlaylist" '
+          '-c copy -bsf:a aac_adtstoasc -movflags +faststart "$out"';
+      final _ConvertOutcome r =
+          await _runConvert(hlsCmd, out, knownDurationMs, onProgress);
+      if (durationSane(r)) {
+        await _removeTs(input);
+        onProgress(100, '转译完成');
+        return out;
+      }
+      await dropHalf();
+      onProgress(0, r.ok && !durationSane(r)
+          ? '成片时长异常（疑似含广告），改用本地分片…'
+          : '在线清单不兼容，改用本地分片…');
+    }
+
+    // ---- 第二层：同一份 cleanText 的本地化清单（全本地文件）----
+    if (useOffline) {
+      final String hlsCmd = '-y -progress pipe:1 -allowed_extensions ALL '
+          '-protocol_whitelist file,crypto,data -f hls -i "$offlinePlaylist" '
+          '-c copy -bsf:a aac_adtstoasc -movflags +faststart "$out"';
+      final _ConvertOutcome r =
+          await _runConvert(hlsCmd, out, knownDurationMs, onProgress);
+      if (durationSane(r)) {
+        await _removeTs(input);
+        onProgress(100, '转译完成');
+        return out;
+      }
+      await dropHalf();
       onProgress(0, '本地清单不兼容，改用分片拼接…');
     }
 
-    // -c copy 不重编码，编码/分辨率/帧率/音轨全部原样保留。
-    // concat demuxer 是修复「片尾出现片头画面」的关键：每个 TS 分片自己的
-    // PCR/PTS 都从 0 开始，按字节拼接后 ffmpeg -c copy 会按回绕时间戳排序。
+    // ---- 第三层：concat demuxer，只写 transcript 里的正片 ----
+    // -c copy 不重编码；每个 TS 分片自带从 0 开始的 PCR/PTS，
+    // concat demuxer 按 duration 累加时间戳，不会片尾跳回片头。
     final String cmd = useConcat
         ? '-y -progress pipe:1 -f concat -safe 0 -i "$concatList" -c copy '
             '-bsf:a aac_adtstoasc -movflags +faststart "$out"'
         : '-y -progress pipe:1 -fflags +genpts -avoid_negative_ts make_zero '
             '-i "$input" -c copy -bsf:a aac_adtstoasc '
             '-movflags +faststart "$out"';
-    if (!await _runConvert(cmd, out, knownDurationMs, onProgress)) return null;
+    final _ConvertOutcome r =
+        await _runConvert(cmd, out, knownDurationMs, onProgress);
+    if (!durationSane(r)) {
+      await dropHalf();
+      onProgress(-1, '成片时长超出干净清单（疑似含广告），已阻止生成');
+      return null;
+    }
     await _removeTs(input);
     onProgress(100, '转译完成');
     return out;
@@ -155,17 +201,29 @@ class FFmpegBridge {
     } catch (_) {}
   }
 
-  /// 执行一次 ffmpeg 命令，返回是否生成了有效 mp4。
+  /// 执行一次 ffmpeg 命令。
   /// `-progress pipe:1` 输出 `out_time_ms=`，配合已知分母直接算真实 %；
   /// 不关 -nostats：stderr 的 `time=` 仍是 log 回调的兜底来源。
-  static Future<bool> _runConvert(
+  ///
+  /// 【第五十轮】两处硬防御：
+  ///  1) 命令开始前删掉同名旧 MP4，并用 mtime 校验输出确属本次生成，
+  ///     杜绝「上一次含广告的文件」冒充本次成功（改了很多轮却毫无
+  ///     变化的经典原因）。
+  ///  2) 记录 ffmpeg 报告的产出时长，供上层与干净清单时长比对。
+  static Future<_ConvertOutcome> _runConvert(
     String cmd,
     String out,
     int knownDurationMs,
     void Function(int percent, String message) onProgress,
   ) async {
+    final int startedAt = DateTime.now().millisecondsSinceEpoch - 1500;
+    try {
+      final File old = File(out);
+      if (await old.exists()) await old.delete();
+    } catch (_) {}
     int totalMs = knownDurationMs > 0 ? knownDurationMs : 0;
     int last = 0;
+    int producedMs = 0;
     onProgress(0, totalMs > 0 ? '正在转译… 0%' : '正在转译…');
 
     // 用 completion 回调拿返回码，不依赖 executeAsync 的返回类型
@@ -196,6 +254,7 @@ class FFmpegBridge {
         // 这里直接从日志的 `time=` 兜底算实时百分比，保证进度条真的会动。
         if (totalMs > 0) {
           final t = _parseProgressMs(msg);
+          if (t > producedMs) producedMs = t;
           if (t > 0) {
             final p = (t * 100 ~/ totalMs).clamp(0, 99);
             if (p > last) {
@@ -214,6 +273,7 @@ class FFmpegBridge {
           return;
         }
         if (t <= 0) return;
+        if (t > producedMs) producedMs = t;
         final p = (t * 100 ~/ totalMs).clamp(0, 99);
         if (p > last) {
           last = p;
@@ -228,13 +288,29 @@ class FFmpegBridge {
     );
     if (code != 0) {
       onProgress(-1, '转译失败（FFmpeg 返回 $code）');
-      return false;
+      return const _ConvertOutcome(false, 0);
     }
     final mp4 = File(out);
     if (!await mp4.exists() || await mp4.length() == 0) {
       onProgress(-1, '转译未生成有效文件（检查 Download 写入权限）');
-      return false;
+      return const _ConvertOutcome(false, 0);
     }
-    return true;
+    // 输出必须是本次命令新写的，旧文件一律不算成功
+    try {
+      final int mtime = (await mp4.lastModified()).millisecondsSinceEpoch;
+      if (mtime < startedAt) {
+        onProgress(-1, '输出文件不是本次生成的（已丢弃旧文件）');
+        await mp4.delete();
+        return const _ConvertOutcome(false, 0);
+      }
+    } catch (_) {}
+    return _ConvertOutcome(true, producedMs);
   }
+}
+
+/// 一次转译的结果：是否成功 + ffmpeg 报告的产出时长（毫秒）。
+class _ConvertOutcome {
+  final bool ok;
+  final int producedMs;
+  const _ConvertOutcome(this.ok, this.producedMs);
 }

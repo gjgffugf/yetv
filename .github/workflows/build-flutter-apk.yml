@@ -141,6 +141,17 @@ jobs:
           chk lib/core/m3u8_ad_filter.dart "final String cleanText;" "player-aligned" "markAdSegments(String rawText, String cleanText)" "同一份 raw"
           chk lib/core/download_service.dart "v49-player-aligned" "cleanText: rp.cleanText" "markAdSegments(rp.text, rp.cleanText)" "下载后剥离校验失败" "降级清单混入广告分片" "_transcriptFiles" "final List<String> transcript =" "'schema': _frozenSchema"
           chk lib/core/ffmpeg_bridge.dart "-allowed_extensions ALL" "-protocol_whitelist file,crypto,data" "_runConvert"
+          # 【第五十轮】主清单=播放页同款 / 三层转译 / 成片时长证伪
+          chk lib/core/ffmpeg_bridge.dart "class _ConvertOutcome" "durationSane(" "file,crypto,data,http,https,tcp,tls" "成片时长异常" "输出文件不是本次生成的"
+          chk lib/core/download_service.dart "offlinePlaylistPath" "local_offline.m3u8" "final String mainText = cp.cleanText;"
+          chk lib/core/m3u8_ad_filter.dart "out.add('#EXT-X-DISCONTINUITY');" "网页端闪一下" "先绝对化、再判定" "final String abs = _absolutize(raw, Uri.parse(url));"
+          # 主路径必须是「联网读播放页同款清单」；第二层本地化降级允许保留窄白名单
+          if grep -qF '\-f hls -i "$localPlaylist"' "${P}lib/core/ffmpeg_bridge.dart"; then
+            if ! grep -qF "file,crypto,data,http,https,tcp,tls" "${P}lib/core/ffmpeg_bridge.dart"; then
+              echo "::error::主清单仍用本地窄白名单（与播放页分叉）"
+              MISS=1
+            fi
+          fi
           if grep -qF "final AdStripResult s = stripAdSegments(rawText);" "${P}lib/core/m3u8_ad_filter.dart"; then
             echo "::error::markAdSegments 仍自己判定广告（与播放页口径分叉，下载 MP4 会残留广告）"
             MISS=1
@@ -186,7 +197,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第四十九轮（播放页同款清单 / 下载后剥离 / 可证明校验 / 断点续传 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第五十轮（播放页同款主清单 / 三层转译 / 成片时长证伪 / 断点续传 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

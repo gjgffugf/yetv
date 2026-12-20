@@ -137,9 +137,11 @@ class DownloadTask {
   String outputPath;
   /// ffmpeg concat demuxer 清单（m3u8 分片），转译完成后随分片目录一起删除
   String concatPath;
-  /// 【第四十八轮】HLS 本地化清单：分片/KEY/MAP 全指向本地文件，
-  /// 交给 ffmpeg HLS demuxer 转译（与在线播放器同语义），concat.txt 只作降级。
+  /// 【第五十轮】转译主清单：播放页 prepare() 同款绝对化清单，
+  /// ffmpeg 联网拉分片，与 ExoPlayer 拿到的清单逐字节相同。
   String localPlaylistPath;
+  /// 第二层降级：同一份 cleanText 的本地化版本（指向已下载的 .seg）。
+  String offlinePlaylistPath;
   /// 【第三十一轮】过滤广告后清单的 #EXTINF 累加时长（毫秒）。
   /// 交给 ffmpeg 作为转译进度分母，不再等日志里的 Duration: 行。
   int durationMs;
@@ -178,6 +180,7 @@ class DownloadTask {
     this.outputPath = '',
     this.concatPath = '',
     this.localPlaylistPath = '',
+    this.offlinePlaylistPath = '',
     this.durationMs = 0,
     this.isBundle = false,
     List<BundleChild>? bundleChildren,
@@ -219,6 +222,7 @@ class DownloadTask {
         'outputPath': outputPath,
         'concatPath': concatPath,
         'localPlaylistPath': localPlaylistPath,
+        'offlinePlaylistPath': offlinePlaylistPath,
         'durationMs': durationMs,
         'isBundle': isBundle,
         'bundleChildren': bundleChildren.map((e) => e.toJson()).toList(),
@@ -254,6 +258,7 @@ class DownloadTask {
         outputPath: m['outputPath'] ?? '',
         concatPath: m['concatPath'] ?? '',
         localPlaylistPath: m['localPlaylistPath'] ?? '',
+        offlinePlaylistPath: m['offlinePlaylistPath'] ?? '',
         durationMs: m['durationMs'] ?? 0,
         isBundle: m['isBundle'] ?? false,
         bundleChildren: (m['bundleChildren'] as List<dynamic>? ?? [])
@@ -1074,6 +1079,9 @@ class DownloadService extends ChangeNotifier {
         t.filePath,
         localPlaylist:
             t.localPlaylistPath.isEmpty ? null : t.localPlaylistPath,
+        offlinePlaylist: t.offlinePlaylistPath.isEmpty
+            ? null
+            : t.offlinePlaylistPath,
         concatList: t.concatPath.isEmpty ? null : t.concatPath,
         title: '${t.title}_${t.episodeIndex + 1}',
         knownDurationMs: t.durationMs,
@@ -1095,6 +1103,7 @@ class DownloadService extends ChangeNotifier {
         }
         t.concatPath = '';
         t.localPlaylistPath = '';
+        t.offlinePlaylistPath = '';
         t.outputPath = out;
         t.filePath = out;
         t.convertPercent = 100;
@@ -1500,9 +1509,14 @@ class DownloadService extends ChangeNotifier {
       }
     }
 
-    // ---- 下载完成，此刻才应用剥离：生成本地化 HLS 清单 ----
-    // cleanText 是播放页同款干净清单（与在线播放逐字节同源），
-    // localizePlaylist 会校验每一片都有本地文件，缺一即报错。
+    // ---- 下载完成，此刻才应用剥离 ----
+    // 【第五十轮】主转译清单**就是 cp.cleanText 本身**：播放页
+    // prepare() 交给 ExoPlayer 的那份本地 m3u8 内容与之逐字节相同
+    // （同一 strip→filter→absolutize）。r49 之前多了一层自己写的
+    // localizePlaylist 重解析，它是「在线能去、下载不能去」仅剩的
+    // 分叉点，现在整层从主路径拿掉。
+    // ffmpeg 联网拉这份清单里的分片；失败才逐级降级到本地文件。
+    final String mainText = cp.cleanText;
     final String localText = M3u8AdFilter.localizePlaylist(
         cp.cleanText, segFiles, uriFiles);
 
@@ -1524,8 +1538,13 @@ class DownloadService extends ChangeNotifier {
     }
 
     final File local = File('${segDir.path}/local.m3u8');
-    await local.writeAsString(localText, flush: true);
+    await local.writeAsString(mainText, flush: true);
     t.localPlaylistPath = local.path;
+
+    // 第二层：同一份 cleanText 的本地化版本（分片/KEY/MAP 指向 .seg）
+    final File offline = File('${segDir.path}/local_offline.m3u8');
+    await offline.writeAsString(localText, flush: true);
+    t.offlinePlaylistPath = offline.path;
 
     // 转译进度分母用**剥离后**清单的 #EXTINF 累加，才是真实成片时长
     final int cleanMs = _extinfTotalMs(cp.cleanText);

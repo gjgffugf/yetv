@@ -200,6 +200,16 @@ class M3u8AdFilter {
           j++;
         }
         if (j >= 0 && j < lines.length && _isAdUrl(lines[j])) {
+          // 【第五十轮】删掉广告分片会在 PTS 上留下一个空洞：正片分片
+          // 内部自带 PCR/PTS，从广告结束处继续，而播放器按清单行序推算
+          // 序号 → 遇到时间戳跳变就重新缓冲。这正是用户反馈的
+          // 「网页端闪一下 / App 在线播放卡一下」。
+          // 在缺口处**显式插入** DISCONTINUITY，让 hls.js / ExoPlayer /
+          // ffmpeg HLS demuxer 都知道这里允许时间戳与编码参数不连续。
+          // 播放页与下载侧共用本函数，两边一起变好，不产生口径分叉。
+          if (out.isEmpty || !_isDisc(out.last)) {
+            out.add('#EXT-X-DISCONTINUITY');
+          }
           if (dropAdSegments) {
             // 下载：整块丢弃（EXTINF + 夹着的标签 + 广告 URL）
             i = j + 1;
@@ -523,12 +533,16 @@ class M3u8AdFilter {
   /// 下载侧不再自己写一套过滤差异，直接拿播放页同一条链路的产出。
   static Future<_CleanOne> _cleanOne(String url) async {
     final String raw = await _fetch(url);
-    // 【第四十二轮】先做「下载前剥离」（CUE / 异域广告段），再跑网页端
-    // 逐行语义（dropAdSegments:false）的关键字规则，最后 URL 绝对化。
-    // 播放页与下载侧走的是同一个函数，剥离结果完全一致。
-    final AdStripResult stripped = stripAdSegments(raw);
-    final String clean = _absolutize(
-        filter(stripped.text, dropAdSegments: false), Uri.parse(url));
+    // 【第五十轮】顺序改为 **先绝对化、再判定**：
+    //  * 网页端关键字 /ad/、/ads/、/adjump 需要完整路径，相对 URL
+    //    （如 ads/pre.ts）在绝对化前永远命不中
+    //  * stripAdSegments 的「异域广告段」要统计 host，相对 URL 的
+    //    host 全为空，等于整条信号失效
+    // 第四十八轮下载侧绝对化后判、播放页绝对化前判，正是两者分叉；
+    // 现在两边统一在绝对化文本上判定，且仍共用同一套规则。
+    final String abs = _absolutize(raw, Uri.parse(url));
+    final AdStripResult stripped = stripAdSegments(abs);
+    final String clean = filter(stripped.text, dropAdSegments: false);
     return _CleanOne(
         raw: raw,
         text: clean,
@@ -616,24 +630,22 @@ class M3u8AdFilter {
   ///  * [RawPlaylist.text] 原始清单（绝对化、未剥离）→ 下全部分片
   ///  * [RawPlaylist.cleanText] **播放页同款**干净清单 → 下载完成后转译用
   ///
-  /// 与播放页 [_cleanOne] 完全相同的顺序：`stripAdSegments(原始 raw)` →
-  /// `filter` → `_absolutize`，且**同一份 raw**（不是绝对化后的文本）。
-  /// 这是「在线播放没广告、下载 MP4 却有广告」的关键：第四十八轮下载侧
-  /// 拿绝对化文本另跑一套 markAdSegments，口径与播放页分叉；现在逐字节
-  /// 对齐，播放页会剥掉的分片，下载侧一定也不会写进转译清单。
+  /// 与播放页 [_cleanOne] **完全相同的顺序**：`_absolutize(原始 raw)` →
+  /// `stripAdSegments` → `filter`，且用的是同一次 _fetch 的同一份 raw。
+  /// 【第五十轮】两边一起改成绝对化后判定：关键字 /ads/ 与 host 统计
+  /// 才真正生效（详见 _cleanOne 注释）。播放页会剥掉的分片，下载侧
+  /// 一定也不会写进转译清单。
   /// keepDiscontinuity:true 只保留段边界标记给 HLS demuxer，分片集合与
   /// 播放页完全一致。
   static Future<RawPlaylist> fetchRawForDownload(String originalUrl) async {
     Future<RawPlaylist> one(String url) async {
       final String raw = await _fetch(url);
-      final Uri base = Uri.parse(url);
-      final AdStripResult stripped = stripAdSegments(raw);
+      final String abs = _absolutize(raw, Uri.parse(url));
+      final AdStripResult stripped = stripAdSegments(abs);
       return RawPlaylist(
-        text: _absolutize(raw, base),
-        cleanText: _absolutize(
-            filter(stripped.text,
-                dropAdSegments: false, keepDiscontinuity: true),
-            base),
+        text: abs,
+        cleanText: filter(stripped.text,
+            dropAdSegments: false, keepDiscontinuity: true),
         baseUrl: url,
       );
     }
@@ -714,6 +726,13 @@ class M3u8AdFilter {
         continue;
       }
       if (t.startsWith('#')) {
+        // 【第五十轮】本地化后分片是本地文件，原始 MEDIA-SEQUENCE /
+        // DISCONTINUITY-SEQUENCE 会让 HLS demuxer 按旧序号推算时间戳；
+        // 去掉后按清单行序累加，与「删广告处补 DISC」的处理一致。
+        if (t.startsWith('#EXT-X-MEDIA-SEQUENCE') ||
+            t.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE')) {
+          continue;
+        }
         out.add(l);
         continue;
       }
