@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../core/api.dart';
 import '../core/prefs.dart';
@@ -172,13 +173,13 @@ class DownloadsPage extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.download_outlined, size: 48, color: c.textSecondary),
+            Icon(Icons.download_outlined, size: 48, color: st.brand),
             const SizedBox(height: 12),
             Text('还没有下载任务',
-                style: TextStyle(color: c.textSecondary, fontSize: 13)),
+                style: TextStyle(color: st.brand, fontSize: 13, fontWeight: FontWeight.w500)),
             const SizedBox(height: 6),
             Text('在播放页点「下载视频」即可添加',
-                style: TextStyle(color: c.textSecondary, fontSize: 11)),
+                style: TextStyle(color: st.brand, fontSize: 11, fontWeight: FontWeight.w500)),
           ],
         ),
       );
@@ -245,7 +246,7 @@ class DownloadsPage extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(t.episodeName,
                           style: TextStyle(
-                              color: c.textSecondary, fontSize: 11)),
+                              color: st.brand, fontSize: 11, fontWeight: FontWeight.w500)),
                       const SizedBox(height: 8),
 
                       // 进度条：下载 / 转译两个阶段都显示实时百分比。
@@ -267,7 +268,7 @@ class DownloadsPage extends StatelessWidget {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                              color: c.textSecondary,
+                                              color: st.brand,
                                               fontSize: 10),
                                         ),
                                       ),
@@ -295,7 +296,7 @@ class DownloadsPage extends StatelessWidget {
                                           '${bc.percent}%',
                                           textAlign: TextAlign.right,
                                           style: TextStyle(
-                                              color: c.textSecondary,
+                                              color: st.brand,
                                               fontSize: 10),
                                         ),
                                       ),
@@ -417,20 +418,20 @@ class DownloadsPage extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  color: c.textSecondary, fontSize: 11),
+                                  color: st.brand, fontSize: 11, fontWeight: FontWeight.w500),
                             ),
                           ),
                           if (t.totalBytes > 0)
                             Text(
                               '${formatBytes(t.downloadedBytes)} / ${formatBytes(t.totalBytes)}',
                               style: TextStyle(
-                                  color: c.textSecondary, fontSize: 10),
+                                  color: st.brand, fontSize: 10, fontWeight: FontWeight.w500),
                             )
                           else if (t.downloadedBytes > 0)
                             Text(
                               '已下载 ${formatBytes(t.downloadedBytes)}',
                               style: TextStyle(
-                                  color: c.textSecondary, fontSize: 10),
+                                  color: st.brand, fontSize: 10, fontWeight: FontWeight.w500),
                             ),
                         ],
                       ),
@@ -440,7 +441,7 @@ class DownloadsPage extends StatelessWidget {
                           child: Text(
                             '分片 ${t.segDone} / ${t.segTotal}',
                             style: TextStyle(
-                                color: c.textSecondary, fontSize: 10),
+                                color: st.brand, fontSize: 10, fontWeight: FontWeight.w500),
                           ),
                         ),
                       // 【第三十八轮】任务添加时间 + 预计剩余时间
@@ -449,21 +450,20 @@ class DownloadsPage extends StatelessWidget {
                         child: Row(
                           children: [
                             Icon(Icons.schedule_outlined,
-                                size: 11, color: c.textSecondary),
+                                size: 11, color: st.brand),
                             const SizedBox(width: 3),
                             Text(_taskTimeText(t),
                                 style: TextStyle(
-                                    color: c.textSecondary, fontSize: 10)),
+                                    color: st.brand, fontSize: 10, fontWeight: FontWeight.w500)),
                             const Spacer(),
                             Icon(Icons.hourglass_bottom_outlined,
-                                size: 11, color: c.textSecondary),
+                                size: 11, color: st.brand),
                             const SizedBox(width: 3),
                             Text(_etaText(t),
                                 style: TextStyle(
-                                    color: _etaActive(t)
-                                        ? st.brand
-                                        : c.textSecondary,
-                                    fontSize: 10)),
+                                    color: st.brand,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500)),
                           ],
                         ),
                       ),
@@ -506,7 +506,7 @@ class DownloadsPage extends StatelessWidget {
                                   const SizedBox(width: 4),
                                   Text('已打包到 Download',
                                       style: TextStyle(
-                                          color: c.textSecondary,
+                                          color: st.brand,
                                           fontSize: 11)),
                                 ],
                               ),
@@ -521,6 +521,11 @@ class DownloadsPage extends StatelessWidget {
                             _miniBtn(Icons.delete_outline, '移除',
                                 () => dl.removeCompleted(t.id)),
                           ],
+                          Builder(builder: (ctx) => _miniBtn(
+                                Icons.link,
+                                '复制链接',
+                                () => _copyUrl(ctx, t),
+                              )),
                           if (t.status == DownloadStatus.converting ||
                               t.status == DownloadStatus.zipping)
                             Padding(
@@ -549,7 +554,9 @@ class DownloadsPage extends StatelessWidget {
     );
   }
 
-  Widget _miniBtn(IconData icon, String label, VoidCallback onTap) => Padding(
+  Widget _miniBtn(IconData icon, String label, VoidCallback onTap) {
+    final Color brand = context.read<AppState>().brand;
+    return Padding(
         padding: const EdgeInsets.only(left: 6),
         child: InkWell(
           onTap: onTap,
@@ -559,15 +566,30 @@ class DownloadsPage extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 14, color: Colors.white70),
+                Icon(icon, size: 14, color: brand),
                 const SizedBox(width: 3),
                 Text(label,
-                    style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                    style: TextStyle(
+                        color: brand, fontSize: 13, fontWeight: FontWeight.w600)),
               ],
             ),
           ),
         ),
       );
+  }
+
+  /// 【第五十二轮】复制该任务的原始播放地址（m3u8 / 直链）。
+  /// 粘到浏览器打开即可看到清单纯文本，用来对准去广告规则。
+  void _copyUrl(BuildContext ctx, DownloadTask t) {
+    if (t.url.isEmpty) {
+      ScaffoldMessenger.of(ctx).showSnackBar(
+          const SnackBar(content: Text('该任务没有原始链接')));
+      return;
+    }
+    Clipboard.setData(ClipboardData(text: t.url));
+    ScaffoldMessenger.of(ctx).showSnackBar(
+        const SnackBar(content: Text('已复制播放链接，粘贴到浏览器打开即可看到清单文本')));
+  }
 }
 
 
