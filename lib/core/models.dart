@@ -35,7 +35,7 @@ String sourceDisplayName(String key, String source, Map<String, String> names) {
     if (k.isEmpty) continue;
     final String n = (names[k] ?? '').trim();
     if (n.isNotEmpty) return n;
-    final String zh = kSourceChineseNames[k];
+    final String? zh = kSourceChineseNames[k];
     if (zh != null) return zh;
     // key 可能是带后缀的变体（yzzy_1080 等）：长度足够才做包含匹配，
     // 避免单字母 key 被任意源名吞掉。
