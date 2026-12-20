@@ -81,12 +81,6 @@ class DownloadsPage extends StatelessWidget {
         t.segTotal <= 0;
   }
 
-  bool _etaActive(DownloadTask t) {
-    return t.status == DownloadStatus.running ||
-        t.status == DownloadStatus.converting ||
-        t.status == DownloadStatus.zipping;
-  }
-
   /// 任务添加时间：今天只显示时刻，跨天显示日期。
   String _taskTimeText(DownloadTask t) {
     final int ts = t.createdAt;
@@ -490,11 +484,11 @@ class DownloadsPage extends StatelessWidget {
                           if (t.status == DownloadStatus.running ||
                               t.status == DownloadStatus.converting ||
                               t.status == DownloadStatus.zipping)
-                            _miniBtn(Icons.pause, '暂停', () => dl.pause(t.id)),
+                            _miniBtn(st.brand, Icons.pause, '暂停', () => dl.pause(t.id)),
                           if (t.status == DownloadStatus.paused ||
                               t.status == DownloadStatus.failed ||
                               t.status == DownloadStatus.queued)
-                            _miniBtn(Icons.play_arrow, '继续', () => dl.resume(t.id)),
+                            _miniBtn(st.brand, Icons.play_arrow, '继续', () => dl.resume(t.id)),
                           if (t.isBundle && t.status == DownloadStatus.completed)
                             Padding(
                               padding: const EdgeInsets.only(left: 6),
@@ -513,15 +507,15 @@ class DownloadsPage extends StatelessWidget {
                             ),
                           if (t.status == DownloadStatus.completed) ...[
                             if (!t.isBundle)
-                              Builder(builder: (ctx) => _miniBtn(
+                              Builder(builder: (ctx) => _miniBtn(st.brand, 
                                     Icons.play_circle_outline,
                                     '离线播放',
                                     () => _playOffline(ctx, t, _playablePath(t)),
                                   )),
-                            _miniBtn(Icons.delete_outline, '移除',
+                            _miniBtn(st.brand, Icons.delete_outline, '移除',
                                 () => dl.removeCompleted(t.id)),
                           ],
-                          Builder(builder: (ctx) => _miniBtn(
+                          Builder(builder: (ctx) => _miniBtn(st.brand, 
                                 Icons.link,
                                 '复制链接',
                                 () => _copyUrl(ctx, t),
@@ -540,7 +534,7 @@ class DownloadsPage extends StatelessWidget {
                                           : Colors.lightBlueAccent,
                                       fontSize: 11)),
                             ),
-                          _miniBtn(Icons.close, '取消', () => dl.cancel(t.id)),
+                          _miniBtn(st.brand, Icons.close, '取消', () => dl.cancel(t.id)),
                         ],
                       ),
                     ],
@@ -554,8 +548,7 @@ class DownloadsPage extends StatelessWidget {
     );
   }
 
-  Widget _miniBtn(IconData icon, String label, VoidCallback onTap) {
-    final Color brand = context.read<AppState>().brand;
+  Widget _miniBtn(Color brand, IconData icon, String label, VoidCallback onTap) {
     return Padding(
         padding: const EdgeInsets.only(left: 6),
         child: InkWell(
