@@ -518,12 +518,19 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _pickEpisode(int i) {
-    if (i >= _episodes.length || i == _index) return;
+    if (i >= _episodes.length || i < 0) return;
+    final url = _episodes[i];
+    // 【第五十二轮】切源后同集按钮点不动的根因：_switchVariant 只换
+    // _episodes / _variant，_index 和 _playUrl 保持不变（切源不打断当前
+    // 播放）。此时网格里是源 B 的集，正在播的却是源 A 的同集；旧版用
+    // `i == _index` 早退，于是「正在播放的那一集」永远无响应，点其他集
+    // 反而正常。改为比较实际播放地址：同一地址才无需重载，不同地址
+    // （换源后同集）正常切到新源并按原集号继续。
+    if (url == _playUrl) return;
     // 【第四十六轮】切集前先把旧集当前位置落盘：旧版直接改 _index 再
     // _start()，下一次 5 秒定时器写的是新集，旧集进度永远停在 5 秒前或 0，
     // 集数按钮上就看不到已观看进度。
     _saveProgress();
-    final url = _episodes[i];
     setState(() {
       _index = i;
       _playUrl = url;
@@ -535,7 +542,9 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _switchVariant(int v) {
-    // 切源不打断当前播放：只换候选集列表，playUrl 不变
+    // 切源不打断当前播放：只换候选集列表，playUrl 不变。
+    // 【第五十二轮】想按新源播放时，点选集网格里任意一集即可；
+    // 同集也可点（_pickEpisode 现在按播放地址判重，不再按集号早退）。
     if (v < 0 || v >= widget.variants.length) return;
     setState(() {
       _variant = v;

@@ -2179,7 +2179,7 @@ def check_ui_and_download_fixes():
     pl46 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
     if pl46:
         for k in ("int _finishedWrittenEpisode = -1;",
-                  "title: widget.title);", "_saveProgress();\n    final url = _episodes[i];",
+                  "title: widget.title);", "final url = _episodes[i];\n    // 【第五十二轮】",
                   "try { _saveProgress(); } catch (_) {}",
                   "final merged = <int, double>{...m};",
                   "unawaited(_loadProgress());"):
@@ -2370,6 +2370,19 @@ def check_ui_and_download_fixes():
                 if k not in w50:
                     add("E", f"{wf50} 源码自证缺第五十轮特征 {k}")
     info.append("第五十轮：播放页同款主清单 / 三层转译 / 成片时长证伪 / 删广告补 DISC 检查完成")
+    # ---- 第五十二轮：切源后同集按钮不再被集号早退吞掉 ----
+    pl52 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    if pl52:
+        for k in ("【第五十二轮】", "if (url == _playUrl) return;",
+                  "_saveProgress();\n    setState(() {\n      _index = i;"):
+            if k not in pl52:
+                add("E", f"player.dart 缺 {k}（切源后同集按钮仍会点不动）")
+        code52 = "\n".join(l for l in pl52.splitlines()
+                            if not l.lstrip().startswith(("//", "///", "*")))
+        if "i >= _episodes.length || i == _index" in code52:
+            add("E", "player.dart 仍按集号早退 _pickEpisode（换源后同集按钮点不动）")
+    info.append("第五十二轮：切源后同集按钮按播放地址判重 / 正常切到新源 检查完成")
+
 
     # ---- 第三十九轮：下载去广告把正片一起删了 ----
     # 静态断言「只删标记行、不按 DISCONTINUITY 丢分片」这一核心不变量。

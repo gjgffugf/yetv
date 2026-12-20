@@ -160,6 +160,12 @@ jobs:
             echo "::error::下载侧仍在抓「剥离后」清单（会少下正片分片）"
             MISS=1
           fi
+          # 【第五十二轮】切源后同集按钮不再被集号早退吞掉
+          chk lib/ui/player.dart "【第五十二轮】" "if (url == _playUrl) return;"
+          if grep -qF "i >= _episodes.length || i == _index" "${P}lib/ui/player.dart"; then
+            echo "::error::_pickEpisode 仍按集号早退（换源后同集按钮点不动）"
+            MISS=1
+          fi
           # 【第四十二轮】下载前剥离广告分片，再开始下载
           chk lib/core/m3u8_ad_filter.dart "static AdStripResult stripAdSegments" "#EXT-X-CUE-OUT" "_registrable(" "static List<String> segmentsOf("
           chk lib/core/download_service.dart "static String _segHash("
@@ -197,7 +203,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第五十轮（播放页同款主清单 / 三层转译 / 成片时长证伪 / 断点续传 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第五十二轮（切源后同集按钮可点 / 重新转译 / 取消按钮可见 / 播放页同款主清单 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4
