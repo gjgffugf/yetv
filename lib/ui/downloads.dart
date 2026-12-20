@@ -61,6 +61,9 @@ class DownloadsPage extends StatelessWidget {
 
   /// 统一取「当前阶段」进度：下载 / 转译 / 压缩各自有独立百分比。
   double _progressOf(DownloadTask t) {
+    // 【第五十一轮】待重新转译时下载阶段的 100% 不是成片进度，
+    // 显示转译阶段起点，避免「100% 但没有 MP4」的误导。
+    if (t.reconvertReady) return 0;
     final int v = t.status == DownloadStatus.converting
         ? t.convertPercent
         : (t.status == DownloadStatus.zipping ? t.zipPercent : t.percent);
@@ -98,6 +101,7 @@ class DownloadsPage extends StatelessWidget {
   /// 预计剩余时间：优先按实时网速 / 剩余字节估算；总大小未知时按
   /// 「已完成比例 vs 已耗时」外推；都没有就给「计算中」。
   String _etaText(DownloadTask t) {
+    if (t.reconvertReady) return '待重新转译';
     if (t.status == DownloadStatus.completed) return '已完成';
     if (t.status == DownloadStatus.paused ||
         t.status == DownloadStatus.failed ||
@@ -230,7 +234,7 @@ class DownloadsPage extends StatelessWidget {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                              _label(t.status),
+                              t.reconvertReady ? '待转译' : _label(t.status),
                               style: TextStyle(
                                   color: _color(t.status, st.brand), fontSize: 10),
                             ),
@@ -477,9 +481,15 @@ class DownloadsPage extends StatelessWidget {
                         ),
                       const SizedBox(height: 6),
 
-                      // 操作按钮
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                      // 操作按钮：【第五十一轮】Row -> Wrap。
+                      // 卡片内容区只有约 250 逻辑像素宽，「离线播放/移除/
+                      // 复制链接/取消」四个按钮必然溢出，超出的部分被父级
+                      // 裁掉且 hitTest 不到 —— 就是「取消按钮看不见、点不了」。
+                      // Wrap 自动换行，每个按钮始终在可视区且可点击。
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 6,
+                        runSpacing: 4,
                         children: [
                           if (t.status == DownloadStatus.running ||
                               t.status == DownloadStatus.converting ||
@@ -489,23 +499,24 @@ class DownloadsPage extends StatelessWidget {
                               t.status == DownloadStatus.failed ||
                               t.status == DownloadStatus.queued)
                             _miniBtn(st.brand, Icons.play_arrow, '继续', () => dl.resume(t.id)),
+                          if (t.reconvertReady)
+                            _miniBtn(st.brand, Icons.refresh, '重新转译',
+                                () => dl.reconvert(t.id)),
                           if (t.isBundle && t.status == DownloadStatus.completed)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 6),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.folder_zip_outlined,
-                                      size: 14, color: Colors.greenAccent),
-                                  const SizedBox(width: 4),
-                                  Text('已打包到 Download',
-                                      style: TextStyle(
-                                          color: st.brand,
-                                          fontSize: 11)),
-                                ],
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.folder_zip_outlined,
+                                    size: 14, color: Colors.greenAccent),
+                                const SizedBox(width: 4),
+                                Text('已打包到 Download',
+                                    style: TextStyle(
+                                        color: st.brand,
+                                        fontSize: 11)),
+                              ],
                             ),
-                          if (t.status == DownloadStatus.completed) ...[
+                          if (t.status == DownloadStatus.completed &&
+                              !t.reconvertReady) ...[
                             if (!t.isBundle)
                               Builder(builder: (ctx) => _miniBtn(st.brand, 
                                     Icons.play_circle_outline,
@@ -522,17 +533,15 @@ class DownloadsPage extends StatelessWidget {
                               )),
                           if (t.status == DownloadStatus.converting ||
                               t.status == DownloadStatus.zipping)
-                            Padding(
-                              padding: const EdgeInsets.only(left: 6),
-                              child: Text(
-                                t.status == DownloadStatus.zipping
-                                    ? '压缩中… ${t.zipPercent}%'
-                                    : '转译中…',
-                                  style: TextStyle(
-                                      color: t.status == DownloadStatus.zipping
-                                          ? Colors.amberAccent
-                                          : Colors.lightBlueAccent,
-                                      fontSize: 11)),
+                            Text(
+                              t.status == DownloadStatus.zipping
+                                  ? '压缩中… ${t.zipPercent}%'
+                                  : '转译中…',
+                              style: TextStyle(
+                                  color: t.status == DownloadStatus.zipping
+                                      ? Colors.amberAccent
+                                      : Colors.lightBlueAccent,
+                                  fontSize: 11),
                             ),
                           _miniBtn(st.brand, Icons.close, '取消', () => dl.cancel(t.id)),
                         ],
@@ -549,13 +558,14 @@ class DownloadsPage extends StatelessWidget {
   }
 
   Widget _miniBtn(Color brand, IconData icon, String label, VoidCallback onTap) {
-    return Padding(
-        padding: const EdgeInsets.only(left: 6),
+    return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 34),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(8),
+          splashColor: brand.withOpacity(0.18),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [

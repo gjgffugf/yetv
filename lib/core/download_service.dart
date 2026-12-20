@@ -156,6 +156,9 @@ class DownloadTask {
   int createdAt;
   /// 本次下载过滤掉的广告分片数：卡片上明确展示「已去除 N 个广告」。
   int adRemoved;
+  /// 【第五十一轮】转译中断标记：分片与冻结清单都还在本地，
+  /// 点「重新转译」即可，无需重新下载。
+  bool reconvertReady;
 
   DownloadTask({
     required this.id,
@@ -189,6 +192,7 @@ class DownloadTask {
     this.zipMessage = '',
     int? createdAt,
     this.adRemoved = 0,
+    this.reconvertReady = false,
   })  : createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
         bundleChildren = bundleChildren ?? <BundleChild>[];
 
@@ -231,6 +235,7 @@ class DownloadTask {
         'zipMessage': zipMessage,
         'createdAt': createdAt,
         'adRemoved': adRemoved,
+        'reconvertReady': reconvertReady,
       };
 
   factory DownloadTask.fromJson(Map<String, dynamic> m) => DownloadTask(
@@ -270,6 +275,7 @@ class DownloadTask {
         zipMessage: m['zipMessage'] ?? '',
         createdAt: m['createdAt'] ?? 0,
         adRemoved: m['adRemoved'] ?? 0,
+        reconvertReady: m['reconvertReady'] ?? false,
       );
 
   static String encode(List<DownloadTask> list) =>
@@ -400,9 +406,14 @@ class DownloadService extends ChangeNotifier {
           t.speedBps = 0;
           t.message = '已暂停（重启恢复）';
         } else if (t.status == DownloadStatus.converting) {
+          // 【第五十一轮】转译中断：分片目录与冻结清单都还在，
+          // 不再伪装成「已完成」并叫用户重新下载；只标记待重新转译。
           t.status = DownloadStatus.completed;
-          t.convertMessage = '转译中断，可重新下载';
-          t.concatPath = '';
+          t.speedBps = 0;
+          t.convertPercent = 0;
+          t.convertMessage = '转译中断，分片已保留';
+          t.message = '转译中断 · 点「重新转译」即可，无需重新下载';
+          t.reconvertReady = true;
         }
         return t;
       }));
@@ -1110,18 +1121,147 @@ class DownloadService extends ChangeNotifier {
         t.convertMessage = '转译完成';
         t.message = '转译完成 · 已保存到 Download';
         t.status = DownloadStatus.completed;
+        t.reconvertReady = false;
       } else if (t.status == DownloadStatus.converting) {
-        // 转译失败但下载文件仍在，不把整条任务判为失败
-        t.message = '下载完成，转译未完成：${t.convertMessage}';
+        // 【第五十一轮】转译失败但分片与三份清单都还在，
+        // 标记「待重新转译」，不把整条任务判为失败、不清空路径。
+        t.message = '转译未完成 · 点「重新转译」即可，无需重新下载';
         t.status = DownloadStatus.completed;
+        t.reconvertReady = true;
       }
     } catch (e) {
       if (t.status == DownloadStatus.converting) {
         t.convertMessage = '转译失败：$e';
-        t.message = '下载完成，转译失败';
+        t.message = '转译失败 · 点「重新转译」即可，无需重新下载';
         t.status = DownloadStatus.completed;
+        t.reconvertReady = true;
       }
     }
+  }
+
+  /// 【第五十一轮】转译中断后「只重新转译」：分片与冻结清单已在本地，
+  /// 不重新抓清单、不重新下载任何分片。失败时若本地文件已缺失，
+  /// 明确提示需要重新下载，不会静默重下。
+  Future<void> reconvert(String id) async {
+    final DownloadTask? t = _byId(id);
+    if (t == null || !t.reconvertReady) return;
+    final FrozenManifest? cp = await _readFrozen(t);
+    if (cp == null) {
+      t.reconvertReady = false;
+      t.status = DownloadStatus.failed;
+      t.message = '本地清单已丢失，需重新下载';
+      await _persist();
+      _notify();
+      return;
+    }
+    try {
+      await _rebuildTranscriptOnly(t, cp);
+    } catch (e) {
+      t.reconvertReady = false;
+      t.status = DownloadStatus.failed;
+      t.message = '无法重新转译：$e';
+      await _persist();
+      _notify();
+      return;
+    }
+    t.status = DownloadStatus.converting;
+    t.convertPercent = 0;
+    t.convertMessage = '正在重新转译…';
+    t.message = '正在重新转译…（复用已下载分片）';
+    t.reconvertReady = false;
+    await _persist();
+    _notify();
+    await DownloadForeground.requestPermission();
+    await DownloadForeground.start();
+    await _convert(t);
+    if (t.status == DownloadStatus.completed && t.outputPath.isNotEmpty) {
+      _announceCompleted(t);
+    }
+    await _persist();
+    _notify();
+    unawaited(_maybeStopForeground());
+  }
+
+  /// 【第五十一轮】只重建转译所需的三份清单，不联网、不下载任何分片。
+  /// 依据冻结的原始清单按与 [_downloadAllSegments] 完全相同的
+  /// 「序号 + URL 哈希」规则还原本地 .seg 路径，逐一校验后生成主清单 /
+  /// 本地化清单 / concat 清单，并复用同一份可证明的剥离校验。
+  Future<void> _rebuildTranscriptOnly(
+      DownloadTask t, FrozenManifest cp) async {
+    final Directory segDir = await _segDirOf(t);
+    final Map<String, String> segFiles = <String, String>{};
+    final Map<String, String> uriFiles = <String, String>{};
+    final List<String> lines = const LineSplitter()
+        .convert(cp.rawText)
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    String range = '';
+    int idx = 0;
+    for (final String l in lines) {
+      if (l.startsWith('#EXT-X-KEY') || l.startsWith('#EXT-X-MAP')) {
+        final String? uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
+        if (uri != null) {
+          final String abs = _resolve(cp.baseUrl, uri);
+          final String p = '${segDir.path}/uri_${_segHash(abs)}.bin';
+          uriFiles[uri] = p;
+          uriFiles[abs] = p;
+        }
+      } else if (l.startsWith('#EXT-X-BYTERANGE')) {
+        range = l;
+      } else if (l.startsWith('#EXTINF:')) {
+        range = '';
+      } else if (!l.startsWith('#')) {
+        final String spec = range.isEmpty ? l : '$l|$range';
+        final String file = '${segDir.path}/${idx}-${_segHash(spec)}.seg';
+        segFiles[spec] = file;
+        final File f = File(file);
+        if (!await f.exists() || await f.length() == 0) {
+          throw StateError('分片不完整，需重新下载');
+        }
+        idx++;
+        range = '';
+      }
+    }
+    if (segFiles.isEmpty) throw StateError('冻结清单没有分片，需重新下载');
+    for (final String p in uriFiles.values.toSet()) {
+      final File f = File(p);
+      if (!await f.exists() || await f.length() == 0) {
+        throw StateError('密钥/初始化段缺失，需重新下载');
+      }
+    }
+    final String mainText = cp.cleanText;
+    final String localText =
+        M3u8AdFilter.localizePlaylist(cp.cleanText, segFiles, uriFiles);
+    final List<String> transcript = _transcriptFiles(cp.cleanText, segFiles);
+    final Set<String> writtenFiles = CleanPlaylist.segmentsOf(localText).toSet();
+    final Set<String> cleanFiles = transcript.toSet();
+    final Set<String> adFiles = segFiles.values.toSet().difference(cleanFiles);
+    if (writtenFiles.length != cleanFiles.length ||
+        writtenFiles.difference(cleanFiles).isNotEmpty ||
+        writtenFiles.intersection(adFiles).isNotEmpty) {
+      throw StateError('本地剥离校验失败（清单含广告或缺正片，已阻止转译）');
+    }
+    final File local = File('${segDir.path}/local.m3u8');
+    await local.writeAsString(mainText, flush: true);
+    t.localPlaylistPath = local.path;
+    final File offline = File('${segDir.path}/local_offline.m3u8');
+    await offline.writeAsString(localText, flush: true);
+    t.offlinePlaylistPath = offline.path;
+    final int cleanMs = _extinfTotalMs(cp.cleanText);
+    if (cleanMs > 0) t.durationMs = cleanMs;
+    final StringBuffer list = StringBuffer();
+    for (final String p in transcript) {
+      if (adFiles.contains(p)) {
+        throw StateError('降级清单混入广告分片：$p（已阻止转译）');
+      }
+      list.writeln("file '$p'");
+    }
+    final File concat = File('${segDir.path}/concat.txt');
+    await concat.writeAsString(list.toString(), flush: true);
+    t.concatPath = concat.path;
+    t.filePath = local.path;
+    t.message = '清单已重建 · 准备重新转译（复用 ${segFiles.length} 个分片）';
   }
 
   /// 直链（mp4 等）：服务器支持 Range 且设置了多线程时，按线程数分段并行下载；
