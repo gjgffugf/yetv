@@ -1543,9 +1543,10 @@ class DownloadService extends ChangeNotifier {
             RegExp(r'METHOD=([^,]+)').firstMatch(l)?.group(1) ?? '';
         final String? uri = RegExp(r'URI="([^"]+)"').firstMatch(l)?.group(1);
         if (method == 'AES-128' && uri != null) {
-          keyUrl = _resolve(cp.baseUrl, uri);
-          uriToFetch.add(keyUrl!);
-          uriFiles[uri] = keyUrl!;
+          final String abs = _resolve(cp.baseUrl, uri);
+          keyUrl = abs;
+          uriToFetch.add(abs);
+          uriFiles[uri] = abs;
           final String? ivStr =
               RegExp(r'IV=0x([0-9A-Fa-f]+)').firstMatch(l)?.group(1);
           ivBytes = ivStr != null ? _hexToBytes(ivStr) : null;
@@ -1685,13 +1686,13 @@ class DownloadService extends ChangeNotifier {
     // 判定结果回写冻结清单，断点续传 / 重新转译复用，绝不重判。
     Set<String> ptsSpecs = cp.ptsAdSpecs.toSet();
     String ptsReason = '';
-    if (cp.ptsAdSpecs.isEmpty && !(await _ptsDoneFile(segDir)).exists()) {
+    // ! 必须作用在 await 之后的 bool，而不是 .exists() 返回的 Future<bool>。
+    final bool ptsDoneExists = await _ptsDoneFile(segDir).exists();
+    if (cp.ptsAdSpecs.isEmpty && !ptsDoneExists) {
       final List<PtsSample> samples = <PtsSample>[];
-      int durAcc = 0;
       for (final _SegItem it in items) {
         final int d = _segDurationMs(lines, it.spec);
         samples.add(PtsSample(spec: it.spec, file: it.file, durationMs: d));
-        durAcc += d;
       }
       final PtsAdResult pr = await PtsAdDetector.detect(samples);
       ptsSpecs = pr.adSpecs;

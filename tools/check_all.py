@@ -750,6 +750,18 @@ def check_ui_and_download_fixes():
     pl3 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
     if pl3 and "_seeking" in pl3:
         add("E", "player.dart 仍有未使用的 _seeking 字段（analyze warning）")
+    # 【r55-patch】!(await ...).exists() 会把 ! 作用在 Future<bool> 上，
+    # 直接触发 non_bool_negation_expression + await_only_futures；
+    # durAcc 是未使用局部变量。两者都不许回流。
+    ds_an = _read(F("lib/core/download_service.dart",
+                    "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds_an:
+        if "!(await " in ds_an:
+            add("E", "download_service.dart 仍有 !(await ...).exists()（r55 语法错误回归）")
+        if "durAcc" in ds_an:
+            add("E", "download_service.dart 仍有未使用局部变量 durAcc")
+        if "final bool ptsDoneExists" not in ds_an:
+            add("E", "download_service.dart 缺 ptsDoneExists（PTS 判定标记未落地）")
     info.append("CI analyze 致命错误防回归检查完成")
     # ---- 第十二轮：非 Luna 图层 / 滚动坐标 / 选集排版 ----
     import re as _re

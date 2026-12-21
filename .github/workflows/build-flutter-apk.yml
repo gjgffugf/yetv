@@ -153,6 +153,11 @@ jobs:
             echo "::error::转译清单仍是未剥离的 cleanText（广告会写进 MP4）"
             MISS=1
           fi
+          # 【r55-patch】禁止 !(await ...).exists() 语法陷阱
+          if grep -qF "!(await " "${P}lib/core/download_service.dart"; then
+            echo "::error::download_service.dart 仍有 !(await ...).exists()（Dart analyze 致命错误）"
+            MISS=1
+          fi
           # 【第五十四轮】严禁补 DISC / 下载侧 keepDiscontinuity
           if grep -qF "if (out.isEmpty || !_isDisc(out.last))" "${P}lib/core/m3u8_ad_filter.dart"; then
             echo "::error::仍在补 DISCONTINUITY（与网页端删 DISC 语义相反）"
