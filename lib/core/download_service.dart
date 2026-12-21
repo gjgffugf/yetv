@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'ffmpeg_bridge.dart';
 import 'm3u8_ad_filter.dart';
+import 'pts_ad_detector.dart';
 import 'download_foreground.dart';
 import 'zip_writer.dart';
 
@@ -303,6 +304,9 @@ class FrozenManifest {
   final List<String> adUrls;
   final int removed;
   final String reason;
+  /// 【第五十五轮】PTS 内容级检测判定的广告 spec 集合，下载完成后回写冻结。
+  /// 断点续传 / 重新转译复用同一份判定，不重判、不重抓、不重下。
+  final List<String> ptsAdSpecs;
   const FrozenManifest({
     required this.rawText,
     required this.cleanText,
@@ -310,7 +314,23 @@ class FrozenManifest {
     this.adUrls = const <String>[],
     this.removed = 0,
     this.reason = '',
+    this.ptsAdSpecs = const <String>[],
   });
+  FrozenManifest withPtsAdSpecs(List<String> specs) => FrozenManifest(
+        rawText: rawText,
+        cleanText: cleanText,
+        baseUrl: baseUrl,
+        adUrls: adUrls,
+        removed: removed,
+        reason: reason,
+        ptsAdSpecs: specs,
+      );
+}
+
+class _PtsDone {
+  final List<String> specs;
+  final String reason;
+  const _PtsDone(this.specs, this.reason);
 }
 
 /// HLS 感知解析出的一个分片（BYTERANGE / KEY / IV / 序号全部带上）。
@@ -859,7 +879,7 @@ class DownloadService extends ChangeNotifier {
   /// 【第四十九轮】schema 校验：r48 冻结的 cleanText 由下载侧自己判定
   /// （口径与播放页分叉），必须作废重抓，否则升级后旧的续传任务里
   /// 广告还在。第四十七轮那种只有 text/segments 的格式同样作废。
-  static const String _frozenSchema = 'v49-player-aligned';
+  static const String _frozenSchema = 'v55-pts-aligned';
 
   Future<FrozenManifest?> _readFrozen(DownloadTask t) async {
     try {
@@ -889,6 +909,9 @@ class DownloadService extends ChangeNotifier {
         adUrls: ads,
         removed: (m['removed'] ?? 0) as int,
         reason: (m['reason'] ?? '') as String,
+        ptsAdSpecs: ((m['ptsAdSpecs'] ?? const <dynamic>[]) as List)
+            .map((dynamic e) => e.toString())
+            .toList(),
       );
     } catch (_) {
       return null;
@@ -908,6 +931,7 @@ class DownloadService extends ChangeNotifier {
       'removed': cp.removed,
       'adUrls': cp.adUrls,
       'reason': cp.reason,
+      'ptsAdSpecs': cp.ptsAdSpecs,
     }), flush: true);
     await tmp.rename(f.path);
   }
@@ -1229,10 +1253,14 @@ class DownloadService extends ChangeNotifier {
         throw StateError('密钥/初始化段缺失，需重新下载');
       }
     }
-    final String mainText = cp.cleanText;
+    // 【第五十五轮】复用冻结的 PTS 判定结果，不重判、不重下。
+    final String effectiveClean =
+        M3u8AdFilter.dropSegmentsBySpec(cp.cleanText, cp.ptsAdSpecs.toSet());
+    t.adRemoved = cp.removed + cp.ptsAdSpecs.length;
+    final String mainText = effectiveClean;
     final String localText =
-        M3u8AdFilter.localizePlaylist(cp.cleanText, segFiles, uriFiles);
-    final List<String> transcript = _transcriptFiles(cp.cleanText, segFiles);
+        M3u8AdFilter.localizePlaylist(effectiveClean, segFiles, uriFiles);
+    final List<String> transcript = _transcriptFiles(effectiveClean, segFiles);
     final Set<String> writtenFiles = CleanPlaylist.segmentsOf(localText).toSet();
     final Set<String> cleanFiles = transcript.toSet();
     final Set<String> adFiles = segFiles.values.toSet().difference(cleanFiles);
@@ -1247,7 +1275,7 @@ class DownloadService extends ChangeNotifier {
     final File offline = File('${segDir.path}/local_offline.m3u8');
     await offline.writeAsString(localText, flush: true);
     t.offlinePlaylistPath = offline.path;
-    final int cleanMs = _extinfTotalMs(cp.cleanText);
+    final int cleanMs = _extinfTotalMs(effectiveClean);
     if (cleanMs > 0) t.durationMs = cleanMs;
     final StringBuffer list = StringBuffer();
     for (final String p in transcript) {
@@ -1649,15 +1677,48 @@ class DownloadService extends ChangeNotifier {
     }
 
     // ---- 下载完成，此刻才应用剥离 ----
-    // 【第五十轮】主转译清单**就是 cp.cleanText 本身**：播放页
-    // prepare() 交给 ExoPlayer 的那份本地 m3u8 内容与之逐字节相同
-    // （同一 strip→filter→absolutize）。r49 之前多了一层自己写的
-    // localizePlaylist 重解析，它是「在线能去、下载不能去」仅剩的
-    // 分叉点，现在整层从主路径拿掉。
-    // ffmpeg 联网拉这份清单里的分片；失败才逐级降级到本地文件。
-    final String mainText = cp.cleanText;
+    // 【第五十五轮 A 方案】内容级 PTS 检测：分片已全部在本地（AES 已
+    // 解密），解析每片首个 PES 的 33bit PTS，与 #EXTINF 累加的期望
+    // 时间线比对。广告段自带独立 PTS 轴，形成「夹在两个变化点之间的
+    // 短平台」，正是网页端删掉 DISC 后播放器丢弃的那一段。
+    // 不依赖广告 URL 特征、不依赖广告秒数、不挑源与集数。
+    // 判定结果回写冻结清单，断点续传 / 重新转译复用，绝不重判。
+    Set<String> ptsSpecs = cp.ptsAdSpecs.toSet();
+    String ptsReason = '';
+    if (cp.ptsAdSpecs.isEmpty && !(await _ptsDoneFile(segDir)).exists()) {
+      final List<PtsSample> samples = <PtsSample>[];
+      int durAcc = 0;
+      for (final _SegItem it in items) {
+        final int d = _segDurationMs(lines, it.spec);
+        samples.add(PtsSample(spec: it.spec, file: it.file, durationMs: d));
+        durAcc += d;
+      }
+      final PtsAdResult pr = await PtsAdDetector.detect(samples);
+      ptsSpecs = pr.adSpecs;
+      ptsReason = pr.reason;
+      await _writePtsDone(segDir, ptsSpecs.toList(), ptsReason);
+      cp = cp.withPtsAdSpecs(ptsSpecs.toList());
+      await _freeze(t, cp);
+      if (ptsSpecs.isNotEmpty) {
+        t.message = '内容级剥离：$ptsReason';
+        _notify();
+      }
+    } else if (cp.ptsAdSpecs.isEmpty) {
+      final _PtsDone done = await _readPtsDone(segDir);
+      ptsSpecs = done.specs.toSet();
+      ptsReason = done.reason;
+    }
+    t.adRemoved = cp.removed + ptsSpecs.length;
+    _notify();
+
+    // PTS 冲突的分片从清单里剔除后才进入转译。cleanText 与播放页
+    // 同源，但网页端默认规则只删 DISC 行（关键字常命中 0 片），
+    // 所以这一步才是真正把广告从成片里拿掉的那一刀。
+    final String effectiveClean =
+        M3u8AdFilter.dropSegmentsBySpec(cp.cleanText, ptsSpecs);
+    final String mainText = effectiveClean;
     final String localText = M3u8AdFilter.localizePlaylist(
-        cp.cleanText, segFiles, uriFiles);
+        effectiveClean, segFiles, uriFiles);
 
     // 【第四十九轮】可证明的剥离校验：转译清单里的分片必须且只能是
     // cleanText 的分片，其余已下载文件一律视为广告片不得进入转译。
@@ -1665,7 +1726,7 @@ class DownloadService extends ChangeNotifier {
     // 的源会把 cleanFiles 算空，误报并阻止转译（r49 首版踩过）。
     // 这样「下全部分片」与「转译只吃正片」被硬绑定，
     // ffmpeg 无论走主路径还是 concat 降级，都不可能把广告写进 MP4。
-    final List<String> transcript = _transcriptFiles(cp.cleanText, segFiles);
+    final List<String> transcript = _transcriptFiles(effectiveClean, segFiles);
     final Set<String> writtenFiles = CleanPlaylist.segmentsOf(localText).toSet();
     final Set<String> cleanFiles = transcript.toSet();
     final Set<String> adFiles =
@@ -1686,7 +1747,7 @@ class DownloadService extends ChangeNotifier {
     t.offlinePlaylistPath = offline.path;
 
     // 转译进度分母用**剥离后**清单的 #EXTINF 累加，才是真实成片时长
-    final int cleanMs = _extinfTotalMs(cp.cleanText);
+    final int cleanMs = _extinfTotalMs(effectiveClean);
     if (cleanMs > 0) t.durationMs = cleanMs;
 
     // 降级 concat demuxer 清单：与本地化清单**同一份 transcript 真源**，
@@ -1705,6 +1766,58 @@ class DownloadService extends ChangeNotifier {
     t.filePath = local.path;
     t.totalBytes = writtenBefore;
     // 分片目录要留到转译完成，本地化清单与 concat 都指着它
+  }
+
+  /// 【第五十五轮】PTS 判定结果单独落一份标记文件：
+  /// 冻结清单还没回写就中断时，也不会在续传时重新判定。
+  File _ptsDoneFile(Directory segDir) => File('${segDir.path}/pts_ads.json');
+
+  Future<void> _writePtsDone(
+      Directory segDir, List<String> specs, String reason) async {
+    try {
+      final File f = _ptsDoneFile(segDir);
+      final File tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(jsonEncode(<String, dynamic>{
+        'specs': specs,
+        'reason': reason,
+      }), flush: true);
+      await tmp.rename(f.path);
+    } catch (_) {}
+  }
+
+  Future<_PtsDone> _readPtsDone(Directory segDir) async {
+    try {
+      final File f = _ptsDoneFile(segDir);
+      if (!await f.exists()) return const _PtsDone(<String>[], '');
+      final Map<String, dynamic> m =
+          jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+      return _PtsDone(
+          ((m['specs'] ?? const <dynamic>[]) as List)
+              .map((dynamic e) => e.toString())
+              .toList(),
+          (m['reason'] ?? '') as String);
+    } catch (_) {
+      return const _PtsDone(<String>[], '');
+    }
+  }
+
+  /// 从冻结清单里取某个 spec 的 `#EXTINF` 时长（毫秒）。
+  static int _segDurationMs(List<String> lines, String spec) {
+    final String url = spec.split('|').first;
+    for (int i = 0; i < lines.length; i++) {
+      if (lines[i].trim() == url && i > 0) {
+        for (int j = i - 1; j >= 0 && i - j <= 4; j--) {
+          final String t = lines[j].trim();
+          if (t.startsWith('#EXTINF:')) {
+            return ((double.tryParse(t.substring(8).split(',').first.trim()) ?? 0)
+                    * 1000)
+                .round();
+          }
+          if (t.isNotEmpty && !t.startsWith('#')) break;
+        }
+      }
+    }
+    return 0;
   }
 
   /// 【第四十九轮】按「URL + 本片 BYTERANGE」的 spec 口径，把干净清单

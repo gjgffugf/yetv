@@ -832,6 +832,48 @@ class M3u8AdFilter {
         cleanText: cleanText, adUrls: ads, removed: ads.length, reason: 'player-aligned');
   }
 
+  /// 【第五十五轮 A 方案】按 spec 口径从清单里剔除 PTS 冲突的广告分片。
+  /// 与 `_transcriptFiles` / `_downloadAllSegments` 用完全相同的
+  /// 「URL + 本片 BYTERANGE」spec，保证不串片；只删 `#EXTINF` 块，
+  /// 其余标签（KEY / MAP / 头信息）原样保留。
+  static String dropSegmentsBySpec(String text, Set<String> adSpecs) {
+    if (adSpecs.isEmpty) return text;
+    final List<String> lines = text.split('\n');
+    final List<String> out = <String>[];
+    int i = 0;
+    while (i < lines.length) {
+      final String t = lines[i].trim();
+      if (!t.startsWith('#EXTINF:')) {
+        out.add(lines[i]);
+        i++;
+        continue;
+      }
+      // 收集本片的 EXTINF + 中间标签 + URL 行
+      final List<String> block = <String>[lines[i]];
+      int j = i + 1;
+      String range = '';
+      while (j < lines.length) {
+        final String u = lines[j].trim();
+        if (u.isEmpty || u.startsWith('#')) {
+          if (u.startsWith('#EXT-X-BYTERANGE')) range = u;
+          block.add(lines[j]);
+          j++;
+          continue;
+        }
+        final String spec = range.isEmpty ? u : '$u|$range';
+        if (adSpecs.contains(spec)) {
+          block.clear(); // 广告片：整块不写入
+        } else {
+          block.add(lines[j]);
+        }
+        break;
+      }
+      out.addAll(block);
+      i = j + 1;
+    }
+    return out.join('\n');
+  }
+
   /// 【第四十八轮 A+B】把已剥离的清单**本地化**：
   /// 分片行 / KEY URI / MAP URI 全部改指向本地已下载的文件，BYTERANGE
   /// 因已按 range 切成独立文件而移除，末尾补 ENDLIST。
