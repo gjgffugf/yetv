@@ -160,6 +160,9 @@ class DownloadTask {
   /// 【第五十一轮】转译中断标记：分片与冻结清单都还在本地，
   /// 点「重新转译」即可，无需重新下载。
   bool reconvertReady;
+  /// 【第五十六轮】内容级去广告的诊断原因（未去除广告时展示），
+  /// 避免「有时灵有时不灵」时只能靠猜。
+  String adReason;
 
   DownloadTask({
     required this.id,
@@ -194,6 +197,7 @@ class DownloadTask {
     int? createdAt,
     this.adRemoved = 0,
     this.reconvertReady = false,
+    this.adReason = '',
   })  : createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
         bundleChildren = bundleChildren ?? <BundleChild>[];
 
@@ -237,6 +241,7 @@ class DownloadTask {
         'createdAt': createdAt,
         'adRemoved': adRemoved,
         'reconvertReady': reconvertReady,
+        'adReason': adReason,
       };
 
   factory DownloadTask.fromJson(Map<String, dynamic> m) => DownloadTask(
@@ -277,6 +282,7 @@ class DownloadTask {
         createdAt: m['createdAt'] ?? 0,
         adRemoved: m['adRemoved'] ?? 0,
         reconvertReady: m['reconvertReady'] ?? false,
+        adReason: m['adReason'] ?? '',
       );
 
   static String encode(List<DownloadTask> list) =>
@@ -307,6 +313,9 @@ class FrozenManifest {
   /// 【第五十五轮】PTS 内容级检测判定的广告 spec 集合，下载完成后回写冻结。
   /// 断点续传 / 重新转译复用同一份判定，不重判、不重抓、不重下。
   final List<String> ptsAdSpecs;
+  /// 【第五十六轮】由 r55 旧冻结清单读回时置 true：强制用新算法重判，
+  /// 但**不重抓清单、不重下分片**（同一份 rawText / seg 缓存仍有效）。
+  final bool reDetect;
   const FrozenManifest({
     required this.rawText,
     required this.cleanText,
@@ -315,6 +324,7 @@ class FrozenManifest {
     this.removed = 0,
     this.reason = '',
     this.ptsAdSpecs = const <String>[],
+    this.reDetect = false,
   });
   FrozenManifest withPtsAdSpecs(List<String> specs) => FrozenManifest(
         rawText: rawText,
@@ -324,13 +334,15 @@ class FrozenManifest {
         removed: removed,
         reason: reason,
         ptsAdSpecs: specs,
+        reDetect: false,
       );
 }
 
 class _PtsDone {
   final List<String> specs;
   final String reason;
-  const _PtsDone(this.specs, this.reason);
+  final bool conclusive;
+  const _PtsDone(this.specs, this.reason, {this.conclusive = true});
 }
 
 /// HLS 感知解析出的一个分片（BYTERANGE / KEY / IV / 序号全部带上）。
@@ -879,14 +891,18 @@ class DownloadService extends ChangeNotifier {
   /// 【第四十九轮】schema 校验：r48 冻结的 cleanText 由下载侧自己判定
   /// （口径与播放页分叉），必须作废重抓，否则升级后旧的续传任务里
   /// 广告还在。第四十七轮那种只有 text/segments 的格式同样作废。
-  static const String _frozenSchema = 'v55-pts-aligned';
+  static const String _frozenSchema = 'v56-pts-stable';
 
   Future<FrozenManifest?> _readFrozen(DownloadTask t) async {
     try {
       final f = _frozenFile(await _segDirOf(t));
       if (!await f.exists()) return null;
       final m = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      if ((m['schema'] ?? '') != _frozenSchema) return null;
+      final String schema = (m['schema'] ?? '') as String;
+      // 【第五十六轮】r55 的冻结清单内容仍可用，但判定结果可能是
+      // 被永久固化的空结论，必须重判一次（不重抓、不重下）。
+      final bool reDetect = schema == 'v55-pts-aligned';
+      if (schema != _frozenSchema && !reDetect) return null;
       final String raw = (m['rawText'] ?? '') as String;
       final String clean = (m['cleanText'] ?? '') as String;
       if (raw.isEmpty || clean.isEmpty) return null;
@@ -912,6 +928,7 @@ class DownloadService extends ChangeNotifier {
         ptsAdSpecs: ((m['ptsAdSpecs'] ?? const <dynamic>[]) as List)
             .map((dynamic e) => e.toString())
             .toList(),
+        reDetect: reDetect,
       );
     } catch (_) {
       return null;
@@ -1247,6 +1264,9 @@ class DownloadService extends ChangeNotifier {
       }
     }
     if (segFiles.isEmpty) throw StateError('冻结清单没有分片，需重新下载');
+    // 【第五十六轮】重新转译时若上次是「放弃类空结论」，用新算法重判
+    // 一次；分片与清单都还在本地，不会重新下载。
+    cp = await _ensurePtsAds(t, cp, segDir, segFiles, lines);
     for (final String p in uriFiles.values.toSet()) {
       final File f = File(p);
       if (!await f.exists() || await f.length() == 0) {
@@ -1684,31 +1704,8 @@ class DownloadService extends ChangeNotifier {
     // 短平台」，正是网页端删掉 DISC 后播放器丢弃的那一段。
     // 不依赖广告 URL 特征、不依赖广告秒数、不挑源与集数。
     // 判定结果回写冻结清单，断点续传 / 重新转译复用，绝不重判。
-    Set<String> ptsSpecs = cp.ptsAdSpecs.toSet();
-    String ptsReason = '';
-    // ! 必须作用在 await 之后的 bool，而不是 .exists() 返回的 Future<bool>。
-    final bool ptsDoneExists = await _ptsDoneFile(segDir).exists();
-    if (cp.ptsAdSpecs.isEmpty && !ptsDoneExists) {
-      final List<PtsSample> samples = <PtsSample>[];
-      for (final _SegItem it in items) {
-        final int d = _segDurationMs(lines, it.spec);
-        samples.add(PtsSample(spec: it.spec, file: it.file, durationMs: d));
-      }
-      final PtsAdResult pr = await PtsAdDetector.detect(samples);
-      ptsSpecs = pr.adSpecs;
-      ptsReason = pr.reason;
-      await _writePtsDone(segDir, ptsSpecs.toList(), ptsReason);
-      cp = cp.withPtsAdSpecs(ptsSpecs.toList());
-      await _freeze(t, cp);
-      if (ptsSpecs.isNotEmpty) {
-        t.message = '内容级剥离：$ptsReason';
-        _notify();
-      }
-    } else if (cp.ptsAdSpecs.isEmpty) {
-      final _PtsDone done = await _readPtsDone(segDir);
-      ptsSpecs = done.specs.toSet();
-      ptsReason = done.reason;
-    }
+    cp = await _ensurePtsAds(t, cp, segDir, segFiles, lines);
+    final Set<String> ptsSpecs = cp.ptsAdSpecs.toSet();
     t.adRemoved = cp.removed + ptsSpecs.length;
     _notify();
 
@@ -1769,18 +1766,58 @@ class DownloadService extends ChangeNotifier {
     // 分片目录要留到转译完成，本地化清单与 concat 都指着它
   }
 
+  /// 【第五十六轮】下载完成后 / 重新转译前统一跑一次内容级检测。
+  /// 分片已在本地，只读前 96KB 解析 PTS 与编码指纹，不联网、不重下。
+  /// 可信空结论（明确无广告段）才固化；放弃类结论只记诊断原因，
+  /// 下次「重新转译」会重判，避免一次误放弃毁掉整集。
+  Future<FrozenManifest> _ensurePtsAds(DownloadTask t, FrozenManifest cp,
+      Directory segDir, Map<String, String> segFiles, List<String> lines) async {
+    if (cp.ptsAdSpecs.isNotEmpty) return cp;
+    final File doneFile = _ptsDoneFile(segDir);
+    if (cp.reDetect && await doneFile.exists()) {
+      try { await doneFile.delete(); } catch (_) {}
+    }
+    if (!cp.reDetect && await doneFile.exists()) {
+      final _PtsDone done = await _readPtsDone(segDir);
+      t.adReason = done.reason;
+      return cp.withPtsAdSpecs(done.specs);
+    }
+    final List<PtsSample> samples = <PtsSample>[];
+    for (final MapEntry<String, String> e in segFiles.entries) {
+      samples.add(PtsSample(
+          spec: e.key,
+          file: e.value,
+          durationMs: _segDurationMs(lines, e.key)));
+    }
+    final PtsAdResult pr = await PtsAdDetector.detect(samples);
+    t.adReason = pr.reason;
+    await _writePtsDone(segDir, pr.adSpecs.toList(), pr.reason,
+        conclusive: pr.conclusive);
+    final FrozenManifest next = cp.withPtsAdSpecs(pr.adSpecs.toList());
+    if (pr.conclusive) await _freeze(t, next);
+    if (pr.adSpecs.isNotEmpty) {
+      t.message = '内容级剥离：${pr.reason}';
+      _notify();
+    }
+    return next;
+  }
+
   /// 【第五十五轮】PTS 判定结果单独落一份标记文件：
   /// 冻结清单还没回写就中断时，也不会在续传时重新判定。
   File _ptsDoneFile(Directory segDir) => File('${segDir.path}/pts_ads.json');
 
-  Future<void> _writePtsDone(
-      Directory segDir, List<String> specs, String reason) async {
+  Future<void> _writePtsDone(Directory segDir, List<String> specs,
+      String reason, {bool conclusive = true}) async {
+    // 【第五十六轮】放弃类结论绝不固化：否则该集再也不会重判，
+    // 表现为「有时候能去广告、有时候不能」。
+    if (!conclusive) return;
     try {
       final File f = _ptsDoneFile(segDir);
       final File tmp = File('${f.path}.tmp');
       await tmp.writeAsString(jsonEncode(<String, dynamic>{
         'specs': specs,
         'reason': reason,
+        'conclusive': true,
       }), flush: true);
       await tmp.rename(f.path);
     } catch (_) {}
@@ -1796,7 +1833,8 @@ class DownloadService extends ChangeNotifier {
           ((m['specs'] ?? const <dynamic>[]) as List)
               .map((dynamic e) => e.toString())
               .toList(),
-          (m['reason'] ?? '') as String);
+          (m['reason'] ?? '') as String,
+          conclusive: (m['conclusive'] ?? true) as bool);
     } catch (_) {
       return const _PtsDone(<String>[], '');
     }

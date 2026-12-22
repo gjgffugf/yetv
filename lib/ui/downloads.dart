@@ -478,6 +478,24 @@ class DownloadsPage extends StatelessWidget {
                                       color: Colors.greenAccent, fontSize: 10)),
                             ],
                           ),
+                        )
+                      else if (t.adReason.isNotEmpty)
+                        // 【第五十六轮】未去广告时把内容级检测结论直接展示，
+                        // 不再让「有时灵有时不灵」变成黑盒。
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Row(
+                            children: [
+                              Icon(Icons.info_outline,
+                                  size: 11, color: st.brand),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text('去广告：${t.adReason}',
+                                    style: TextStyle(
+                                        color: st.brand, fontSize: 10)),
+                              ),
+                            ],
+                          ),
                         ),
                       const SizedBox(height: 6),
 

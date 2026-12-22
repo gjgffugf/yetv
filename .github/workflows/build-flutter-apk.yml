@@ -139,7 +139,7 @@ jobs:
           fi
           # 【第四十九轮】播放页同款清单 + 下载完成后才剥离 + 可证明校验
           chk lib/core/m3u8_ad_filter.dart "final String cleanText;" "player-aligned" "markAdSegments(String rawText, String cleanText)" "同一份 raw"
-          chk lib/core/download_service.dart "v55-pts-aligned" "cleanText: rp.cleanText" "markAdSegments(rp.text, rp.cleanText)" "下载后剥离校验失败" "降级清单混入广告分片" "_transcriptFiles" "final List<String> transcript =" "'schema': _frozenSchema"
+          chk lib/core/download_service.dart "v56-pts-stable" "cleanText: rp.cleanText" "markAdSegments(rp.text, rp.cleanText)" "下载后剥离校验失败" "降级清单混入广告分片" "_transcriptFiles" "final List<String> transcript =" "'schema': _frozenSchema"
           chk lib/core/ffmpeg_bridge.dart "-allowed_extensions ALL" "-protocol_whitelist file,crypto,data" "_runConvert"
           # 【第五十轮】主清单=播放页同款 / 三层转译 / 成片时长证伪
           chk lib/core/ffmpeg_bridge.dart "class _ConvertOutcome" "durationSane(" "file,crypto,data" "成片时长异常" "输出文件不是本次生成的"
@@ -147,12 +147,17 @@ jobs:
           chk lib/core/m3u8_ad_filter.dart "static String superStripSegments(" "filter(scored, dropAdSegments: false)" "先绝对化、再判定" "final String abs = _absolutize(raw, Uri.parse(url));"
           # 【第五十五轮 A 方案】内容级 PTS 检测
           chk ${P}lib/core/ts_pts.dart "class TsPts" "firstPts(" "(c << 7) | (d >> 1)"
-          chk ${P}lib/core/pts_ad_detector.dart "class PtsAdDetector" "_jumpTicks" "30" "70"
+          chk ${P}lib/core/pts_ad_detector.dart "class PtsAdDetector" "jumpTicks" "30" "conclusive"
           chk ${P}lib/core/download_service.dart "import 'pts_ad_detector.dart';" "PtsAdDetector.detect(" "dropSegmentsBySpec(cp.cleanText" "effectiveClean"
           if grep -qF "final String mainText = cp.cleanText;" "${P}lib/core/download_service.dart"; then
             echo "::error::转译清单仍是未剥离的 cleanText（广告会写进 MP4）"
             MISS=1
           fi
+          # 【第五十六轮】去广告稳定性（时灵时不灵修复）
+          chk ${P}lib/core/ts_pts.dart "class TsSegmentInfo" "readInfo(" "codecKey"
+          chk ${P}lib/core/pts_ad_detector.dart "conclusive" "jumpTicks" "candidates.sort"
+          chk ${P}lib/core/download_service.dart "v56-pts-stable" "reDetect" "adReason" "_ensurePtsAds(" "if (!conclusive) return;"
+          chk ${P}lib/ui/downloads.dart "t.adReason"
           # 【r55-patch】禁止 !(await ...).exists() 语法陷阱
           if grep -qF "!(await " "${P}lib/core/download_service.dart"; then
             echo "::error::download_service.dart 仍有 !(await ...).exists()（Dart analyze 致命错误）"
@@ -227,7 +232,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第五十五轮（内容级 PTS 去广告 / 网页端语义 / 转译零联网 / 源中文名 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第五十六轮（去广告稳定性 / 内容级 PTS / 网页端语义 / 转译零联网 / 源中文名 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4
