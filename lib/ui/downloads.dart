@@ -166,29 +166,57 @@ class DownloadsPage extends StatelessWidget {
     final c = AppColors(st.darkMode);
 
     // 【第三十六轮】改回 1 倍字体，撤销 1.5 倍缩放包裹。
-    if (dl.tasks.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    // 【第五十八轮】下载页常驻广告风险提示：无论有无任务都显示在最上方，
+    // 用户进入「下载」页第一眼就能看到，不必等到点下载按钮。
+    final Widget notice = Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GlassCard(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.download_outlined, size: 48, color: st.brand),
-            const SizedBox(height: 12),
-            Text('还没有下载任务',
-                style: TextStyle(color: st.brand, fontSize: 13, fontWeight: FontWeight.w500)),
-            const SizedBox(height: 6),
-            Text('在播放页点「下载视频」即可添加',
-                style: TextStyle(color: st.brand, fontSize: 11, fontWeight: FontWeight.w500)),
+            const Icon(Icons.warning_amber_rounded,
+                size: 16, color: Colors.amberAccent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('下载的视频可能有广告，请勿相信视频中的广告',
+                  style: const TextStyle(
+                      color: Colors.amberAccent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      height: 1.35)),
+            ),
           ],
         ),
+      ),
+    );
+
+    if (dl.tasks.isEmpty) {
+      return ListView(
+        padding: EdgeInsets.fromLTRB(14, 10, 14, 20 + dockBottomInset(context)),
+        children: [
+          notice,
+          const SizedBox(height: 40),
+          Icon(Icons.download_outlined, size: 48, color: st.brand),
+          const SizedBox(height: 12),
+          Text('还没有下载任务',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: st.brand, fontSize: 13, fontWeight: FontWeight.w500)),
+          const SizedBox(height: 6),
+          Text('在播放页点「下载视频」即可添加',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: st.brand, fontSize: 11, fontWeight: FontWeight.w500)),
+        ],
       );
     }
 
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(14, 10, 14, 20 + dockBottomInset(context)),
-      itemCount: dl.tasks.length,
+      itemCount: dl.tasks.length + 1,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (_, i) {
-        final t = dl.tasks[i];
+        if (i == 0) return notice;
+        final t = dl.tasks[i - 1];
         return ElasticIn(
           delayMs: (i % 6) * 45,
           child: GlassCard(

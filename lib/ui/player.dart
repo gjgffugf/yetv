@@ -743,6 +743,28 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
               ),
+              // 【第五十八轮】下载前明示广告风险：资源站侧注入的广告
+              // 无法在清单/内容层稳定剥离，改为在点「立即下载」之前
+              // 直接告知用户，避免误信视频里的广告内容。
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.warning_amber_rounded,
+                        size: 16, color: Colors.amberAccent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text('下载的视频可能有广告，请勿相信视频中的广告',
+                          style: const TextStyle(
+                              color: Colors.amberAccent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              height: 1.35)),
+                    ),
+                  ],
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                 child: SizedBox(
@@ -778,9 +800,10 @@ class _PlayerPageState extends State<PlayerPage> {
                             ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                               content: Text(added > 0
                                   ? (useBundle
-                                      ? '已创建整合下载任务：$zipName'
-                                      : '已加入 $added 个下载任务，可在底部「下载」页查看进度')
+                                      ? '已创建整合下载任务：$zipName\n下载的视频可能有广告，请勿相信视频中的广告'
+                                      : '已加入 $added 个下载任务，可在底部「下载」页查看进度\n下载的视频可能有广告，请勿相信视频中的广告')
                                   : '所选剧集均已在下载列表中'),
+                              duration: const Duration(seconds: 5),
                             ));
                           },
                     child: Text('立即下载（${selected.length}）',
