@@ -144,13 +144,24 @@ jobs:
           # 【第五十轮】主清单=播放页同款 / 三层转译 / 成片时长证伪
           chk lib/core/ffmpeg_bridge.dart "class _ConvertOutcome" "durationSane(" "file,crypto,data" "成片时长异常" "输出文件不是本次生成的"
           chk lib/core/download_service.dart "offlinePlaylistPath" "local_offline.m3u8" "final String effectiveClean ="
-          chk lib/core/m3u8_ad_filter.dart "static String superStripSegments(" "filter(scored, dropAdSegments: false)" "先绝对化、再判定" "final String abs = _absolutize(raw, Uri.parse(url));"
+          chk lib/core/m3u8_ad_filter.dart "static String superStripSegments(" "filter(boosted.text, dropAdSegments: false)" "先绝对化、再判定" "final String abs = _absolutize(raw, Uri.parse(url));"
           # 【第五十五轮 A 方案】内容级 PTS 检测
           chk ${P}lib/core/ts_pts.dart "class TsPts" "firstPts(" "(c << 7) | (d >> 1)"
           chk ${P}lib/core/pts_ad_detector.dart "class PtsAdDetector" "jumpTicks" "30" "conclusive"
           chk ${P}lib/core/download_service.dart "import 'pts_ad_detector.dart';" "PtsAdDetector.detect(" "dropSegmentsBySpec(cp.cleanText" "effectiveClean"
           if grep -qF "final String mainText = cp.cleanText;" "${P}lib/core/download_service.dart"; then
             echo "::error::转译清单仍是未剥离的 cleanText（广告会写进 MP4）"
+            MISS=1
+          fi
+          # 【第五十九轮】播放页加强版去广告（超级过滤脚本）
+          chk ${P}lib/core/m3u8_ad_filter.dart "class SuperFilterResult" "superFilterAdsFromM3U8(" "dynamicThreshold" "super-safety-cap" "boosted.removed" "final SuperFilterResult boosted = superFilterAdsFromM3U8(scored)"
+          if grep -qF "filter(scored, dropAdSegments: false)" ${P}lib/core/m3u8_ad_filter.dart; then
+            echo "::error::加强版去广告未接入清单链路（仍用旧 scored 文本）"
+            MISS=1
+          fi
+          n59=$(grep -cF "final SuperFilterResult boosted = superFilterAdsFromM3U8(scored)" ${P}lib/core/m3u8_ad_filter.dart)
+          if [ "$n59" != "2" ]; then
+            echo "::error::加强版去广告必须同时接入播放页与下载侧（当前 $n59 处）"
             MISS=1
           fi
           # 【第五十八轮】下载广告风险提示
@@ -240,7 +251,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第五十八轮（下载广告风险提示 / 服务端过滤优先 / 去广告稳定性 / 内容级 PTS / 转译零联网 / 源中文名 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第五十九轮（播放页加强版去广告 / 下载广告风险提示 / 服务端过滤优先 / 去广告稳定性 / 内容级 PTS / 转译零联网 / 源中文名 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

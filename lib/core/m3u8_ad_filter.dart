@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
@@ -127,6 +128,34 @@ class _CleanOne {
   final int removed;
   const _CleanOne(
       {required this.raw, required this.text, required this.removed});
+}
+
+/// 【第五十九轮】加强版去广告（超级过滤脚本）的返回结果。
+class SuperFilterResult {
+  final String text;
+  final int removed;
+  final String reason;
+  const SuperFilterResult(
+      {required this.text, this.removed = 0, this.reason = ''});
+}
+
+class _SuperSeg {
+  final int index;
+  final int startLine;
+  final int endLine;
+  final double duration;
+  final bool hasDiscontinuity;
+  final bool hasMap;
+  double adScore = 0;
+  bool isAd = false;
+  _SuperSeg({
+    required this.index,
+    required this.startLine,
+    required this.endLine,
+    required this.duration,
+    required this.hasDiscontinuity,
+    required this.hasMap,
+  });
 }
 
 class M3u8AdFilter {
@@ -686,6 +715,202 @@ class M3u8AdFilter {
     return out.join('\n');
   }
 
+
+  /// 【第五十九轮】加强版去广告：MoonTVPlus 超级 M3U8 广告过滤脚本
+  /// （后台 CustomAdFilterCode / SuperFilterAdsFromM3U8）的等价 Dart 移植。
+  ///
+  /// 与 [superStripSegments]（按 DISCONTINUITY 段做多维评分）不同，这份是
+  /// **逐分片**的统计判定：解析结构 → avg/stdDev/p10/p90 → Z-score 时长
+  /// 异常 + 位置异常 + 不连续标记综合打分 → 动态阈值裁决 → 重建并更新头部。
+  ///
+  /// 三处安全增强（不改脚本评分语义，只防止破坏既有能力）：
+  ///   1. EXTINF 后向前定位真实 URL，夹着的 KEY / MAP / BYTERANGE 行一并
+  ///      纳入保留行（脚本只认紧跟的下一行，遇夹标签会误删正片分片）
+  ///   2. rebuild 额外保留 KEY / MAP / BYTERANGE 等持续生效标签，AES 不失效
+  ///   3. 删除量 > 30% 或过滤后为空 → 整体放弃，宁可留广告绝不删正片
+  static SuperFilterResult superFilterAdsFromM3U8(String content,
+      {String? regexFilter}) {
+    if (content.isEmpty) return const SuperFilterResult(text: '');
+    try {
+      String processed = content;
+      if (regexFilter != null && regexFilter.isNotEmpty) {
+        try {
+          final RegExp re = RegExp(regexFilter, caseSensitive: false);
+          processed = processed.replaceAllMapped(re, (_) => '');
+        } catch (_) {}
+      }
+      final List<String> lines = processed.split('\n');
+      final List<_SuperSeg> segments = <_SuperSeg>[];
+      int headerMainCount = 0;
+      bool disc = false;
+      bool map = false;
+      int idx = 0;
+      for (int i = 0; i < lines.length; i++) {
+        final String t = lines[i].trim();
+        // 脚本 headers.main：前 10 行里的 #EXT 头信息（EXTINF 除外，
+        // 否则短清单的靠前分片会被当成头部，rebuild 时被误删）。
+        if (i < 10 && t.startsWith('#EXT') && !t.startsWith('#EXTINF:')) {
+          headerMainCount++;
+          continue;
+        }
+        if (t.startsWith('#EXT-X-MAP:')) {
+          map = true;
+          continue;
+        }
+        if (_isDisc(t)) {
+          disc = true;
+          continue;
+        }
+        if (t.startsWith('#EXTINF:')) {
+          final Match? m = RegExp(r'#EXTINF:([\d.]+)').firstMatch(t);
+          int j = i + 1;
+          bool found = false;
+          while (j < lines.length) {
+            final String u = lines[j].trim();
+            if (u.startsWith('#EXTINF:')) break;
+            if (u.isNotEmpty && !u.startsWith('#')) {
+              found = true;
+              break;
+            }
+            j++;
+          }
+          if (m != null && found) {
+            segments.add(_SuperSeg(
+              index: idx++,
+              startLine: i,
+              endLine: j,
+              duration: double.tryParse(m.group(1)!) ?? 0,
+              hasDiscontinuity: disc,
+              hasMap: map,
+            ));
+            disc = false;
+            map = false;
+            i = j;
+          }
+        }
+      }
+      if (segments.isEmpty) {
+        return SuperFilterResult(text: processed, reason: 'super-no-segment');
+      }
+
+      // ---- calculateSegmentStats ----
+      final List<double> durations =
+          segments.map((_SuperSeg s) => s.duration).toList();
+      final double total =
+          durations.fold<double>(0, (double a, double b) => a + b);
+      final double avg = total / durations.length;
+      final double variance = durations
+              .map((double d) => (d - avg) * (d - avg))
+              .fold<double>(0, (double a, double b) => a + b) /
+          durations.length;
+      final double stdDev = math.sqrt(variance);
+      final List<double> sorted = List<double>.from(durations)..sort();
+      final double p10 = sorted[(durations.length * 0.1).floor()];
+      // p90 脚本有统计但未参与判定，保留等价结构。
+      // ignore: unused_local_variable
+      final double p90 = sorted[(durations.length * 0.9).floor()];
+
+      // ---- analyzeSegments ----
+      final int n = segments.length;
+      for (final _SuperSeg s in segments) {
+        final double deviation = (s.duration - avg).abs();
+        final double zScore = stdDev == 0 ? 0 : deviation / stdDev;
+        final double durationAbnormality = math.min(1.0, zScore / 3);
+        double positionFactor = 0;
+        if (s.index < 3 && s.duration < p10) {
+          positionFactor = 0.8;
+        } else if (s.index > n - 3 && s.duration < p10) {
+          positionFactor = 0.5;
+        }
+        final double discontinuityFactor = s.hasDiscontinuity ? 0.3 : 0;
+        s.adScore = math.min(1.0,
+            durationAbnormality * 0.6 +
+                positionFactor * 0.3 +
+                discontinuityFactor * 0.1);
+        s.isAd = s.adScore > 0.65;
+      }
+
+      // ---- applyFilterDecision ----
+      const double baseThreshold = 0.65;
+      final double dynamicThreshold = avg == 0
+          ? double.nan
+          : math.min(0.8, math.max(0.5, baseThreshold - (stdDev / avg) * 0.2));
+      final List<_SuperSeg> kept = <_SuperSeg>[];
+      for (final _SuperSeg s in segments) {
+        if (s.isAd && s.adScore > dynamicThreshold) continue;
+        if (s.duration < 1.0 && s.index > 3) continue;
+        kept.add(s); // hasMap 分片保留（脚本语义）
+      }
+      final int removed = segments.length - kept.length;
+      // 安全增强 3：超帽 / 清空 → 整体放弃，绝不删正片
+      if (kept.isEmpty || removed * 100 > segments.length * 30) {
+        return SuperFilterResult(
+            text: processed, reason: 'super-safety-cap');
+      }
+
+      // ---- rebuildM3U8 ----
+      final Set<int> keep = <int>{};
+      for (int k = 0; k < headerMainCount; k++) keep.add(k);
+      for (final _SuperSeg s in kept) {
+        for (int k = s.startLine; k <= s.endLine; k++) keep.add(k);
+      }
+      const List<String> criticalTags = <String>[
+        '#EXT-X-VERSION',
+        '#EXT-X-TARGETDURATION',
+        '#EXT-X-MEDIA-SEQUENCE',
+        '#EXT-X-PLAYLIST-TYPE',
+        '#EXT-X-ENDLIST',
+        // 安全增强 2：持续生效标签，删了会破坏 AES 解密 / fMP4 解码
+        '#EXT-X-KEY',
+        '#EXT-X-MAP',
+        '#EXT-X-BYTERANGE',
+        '#EXT-X-DISCONTINUITY-SEQUENCE',
+        '#EXT-X-INDEPENDENT-SEGMENTS',
+        '#EXT-X-START',
+        '#EXT-X-STREAM-INF',
+        '#EXT-X-MEDIA',
+      ];
+      for (int k = 0; k < lines.length; k++) {
+        final String t = lines[k].trim();
+        if (criticalTags.any((String tag) => t.startsWith(tag))) keep.add(k);
+      }
+      final List<String> out = <String>[];
+      for (int k = 0; k < lines.length; k++) {
+        if (keep.contains(k)) out.add(lines[k]);
+      }
+      // updateM3U8Headers
+      double maxDuration = 0;
+      for (final _SuperSeg s in kept) {
+        if (s.duration > maxDuration) maxDuration = s.duration;
+      }
+      for (int k = 0; k < out.length; k++) {
+        if (out[k].trim().startsWith('#EXT-X-TARGETDURATION')) {
+          out[k] = '#EXT-X-TARGETDURATION:${maxDuration.ceil()}';
+          break;
+        }
+      }
+      if (kept.first.index > 0) {
+        for (int k = 0; k < out.length; k++) {
+          if (out[k].trim().startsWith('#EXT-X-MEDIA-SEQUENCE')) {
+            out[k] = '#EXT-X-MEDIA-SEQUENCE:${kept.first.index}';
+            break;
+          }
+        }
+      }
+      return SuperFilterResult(
+        text: out.join('\n'),
+        removed: removed,
+        reason: removed > 0 ? 'super-zscore' : '',
+      );
+    } catch (_) {
+      // 降级方案：网页端基础过滤（删 DISC 行 + 关键字 EXTINF/URL 块）
+      return SuperFilterResult(
+        text: filter(content, dropAdSegments: false),
+        reason: 'super-fallback',
+      );
+    }
+  }
+
   /// 【第四十一轮】播放页与下载侧共用的「一份清单」处理结果。
   /// 下载侧不再自己写一套过滤差异，直接拿播放页同一条链路的产出。
   static Future<_CleanOne> _cleanOne(String url) async {
@@ -702,11 +927,16 @@ class M3u8AdFilter {
     // 【第五十四轮】与 fetchRawForDownload 完全相同的顺序：
     // 绝对化 → CUE/异域段 → 多维段评分 → 网页端关键字规则。
     final String scored = superStripSegments(stripped.text);
-    final String clean = filter(scored, dropAdSegments: false);
+    // 【第五十九轮】加强版去广告：逐分片 Z-score + 位置 + DISC 打分，
+    // 动态阈值裁决后重建清单；与 fetchRawForDownload 同顺序同真源。
+    final SuperFilterResult boosted = superFilterAdsFromM3U8(scored);
+    final String clean = filter(boosted.text, dropAdSegments: false);
     return _CleanOne(
         raw: raw,
         text: clean,
-        removed: stripped.removed + removedCount(scored));
+        removed: stripped.removed +
+            removedCount(boosted.text) +
+            boosted.removed);
   }
 
   /// 下载侧入口：返回「播放页正在播的那份清单」——同一抓包方式、
@@ -822,9 +1052,12 @@ class M3u8AdFilter {
       // 全部 DISC 行（网页端去广告语义），下载侧必须逐字节同源；
       // 否则本地化清单带着 DISC，ffmpeg 会把广告段当合法不连续段写进 MP4。
       final String scored = superStripSegments(stripped.text);
+      // 【第五十九轮】与播放页 _cleanOne 完全相同的加强版过滤顺序，
+      // cleanText 逐字节同源，不制造播放/下载分叉。
+      final SuperFilterResult boosted = superFilterAdsFromM3U8(scored);
       return RawPlaylist(
         text: abs,
-        cleanText: filter(scored, dropAdSegments: false),
+        cleanText: filter(boosted.text, dropAdSegments: false),
         baseUrl: url,
       );
     }
