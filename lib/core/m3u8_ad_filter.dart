@@ -97,6 +97,15 @@ class RawPlaylist {
   });
 }
 
+/// 【第五十七轮】服务端去广告判定结果：只拿「服务端删了哪几片」，
+/// 分片仍由 App 直连 CDN 下载，不经服务端、不占服务端流量。
+class ServerAdResult {
+  final bool valid;
+  final Set<String> adSpecs;
+  final String reason;
+  const ServerAdResult(this.valid, this.adSpecs, this.reason);
+}
+
 /// 本地剥离的**标记**结果：广告分片 URL 集合 + 已剥离的干净清单文本。
 /// 只影响「哪些分片写进本地化清单」，绝不影响「下哪些分片」。
 class AdMarkResult {
@@ -740,10 +749,26 @@ class M3u8AdFilter {
 
   /// 在线播放入口：返回「已经去广告」的可播放地址。
   /// 失败时静默回退原始 URL，绝不让播放页白屏。
-  static Future<String> prepare(String originalUrl) async {
+  static Future<String> prepare(String originalUrl,
+      {Future<String> Function()? proxyFetch}) async {
     try {
       final _CleanOne first = await _cleanOne(originalUrl);
       String clean = first.text;
+      // 【第五十七轮】在线播放同样以服务端判定优先：站长后台配的
+      // 自定义去广告脚本由服务端代理执行，客户端只拿「删哪几片」的
+      // 结论，再在本地清单上剔除。分片仍直连 CDN，播放器侧零改动。
+      if (proxyFetch != null && !clean.contains('#EXT-X-STREAM-INF')) {
+        try {
+          final String prox = await proxyFetch();
+          if (prox.isNotEmpty) {
+            final String abs = _absolutize(first.raw, Uri.parse(originalUrl));
+            final ServerAdResult sr = serverAdSpecs(abs, prox);
+            if (sr.valid && sr.adSpecs.isNotEmpty) {
+              clean = dropSegmentsBySpec(clean, sr.adSpecs);
+            }
+          }
+        } catch (_) {}
+      }
 
       // 主清单：自己抓第一份子清单、同样过滤，再把子清单地址改成本地文件。
       // 否则播放器会去请求未过滤的原始子清单，广告又回来了。
@@ -830,6 +855,81 @@ class M3u8AdFilter {
     }
     return AdMarkResult(
         cleanText: cleanText, adUrls: ads, removed: ads.length, reason: 'player-aligned');
+  }
+
+  /// 【第五十七轮】服务端过滤结果：只拿「服务端删了哪几片」这个判定，
+  /// 分片仍由 App 直连 CDN 下载（不经过服务端）。
+  static ServerAdResult serverAdSpecs(String rawAbsText, String proxyText) {
+    if (!proxyText.contains('#EXTM3U')) {
+      return const ServerAdResult(false, <String>{}, '服务端代理未返回有效清单');
+    }
+    final Set<String> all = _specsOf(rawAbsText, unproxy: false);
+    final Set<String> kept = _specsOf(proxyText, unproxy: true);
+    if (all.isEmpty || kept.isEmpty) {
+      return const ServerAdResult(
+          false, <String>{}, '服务端代理清单无分片（可能是主清单）');
+    }
+    final Set<String> inter = kept.intersection(all);
+    // 与原始清单不是同一份（换了清晰度/滑动窗口）→ 绝不拿它当判定。
+    if (inter.length * 100 < kept.length * 50) {
+      return const ServerAdResult(
+          false, <String>{}, '服务端代理清单与本集清单不一致，已放弃');
+    }
+    final Set<String> ads = all.difference(kept);
+    if (ads.isEmpty) {
+      return const ServerAdResult(
+          true, <String>{}, '服务端过滤未删分片（未配自定义脚本或该源无广告）');
+    }
+    // 删太多通常是代理只回了一份短窗口清单，不是真去广告。
+    if (ads.length * 100 > all.length * 40) {
+      return const ServerAdResult(
+          false, <String>{}, '服务端删片比例异常，已放弃以防删正片');
+    }
+    return ServerAdResult(true, ads,
+        '服务端过滤：剥离 ${ads.length} 片 / 共 ${all.length} 片');
+  }
+
+  /// 提取清单里的分片 spec（URL，BYTERANGE 片为 `URL|#EXT-X-BYTERANGE:...`）。
+  /// 口径与 [dropSegmentsBySpec] / 下载队列完全一致。
+  /// [unproxy] 为 true 时把代理 URL 里 `url=` 参数 decode 还原成源站 URL。
+  static Set<String> _specsOf(String text, {bool unproxy = false}) {
+    final List<String> lines = const LineSplitter()
+        .convert(text)
+        .map((String e) => e.trim())
+        .where((String e) => e.isNotEmpty)
+        .toList();
+    final Set<String> out = <String>{};
+    String range = '';
+    bool pending = false;
+    for (final String l in lines) {
+      if (l.startsWith('#EXTINF:')) {
+        pending = true;
+        range = '';
+      } else if (l.startsWith('#EXT-X-BYTERANGE')) {
+        range = l;
+      } else if (!l.startsWith('#') && pending) {
+        final String u = unproxy ? _unproxyUrl(l) : l;
+        if (u.isNotEmpty) out.add(range.isEmpty ? u : '$u|$range');
+        pending = false;
+        range = '';
+      }
+    }
+    return out;
+  }
+
+  /// 代理型清单会把分片重写成 `/api/proxy-m3u8?url=<encoded>&source=...`。
+  /// 这里把 `url=` 里的原始 CDN 地址还原出来（最多两层），用于和本地
+  /// 原始清单做差集；不用于实际下载。
+  static String _unproxyUrl(String line) {
+    String u = line;
+    for (int i = 0; i < 3; i++) {
+      final Uri? uri = Uri.tryParse(u);
+      if (uri == null) break;
+      final String? inner = uri.queryParameters['url'];
+      if (inner == null || inner.isEmpty) break;
+      u = inner;
+    }
+    return u;
   }
 
   /// 【第五十五轮 A 方案】按 spec 口径从清单里剔除 PTS 冲突的广告分片。

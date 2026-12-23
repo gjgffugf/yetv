@@ -208,7 +208,12 @@ class _PlayerPageState extends State<PlayerPage> {
     String playUrl = _playUrl;
     if (!widget.offline && playUrl.contains('.m3u8')) {
       if (mounted) setState(() => _step = '正在去除广告分片…');
-      playUrl = await M3u8AdFilter.prepare(playUrl);
+      playUrl = await M3u8AdFilter.prepare(playUrl,
+          proxyFetch: () async {
+        final ({String path, String body}) r =
+            await widget.api.proxyM3u8(playUrl, source: widget.source);
+        return r.body;
+      });
     }
     // 去广告是网络请求，期间用户极可能已经返回：这里必须停手，
     // 否则下面会在已销毁的页面上创建 controller 并 play()。

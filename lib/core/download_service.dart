@@ -9,6 +9,8 @@ import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'api.dart';
+import 'prefs.dart';
 import 'ffmpeg_bridge.dart';
 import 'm3u8_ad_filter.dart';
 import 'pts_ad_detector.dart';
@@ -316,6 +318,10 @@ class FrozenManifest {
   /// 【第五十六轮】由 r55 旧冻结清单读回时置 true：强制用新算法重判，
   /// 但**不重抓清单、不重下分片**（同一份 rawText / seg 缓存仍有效）。
   final bool reDetect;
+  /// 【第五十七轮】服务端代理判定删掉的分片数；>0 时以服务端判定为准，
+  /// 不再叠加客户端 PTS/编码指纹检测，避免两套判定互相覆盖。
+  final int serverRemoved;
+  final String serverPath;
   const FrozenManifest({
     required this.rawText,
     required this.cleanText,
@@ -325,6 +331,8 @@ class FrozenManifest {
     this.reason = '',
     this.ptsAdSpecs = const <String>[],
     this.reDetect = false,
+    this.serverRemoved = 0,
+    this.serverPath = '',
   });
   FrozenManifest withPtsAdSpecs(List<String> specs) => FrozenManifest(
         rawText: rawText,
@@ -335,6 +343,8 @@ class FrozenManifest {
         reason: reason,
         ptsAdSpecs: specs,
         reDetect: false,
+        serverRemoved: serverRemoved,
+        serverPath: serverPath,
       );
 }
 
@@ -381,6 +391,9 @@ class DownloadService extends ChangeNotifier {
   Directory? _dir;
 
   late final Dio _dio;
+  /// 【第五十七轮】服务端去广告判定：独立 Api（共享同一份 Prefs），
+  /// 只在抓清单时发一次代理请求，不参与分片下载。
+  late final Api _api = Api(Prefs());
   static const _ua =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
 
@@ -891,7 +904,7 @@ class DownloadService extends ChangeNotifier {
   /// 【第四十九轮】schema 校验：r48 冻结的 cleanText 由下载侧自己判定
   /// （口径与播放页分叉），必须作废重抓，否则升级后旧的续传任务里
   /// 广告还在。第四十七轮那种只有 text/segments 的格式同样作废。
-  static const String _frozenSchema = 'v56-pts-stable';
+  static const String _frozenSchema = 'v57-server-adfilter';
 
   Future<FrozenManifest?> _readFrozen(DownloadTask t) async {
     try {
@@ -901,7 +914,10 @@ class DownloadService extends ChangeNotifier {
       final String schema = (m['schema'] ?? '') as String;
       // 【第五十六轮】r55 的冻结清单内容仍可用，但判定结果可能是
       // 被永久固化的空结论，必须重判一次（不重抓、不重下）。
-      final bool reDetect = schema == 'v55-pts-aligned';
+      // 【第五十七轮】r56 冻结清单内容仍可用（分片缓存有效），标记重判
+      // 让升级后的任务有机会走一次服务端判定，但绝不重抓、不重下。
+      final bool reDetect = schema == 'v55-pts-aligned' ||
+          schema == 'v56-pts-stable';
       if (schema != _frozenSchema && !reDetect) return null;
       final String raw = (m['rawText'] ?? '') as String;
       final String clean = (m['cleanText'] ?? '') as String;
@@ -929,6 +945,8 @@ class DownloadService extends ChangeNotifier {
             .map((dynamic e) => e.toString())
             .toList(),
         reDetect: reDetect,
+        serverRemoved: (m['serverRemoved'] ?? 0) as int,
+        serverPath: (m['serverPath'] ?? '') as String,
       );
     } catch (_) {
       return null;
@@ -949,6 +967,8 @@ class DownloadService extends ChangeNotifier {
       'adUrls': cp.adUrls,
       'reason': cp.reason,
       'ptsAdSpecs': cp.ptsAdSpecs,
+      'serverRemoved': cp.serverRemoved,
+      'serverPath': cp.serverPath,
     }), flush: true);
     await tmp.rename(f.path);
   }
@@ -1505,20 +1525,48 @@ class DownloadService extends ChangeNotifier {
       final Directory segDir = await _segDirOf(t);
       if (await segDir.exists()) await segDir.delete(recursive: true);
       final RawPlaylist rp = await M3u8AdFilter.fetchRawForDownload(t.url);
+      // 【第五十七轮】服务端过滤优先：只取「服务端删了哪几片」的判定，
+      // 分片仍由 App 直连 CDN 下载，后台速度/断点续传不变。
+      String cleanText = rp.cleanText;
+      int serverRemoved = 0;
+      String serverPath = '';
+      String serverReason = '';
+      try {
+        final ({String path, String body}) prox =
+            await _api.proxyM3u8(t.url, source: t.source);
+        if (prox.body.isNotEmpty) {
+          final ServerAdResult sr =
+              M3u8AdFilter.serverAdSpecs(rp.text, prox.body);
+          serverPath = prox.path;
+          serverReason = sr.reason;
+          if (sr.valid && sr.adSpecs.isNotEmpty) {
+            cleanText = M3u8AdFilter.dropSegmentsBySpec(
+                rp.cleanText, sr.adSpecs);
+            serverRemoved = sr.adSpecs.length;
+          }
+        }
+      } catch (_) {
+        serverReason = '服务端代理不可用，已回退本地检测';
+      }
       final AdMarkResult mark =
-          M3u8AdFilter.markAdSegments(rp.text, rp.cleanText);
+          M3u8AdFilter.markAdSegments(rp.text, cleanText);
       cp = FrozenManifest(
         rawText: rp.text,
-        cleanText: rp.cleanText,
+        cleanText: cleanText,
         baseUrl: rp.baseUrl,
         adUrls: mark.adUrls,
         removed: mark.removed,
-        reason: mark.reason,
+        reason: serverReason.isNotEmpty ? serverReason : mark.reason,
+        serverRemoved: serverRemoved,
+        serverPath: serverPath,
       );
+      t.adReason = serverReason;
       await _freeze(t, cp);
       final int n = CleanPlaylist.segmentsOf(cp.rawText).length;
       t.message = cp.removed > 0
-          ? '已标记 ${cp.removed} 个广告分片 · 待下载全部 $n 个'
+          ? (cp.serverRemoved > 0
+              ? '服务端已标记 ${cp.serverRemoved} 个广告分片 · 待下载全部 $n 个'
+              : '已标记 ${cp.removed} 个广告分片 · 待下载全部 $n 个')
           : '清单检查完成 · 待下载 $n 个分片';
     } else {
       t.message = '断点续传 · 复用已冻结清单（${CleanPlaylist.segmentsOf(cp.rawText).length} 个分片）';
@@ -1773,6 +1821,14 @@ class DownloadService extends ChangeNotifier {
   Future<FrozenManifest> _ensurePtsAds(DownloadTask t, FrozenManifest cp,
       Directory segDir, Map<String, String> segFiles, List<String> lines) async {
     if (cp.ptsAdSpecs.isNotEmpty) return cp;
+    // 【第五十七轮】服务端已给出判定（删了片）→ 以服务端为准，
+    // 不再跑客户端检测叠加，避免两套规则互相覆盖、误删正片。
+    if (cp.serverRemoved > 0) {
+      t.adReason = cp.reason.isNotEmpty
+          ? cp.reason
+          : '服务端过滤已剥离 ${cp.serverRemoved} 片';
+      return cp;
+    }
     final File doneFile = _ptsDoneFile(segDir);
     if (cp.reDetect && await doneFile.exists()) {
       try { await doneFile.delete(); } catch (_) {}

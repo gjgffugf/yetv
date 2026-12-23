@@ -314,14 +314,67 @@ class Api {
   }
 
   /// 带状态码/原始文本的诊断请求（原版 getRaw）
-  Future<({int code, String body})> raw(String path) async {
+  Future<({int code, String body})> raw(String path,
+      {Map<String, String>? params}) async {
     try {
       final r = await _dio.get(await _url(path),
+          queryParameters: params,
           options: Options(headers: await _headers()));
       return (code: r.statusCode ?? 0, body: '${r.data}');
     } catch (e) {
       return (code: -1, body: '$e');
     }
+  }
+
+  /// 【第五十七轮】服务端代理清单：网页端「去广告」按钮背后的同一条
+  /// 链路。按候选路径依次请求，返回第一份有效 m3u8 正文。
+  ///
+  /// 只拿清单文本、不让服务端代管分片：分片仍由 App 直连 CDN 下载，
+  /// 后台下载速度与断点续传完全不变，也不增加服务端流量。
+  Future<({String path, String body})> proxyM3u8(String url,
+      {String source = ''}) async {
+    final Map<String, String> base = <String, String>{
+      'url': url,
+      if (source.isNotEmpty) 'source': source,
+    };
+    for (final String p in <String>[
+      '/api/proxy-m3u8',
+      '/api/proxy/adfree/m3u8',
+      '/api/ad-free/m3u8',
+    ]) {
+      final ({int code, String body}) r = await raw(p, params: base);
+      if (r.code >= 200 && r.code < 300 && r.body.contains('#EXTM3U')) {
+        return (path: p, body: r.body);
+      }
+    }
+    // 部分部署要求显式 adblock=true 才执行过滤
+    for (final String p in <String>[
+      '/api/proxy-m3u8',
+      '/api/proxy/adfree/m3u8',
+    ]) {
+      final ({int code, String body}) r = await raw(p,
+          params: <String, String>{...base, 'adblock': 'true'});
+      if (r.code >= 200 && r.code < 300 && r.body.contains('#EXTM3U')) {
+        return (path: '$p?adblock', body: r.body);
+      }
+    }
+    return (path: '', body: '');
+  }
+
+  /// 【第五十七轮】站长是否在后台配了自定义去广告脚本。
+  /// /api/ad-filter 是公开接口（无需站长权限），下发 code + version。
+  /// 仅用于诊断展示，不执行脚本（App 没有 JS 引擎，由服务端代理执行）。
+  Future<({int version, bool configured})> adFilterStatus() async {
+    try {
+      final dynamic j = await get('/api/ad-filter');
+      if (j is Map) {
+        final Map<String, dynamic> m = Map<String, dynamic>.from(j);
+        final int v = int.tryParse('${m['version'] ?? m['Version'] ?? 0}') ?? 0;
+        final String code = _s(m, ['code', 'Code', 'customAdFilterCode']);
+        return (version: v, configured: v > 0 || code.isNotEmpty);
+      }
+    } catch (_) {}
+    return (version: 0, configured: false);
   }
 
   // ---------------- 业务接口 ----------------
