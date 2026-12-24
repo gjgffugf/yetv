@@ -170,6 +170,15 @@ jobs:
             echo "::error::加强版仍用 30% 宽松安全帽（可能删正片）"
             MISS=1
           fi
+          # 【第六十轮补丁】静态分析编译错误防回归
+          if grep -qF "final Api api;" ${P}lib/ui/player.dart && ! grep -qF "import '../core/api.dart';" ${P}lib/ui/player.dart; then
+            echo "::error::player.dart 缺 api.dart import（Undefined class 'Api'）"
+            MISS=1
+          fi
+          if grep -qF "late final Api _api" ${P}lib/core/download_service.dart; then
+            echo "::error::download_service.dart 残留未使用 _api 字段（unused_field）"
+            MISS=1
+          fi
           # 【第五十八轮】下载广告风险提示
           chk ${P}lib/ui/player.dart "下载的视频可能有广告，请勿相信视频中的广告" "Icons.warning_amber_rounded" "duration: const Duration(seconds: 5)"
           chk ${P}lib/ui/downloads.dart "下载的视频可能有广告，请勿相信视频中的广告" "itemCount: dl.tasks.length + 1"

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import '../core/api.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
 import '../core/download_service.dart';

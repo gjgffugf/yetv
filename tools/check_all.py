@@ -2596,6 +2596,24 @@ def check_ui_and_download_fixes():
         if "removed * 100 > segments.length * 30" in af60:
             add("E", "加强版仍用 30% 宽松安全帽（可能删正片）")
     info.append("第六十轮：加强版正片保护 / DISC 独立段成群判定 / 10% 安全帽 检查完成")
+    # ---- 第六十轮补丁：静态分析编译错误防回归 ----
+    # player.dart 仍有 `final Api api;`（三处调用点都传 api），
+    # api.dart 的 import 不能随服务端代理判定一起删掉。
+    pl60p = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    ds60p = _read(F("lib/core/download_service.dart",
+                    "YETVPlusFlutter/lib/core/download_service.dart"))
+    if pl60p:
+        if "final Api api;" not in pl60p:
+            add("E", "player.dart 缺 final Api api（构造参数/调用点会失配）")
+        if "import '../core/api.dart';" not in pl60p:
+            add("E", "player.dart 缺 api.dart import（Undefined class 'Api'）")
+    if ds60p:
+        if "late final Api _api" in ds60p:
+            add("E", "download_service.dart 残留未使用的 _api 字段（unused_field 告警）")
+        if "import 'api.dart';" in ds60p:
+            add("E", "download_service.dart 残留未使用的 api.dart import")
+    info.append("第六十轮补丁：Api import / 未使用字段清理 检查完成")
+
 
 
 

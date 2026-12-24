@@ -9,7 +9,6 @@ import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'api.dart';
 import 'prefs.dart';
 import 'ffmpeg_bridge.dart';
 import 'm3u8_ad_filter.dart';
@@ -391,9 +390,6 @@ class DownloadService extends ChangeNotifier {
   Directory? _dir;
 
   late final Dio _dio;
-  /// 【第五十七轮】服务端去广告判定：独立 Api（共享同一份 Prefs），
-  /// 只在抓清单时发一次代理请求，不参与分片下载。
-  late final Api _api = Api(Prefs());
   static const _ua =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36';
 
