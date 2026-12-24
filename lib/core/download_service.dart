@@ -1525,29 +1525,11 @@ class DownloadService extends ChangeNotifier {
       final Directory segDir = await _segDirOf(t);
       if (await segDir.exists()) await segDir.delete(recursive: true);
       final RawPlaylist rp = await M3u8AdFilter.fetchRawForDownload(t.url);
-      // 【第五十七轮】服务端过滤优先：只取「服务端删了哪几片」的判定，
-      // 分片仍由 App 直连 CDN 下载，后台速度/断点续传不变。
-      String cleanText = rp.cleanText;
-      int serverRemoved = 0;
-      String serverPath = '';
-      String serverReason = '';
-      try {
-        final ({String path, String body}) prox =
-            await _api.proxyM3u8(t.url, source: t.source);
-        if (prox.body.isNotEmpty) {
-          final ServerAdResult sr =
-              M3u8AdFilter.serverAdSpecs(rp.text, prox.body);
-          serverPath = prox.path;
-          serverReason = sr.reason;
-          if (sr.valid && sr.adSpecs.isNotEmpty) {
-            cleanText = M3u8AdFilter.dropSegmentsBySpec(
-                rp.cleanText, sr.adSpecs);
-            serverRemoved = sr.adSpecs.length;
-          }
-        }
-      } catch (_) {
-        serverReason = '服务端代理不可用，已回退本地检测';
-      }
+      // 【第六十轮】服务端代理去广告已停用：代理常返回另一个滑动窗口 /
+      // 不同清晰度的清单，差集把「代理清单里没有的正片分片」判成广告，
+      // 正是「有时候会删一些正片」的主因。cleanText 直接用播放页同款
+      // 本地去广告结果，分片仍直连 CDN，后台速度/断点续传不变。
+      final String cleanText = rp.cleanText;
       final AdMarkResult mark =
           M3u8AdFilter.markAdSegments(rp.text, cleanText);
       cp = FrozenManifest(
@@ -1556,11 +1538,11 @@ class DownloadService extends ChangeNotifier {
         baseUrl: rp.baseUrl,
         adUrls: mark.adUrls,
         removed: mark.removed,
-        reason: serverReason.isNotEmpty ? serverReason : mark.reason,
-        serverRemoved: serverRemoved,
-        serverPath: serverPath,
+        reason: mark.reason,
+        serverRemoved: 0,
+        serverPath: '',
       );
-      t.adReason = serverReason;
+      t.adReason = mark.reason;
       await _freeze(t, cp);
       final int n = CleanPlaylist.segmentsOf(cp.rawText).length;
       t.message = cp.removed > 0

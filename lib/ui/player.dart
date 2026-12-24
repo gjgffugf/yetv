@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-import '../core/api.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
 import '../core/download_service.dart';
@@ -208,12 +207,9 @@ class _PlayerPageState extends State<PlayerPage> {
     String playUrl = _playUrl;
     if (!widget.offline && playUrl.contains('.m3u8')) {
       if (mounted) setState(() => _step = '正在去除广告分片…');
-      playUrl = await M3u8AdFilter.prepare(playUrl,
-          proxyFetch: () async {
-        final ({String path, String body}) r =
-            await widget.api.proxyM3u8(playUrl, source: widget.source);
-        return r.body;
-      });
+      // 【第六十轮】不再向服务端代理要判定：代理清单与本地清单常不是
+      // 同一窗口，差集会误删正片。播放页只用本地去广告逻辑。
+      playUrl = await M3u8AdFilter.prepare(playUrl);
     }
     // 去广告是网络请求，期间用户极可能已经返回：这里必须停手，
     // 否则下面会在已销毁的页面上创建 controller 并 play()。

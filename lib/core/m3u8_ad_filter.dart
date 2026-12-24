@@ -148,6 +148,8 @@ class _SuperSeg {
   final bool hasMap;
   double adScore = 0;
   bool isAd = false;
+  /// 【第六十轮】按 DISCONTINUITY 切出的独立段编号，用于正片保护。
+  final int discGroup;
   _SuperSeg({
     required this.index,
     required this.startLine,
@@ -155,6 +157,7 @@ class _SuperSeg {
     required this.duration,
     required this.hasDiscontinuity,
     required this.hasMap,
+    required this.discGroup,
   });
 }
 
@@ -745,6 +748,7 @@ class M3u8AdFilter {
       bool disc = false;
       bool map = false;
       int idx = 0;
+      int group = 0;
       for (int i = 0; i < lines.length; i++) {
         final String t = lines[i].trim();
         // 脚本 headers.main：前 10 行里的 #EXT 头信息（EXTINF 除外，
@@ -759,6 +763,7 @@ class M3u8AdFilter {
         }
         if (_isDisc(t)) {
           disc = true;
+          group++;
           continue;
         }
         if (t.startsWith('#EXTINF:')) {
@@ -782,6 +787,7 @@ class M3u8AdFilter {
               duration: double.tryParse(m.group(1)!) ?? 0,
               hasDiscontinuity: disc,
               hasMap: map,
+              discGroup: group,
             ));
             disc = false;
             map = false;
@@ -817,10 +823,14 @@ class M3u8AdFilter {
         final double zScore = stdDev == 0 ? 0 : deviation / stdDev;
         final double durationAbnormality = math.min(1.0, zScore / 3);
         double positionFactor = 0;
-        if (s.index < 3 && s.duration < p10) {
-          positionFactor = 0.8;
-        } else if (s.index > n - 3 && s.duration < p10) {
-          positionFactor = 0.5;
+        // 【第六十轮】只给带 DISCONTINUITY 的独立段算位置因子：
+        // 正片片头/片尾常被切成短片，无 DISC 时该因子会误删正片。
+        if (s.hasDiscontinuity) {
+          if (s.index < 3 && s.duration < p10) {
+            positionFactor = 0.8;
+          } else if (s.index > n - 3 && s.duration < p10) {
+            positionFactor = 0.5;
+          }
         }
         final double discontinuityFactor = s.hasDiscontinuity ? 0.3 : 0;
         s.adScore = math.min(1.0,
@@ -835,15 +845,39 @@ class M3u8AdFilter {
       final double dynamicThreshold = avg == 0
           ? double.nan
           : math.min(0.8, math.max(0.5, baseThreshold - (stdDev / avg) * 0.2));
-      final List<_SuperSeg> kept = <_SuperSeg>[];
-      for (final _SuperSeg s in segments) {
-        if (s.isAd && s.adScore > dynamicThreshold) continue;
-        if (s.duration < 1.0 && s.index > 3) continue;
-        kept.add(s); // hasMap 分片保留（脚本语义）
+      // 脚本判定出的删除候选（先只做集合，不直接删）
+      final Set<int> rawDrop = <int>{};
+      for (int k = 0; k < segments.length; k++) {
+        final _SuperSeg sgm = segments[k];
+        if (sgm.isAd && sgm.adScore > dynamicThreshold) {
+          rawDrop.add(k);
+        } else if (sgm.duration < 1.0 && sgm.index > 3) {
+          rawDrop.add(k);
+        }
       }
-      final int removed = segments.length - kept.length;
-      // 安全增强 3：超帽 / 清空 → 整体放弃，绝不删正片
-      if (kept.isEmpty || removed * 100 > segments.length * 30) {
+      // 【第六十轮】正片保护：只删「DISC 独立段内成群的异常片」。
+      // 孤立异常片、主体连续段内的分片一律保留 —— 正片场景切换、
+      // 片头片尾的短分片几乎都是孤立或混在主体段里，不该被当作广告。
+      final Map<int, List<int>> groups = <int, List<int>>{};
+      for (int k = 0; k < segments.length; k++) {
+        (groups[segments[k].discGroup] ??= <int>[]).add(k);
+      }
+      final Set<int> finalDrop = <int>{};
+      groups.forEach((int g, List<int> ks) {
+        final List<int> drops = ks.where(rawDrop.contains).toList();
+        if (drops.length < 2) return;                    // 孤立片不删
+        if (drops.length * 100 < ks.length * 60) return; // 非整段异常
+        if (ks.any((int k) => segments[k].hasMap)) return; // fMP4 init 段
+        finalDrop.addAll(drops);
+      });
+      final List<_SuperSeg> kept = <_SuperSeg>[];
+      for (int k = 0; k < segments.length; k++) {
+        if (!finalDrop.contains(k)) kept.add(segments[k]);
+      }
+      final int removed = finalDrop.length;
+      // 【第六十轮】安全帽从 30% 收紧到 10%：贴片广告占比远低于此，
+      // 超帽/清空一律整体放弃，宁可留广告绝不删正片。
+      if (kept.isEmpty || removed * 100 > segments.length * 10) {
         return SuperFilterResult(
             text: processed, reason: 'super-safety-cap');
       }
@@ -979,27 +1013,13 @@ class M3u8AdFilter {
 
   /// 在线播放入口：返回「已经去广告」的可播放地址。
   /// 失败时静默回退原始 URL，绝不让播放页白屏。
-  static Future<String> prepare(String originalUrl,
-      {Future<String> Function()? proxyFetch}) async {
+  /// 【第六十轮】服务端代理去广告已停用：代理清单常是另一个滑动窗口 /
+  /// 不同清晰度，差集会把「窗口外没出现的正片分片」判成广告删掉。
+  /// 现在只走本地去广告逻辑（结构化剥离 → 段评分 → 加强版 → 网页端规则）。
+  static Future<String> prepare(String originalUrl) async {
     try {
       final _CleanOne first = await _cleanOne(originalUrl);
       String clean = first.text;
-      // 【第五十七轮】在线播放同样以服务端判定优先：站长后台配的
-      // 自定义去广告脚本由服务端代理执行，客户端只拿「删哪几片」的
-      // 结论，再在本地清单上剔除。分片仍直连 CDN，播放器侧零改动。
-      if (proxyFetch != null && !clean.contains('#EXT-X-STREAM-INF')) {
-        try {
-          final String prox = await proxyFetch();
-          if (prox.isNotEmpty) {
-            final String abs = _absolutize(first.raw, Uri.parse(originalUrl));
-            final ServerAdResult sr = serverAdSpecs(abs, prox);
-            if (sr.valid && sr.adSpecs.isNotEmpty) {
-              clean = dropSegmentsBySpec(clean, sr.adSpecs);
-            }
-          }
-        } catch (_) {}
-      }
-
       // 主清单：自己抓第一份子清单、同样过滤，再把子清单地址改成本地文件。
       // 否则播放器会去请求未过滤的原始子清单，广告又回来了。
       if (clean.contains('#EXT-X-STREAM-INF')) {

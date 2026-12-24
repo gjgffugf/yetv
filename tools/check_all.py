@@ -1866,7 +1866,7 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r59'" not in up38b:
+    if up38b and "kBuildRound = 'r60'" not in up38b:
         add("E", "构建轮次标记不是 r55（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
@@ -1933,8 +1933,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r59'" not in up40:
-        add("E", "构建轮次不是 r59")
+    if up40 and "kBuildRound = 'r60'" not in up40:
+        add("E", "构建轮次不是 r60")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1984,8 +1984,8 @@ def check_ui_and_download_fixes():
         if "M3u8AdFilter.fetchCleanForDownload(" in code41:
             add("E", "下载侧仍抓「剥离后」清单（会少下正片分片）")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r59'" not in up41:
-        add("E", "构建轮次不是 r59")
+    if up41 and "kBuildRound = 'r60'" not in up41:
+        add("E", "构建轮次不是 r60")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w41 = _read(wf41)
@@ -2029,8 +2029,8 @@ def check_ui_and_download_fixes():
         if "'$i.seg'" in code42 or '"$i.seg"' in code42:
             add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
     up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up42 and "kBuildRound = 'r59'" not in up42:
-        add("E", "构建轮次不是 r59")
+    if up42 and "kBuildRound = 'r60'" not in up42:
+        add("E", "构建轮次不是 r60")
     for wf42 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w42 = _read(wf42)
@@ -2092,8 +2092,8 @@ def check_ui_and_download_fixes():
     if ds43 and "_maybeStopForeground()" not in ds43:
         add("E", "download_service.dart 缺 _maybeStopForeground（唤醒锁不释放会耗电）")
     up43 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up43 and "kBuildRound = 'r59'" not in up43:
-        add("E", "构建轮次不是 r59")
+    if up43 and "kBuildRound = 'r60'" not in up43:
+        add("E", "构建轮次不是 r60")
     for wf43 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w43 = _read(wf43)
@@ -2124,8 +2124,8 @@ def check_ui_and_download_fixes():
         if "setState(() => _current = r);" in code44:
             add("E", "onSelect 仍同步换页（硬切会先于过渡动画发生）")
     up44 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up44 and "kBuildRound = 'r59'" not in up44:
-        add("E", "构建轮次不是 r59")
+    if up44 and "kBuildRound = 'r60'" not in up44:
+        add("E", "构建轮次不是 r60")
     for wf44 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w44 = _read(wf44)
@@ -2167,8 +2167,8 @@ def check_ui_and_download_fixes():
             if k not in mi45:
                 add("E", f"mirrors.init.gradle 缺 {k}")
     up45 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up45 and "kBuildRound = 'r59'" not in up45:
-        add("E", "构建轮次不是 r59")
+    if up45 and "kBuildRound = 'r60'" not in up45:
+        add("E", "构建轮次不是 r60")
     for wf45 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w45 = _read(wf45)
@@ -2208,8 +2208,8 @@ def check_ui_and_download_fixes():
             if k not in dt46:
                 add("E", f"detail.dart 缺 {k}（详情页进度不会随写盘即时刷新）")
     up46 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up46 and "kBuildRound = 'r59'" not in up46:
-        add("E", "构建轮次不是 r59")
+    if up46 and "kBuildRound = 'r60'" not in up46:
+        add("E", "构建轮次不是 r60")
     for wf46 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w46 = _read(wf46)
@@ -2245,8 +2245,8 @@ def check_ui_and_download_fixes():
             if k not in ds47:
                 add("E", f"download_service.dart 缺 {k}（冻结清单/原子分片未落地）")
     up47 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up47 and "kBuildRound = 'r59'" not in up47:
-        add("E", "构建轮次不是 r59")
+    if up47 and "kBuildRound = 'r60'" not in up47:
+        add("E", "构建轮次不是 r60")
     for wf47 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w47 = _read(wf47)
@@ -2293,8 +2293,8 @@ def check_ui_and_download_fixes():
             if k not in fb48:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（本地 HLS 清单主路径未落地）")
     up48 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up48 and "kBuildRound = 'r59'" not in up48:
-        add("E", "构建轮次不是 r59")
+    if up48 and "kBuildRound = 'r60'" not in up48:
+        add("E", "构建轮次不是 r60")
     for wf48 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w48 = _read(wf48)
@@ -2332,8 +2332,8 @@ def check_ui_and_download_fixes():
             if k not in ds49:
                 add("E", f"download_service.dart 缺 {k}（r49 下载后剥离未落地）")
     up49 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up49 and "kBuildRound = 'r59'" not in up49:
-        add("E", "构建轮次不是 r59")
+    if up49 and "kBuildRound = 'r60'" not in up49:
+        add("E", "构建轮次不是 r60")
     for wf49 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2373,8 +2373,8 @@ def check_ui_and_download_fixes():
             if k not in fb50:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（r50 时长证伪/三层转译未落地）")
     up50 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up50 and "kBuildRound = 'r59'" not in up50:
-        add("E", "构建轮次不是 r59")
+    if up50 and "kBuildRound = 'r60'" not in up50:
+        add("E", "构建轮次不是 r60")
     for wf50 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2511,22 +2511,25 @@ def check_ui_and_download_fixes():
                   "'adblock': 'true'", "queryParameters: params"):
             if k not in ap57:
                 add("E", f"api.dart 缺 {k}（服务端代理通道未落地）")
+    # 【第六十轮】服务端代理去广告已停用（差集会把窗口外正片判成广告），
+    # 接口/方法定义保留兼容，但不得再参与去广告判定。
     if af57:
         for k in ("class ServerAdResult", "serverAdSpecs(", "_unproxyUrl(",
-                  "proxyFetch"):
+                  "static Future<String> prepare(String originalUrl)"):
             if k not in af57:
-                add("E", f"m3u8_ad_filter.dart 缺 {k}（服务端差集/在线注入未落地）")
+                add("E", f"m3u8_ad_filter.dart 缺 {k}（兼容结构/播放页入口异常）")
     if ds57:
         for k in ("v57-server-adfilter", "serverRemoved", "serverPath",
-                  "_api.proxyM3u8(", "dropSegmentsBySpec(",
-                  "if (cp.serverRemoved > 0)"):
+                  "dropSegmentsBySpec(", "if (cp.serverRemoved > 0)"):
             if k not in ds57:
-                add("E", f"download_service.dart 缺 {k}（服务端判定未落地）")
+                add("E", f"download_service.dart 缺 {k}（冻结兼容/本地剔除异常）")
         if "!(await " in ds57:
             add("E", "download_service.dart 仍有 !(await ...) 语法陷阱")
-    if pl57 and "proxyFetch:" not in pl57:
-        add("E", "player.dart 未注入服务端代理清单")
-    info.append("第五十七轮：服务端过滤优先 / 差集判定 / 直连分片不绕服务端 检查完成")
+        if "_api.proxyM3u8(" in ds57:
+            add("E", "download_service.dart 仍调用服务端代理判定（会误删正片）")
+    if pl57 and "proxyFetch:" in pl57:
+        add("E", "player.dart 仍在向服务端代理要去广告判定（会误删正片）")
+    info.append("第六十轮：服务端代理去广告已停用 / 本地去广告独立生效 检查完成")
     # ---- 第五十八轮：下载广告风险提示 ----
     pl58 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
     dw58 = _read(F("lib/ui/downloads.dart",
@@ -2570,11 +2573,30 @@ def check_ui_and_download_fixes():
         # 安全帽与关键标签保留是硬约束，防止回归删正片 / 破坏 AES 解密
         code59 = "\n".join(l for l in af59.splitlines()
                             if not l.lstrip().startswith(("//", "///", "*")))
-        if "kept.isEmpty || removed * 100 > segments.length * 30" not in code59:
-            add("E", "加强版去广告缺 30% 安全帽（可能删正片）")
+        # 【第六十轮】安全帽从 30% 收紧到 10%
+        if "kept.isEmpty || removed * 100 > segments.length * 10" not in code59:
+            add("E", "加强版去广告缺 10% 安全帽（可能删正片）")
         if "'#EXT-X-KEY'," not in code59 or "'#EXT-X-MAP'," not in code59:
             add("E", "加强版重建清单未保留 KEY/MAP（AES/fMP4 会失效）")
     info.append("第五十九轮：播放页加强版去广告 / 超级过滤脚本等价移植 检查完成")
+    # ---- 第六十轮：加强版正片保护（修复「有时候删正片」） ----
+    af60 = _read(F("lib/core/m3u8_ad_filter.dart",
+                   "YETVPlusFlutter/lib/core/m3u8_ad_filter.dart"))
+    if af60:
+        for k in ("discGroup", "int group = 0;", "final Set<int> rawDrop",
+                  "final Map<int, List<int>> groups", "final Set<int> finalDrop",
+                  "if (drops.length < 2) return;",
+                  "if (drops.length * 100 < ks.length * 60) return;",
+                  "if (ks.any((int k) => segments[k].hasMap)) return;",
+                  "removed * 100 > segments.length * 10",
+                  "if (s.hasDiscontinuity) {",
+                  "final int removed = finalDrop.length;"):
+            if k not in af60:
+                add("E", f"m3u8_ad_filter.dart 缺 {k}（加强版正片保护未落地）")
+        if "removed * 100 > segments.length * 30" in af60:
+            add("E", "加强版仍用 30% 宽松安全帽（可能删正片）")
+    info.append("第六十轮：加强版正片保护 / DISC 独立段成群判定 / 10% 安全帽 检查完成")
+
 
 
 
