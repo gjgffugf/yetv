@@ -493,38 +493,8 @@ class DownloadsPage extends StatelessWidget {
                           ],
                         ),
                       ),
-                      if (t.adRemoved > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.block_flipped,
-                                  size: 11, color: Colors.greenAccent),
-                              const SizedBox(width: 4),
-                              Text('已去除 ${t.adRemoved} 个广告分片',
-                                  style: const TextStyle(
-                                      color: Colors.greenAccent, fontSize: 10)),
-                            ],
-                          ),
-                        )
-                      else if (t.adReason.isNotEmpty)
-                        // 【第五十六轮】未去广告时把内容级检测结论直接展示，
-                        // 不再让「有时灵有时不灵」变成黑盒。
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Row(
-                            children: [
-                              Icon(Icons.info_outline,
-                                  size: 11, color: st.brand),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text('去广告：${t.adReason}',
-                                    style: TextStyle(
-                                        color: st.brand, fontSize: 10)),
-                              ),
-                            ],
-                          ),
-                        ),
+                      // 【第六十一轮】下载页不再显示任何去广告提示/诊断，
+                      // 只保留顶部黄色「下载的视频可能有广告」风险提示。
                       const SizedBox(height: 6),
 
                       // 操作按钮：【第五十一轮】Row -> Wrap。

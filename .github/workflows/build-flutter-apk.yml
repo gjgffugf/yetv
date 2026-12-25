@@ -139,7 +139,7 @@ jobs:
           fi
           # 【第四十九轮】播放页同款清单 + 下载完成后才剥离 + 可证明校验
           chk lib/core/m3u8_ad_filter.dart "final String cleanText;" "player-aligned" "markAdSegments(String rawText, String cleanText)" "同一份 raw"
-          chk lib/core/download_service.dart "v57-server-adfilter" "cleanText: cleanText" "markAdSegments(rp.text, cleanText)" "下载后剥离校验失败" "降级清单混入广告分片" "_transcriptFiles" "final List<String> transcript =" "'schema': _frozenSchema"
+          chk lib/core/download_service.dart "v57-server-adfilter" "cleanText: cleanText" "markAdSegments(rp.text, cleanText)" "转译清单校验失败" "降级清单混入非清单分片" "_transcriptFiles" "final List<String> transcript =" "'schema': _frozenSchema"
           chk lib/core/ffmpeg_bridge.dart "-allowed_extensions ALL" "-protocol_whitelist file,crypto,data" "_runConvert"
           # 【第五十轮】主清单=播放页同款 / 三层转译 / 成片时长证伪
           chk lib/core/ffmpeg_bridge.dart "class _ConvertOutcome" "durationSane(" "file,crypto,data" "成片时长异常" "输出文件不是本次生成的"
@@ -179,6 +179,23 @@ jobs:
             echo "::error::download_service.dart 残留未使用 _api 字段（unused_field）"
             MISS=1
           fi
+          # 【第六十一轮】下载不去除广告 / 在线播放保留去广告
+          chk ${P}lib/core/m3u8_ad_filter.dart "{bool adFree = true}" "String cleanText = abs;" "if (adFree) {" "static Future<String> prepare(String originalUrl)"
+          chk ${P}lib/core/download_service.dart "static const bool _kDownloadAdFree = false;" "v61-no-download-adfilter" "adFree: _kDownloadAdFree" "if (!_kDownloadAdFree) return cp;" "t.adReason = '';" "const String ad = '';"
+          chk ${P}lib/ui/downloads.dart "下载的视频可能有广告，请勿相信视频中的广告"
+          if grep -qF "M3u8AdFilter.fetchRawForDownload(t.url);" ${P}lib/core/download_service.dart; then
+            echo "::error::下载侧仍用默认 adFree=true（会剥离分片/删正片）"
+            MISS=1
+          fi
+          if grep -qF "去广告：" ${P}lib/ui/downloads.dart; then
+            echo "::error::下载页仍显示去广告诊断行"
+            MISS=1
+          fi
+          if grep -qF '已去除 ${t.adRemoved}' ${P}lib/ui/downloads.dart; then
+            echo "::error::下载页仍显示已去除广告分片"
+            MISS=1
+          fi
+          chk ${P}lib/ui/player.dart "正在去除广告分片…" "M3u8AdFilter.prepare(playUrl)"
           # 【第五十八轮】下载广告风险提示
           chk ${P}lib/ui/player.dart "下载的视频可能有广告，请勿相信视频中的广告" "Icons.warning_amber_rounded" "duration: const Duration(seconds: 5)"
           chk ${P}lib/ui/downloads.dart "下载的视频可能有广告，请勿相信视频中的广告" "itemCount: dl.tasks.length + 1"
@@ -199,7 +216,7 @@ jobs:
           chk ${P}lib/core/ts_pts.dart "class TsSegmentInfo" "readInfo(" "codecKey"
           chk ${P}lib/core/pts_ad_detector.dart "conclusive" "jumpTicks" "candidates.sort"
           chk ${P}lib/core/download_service.dart "v57-server-adfilter" "reDetect" "adReason" "_ensurePtsAds(" "if (!conclusive) return;"
-          chk ${P}lib/ui/downloads.dart "t.adReason"
+          chk ${P}lib/ui/downloads.dart "下载的视频可能有广告，请勿相信视频中的广告"
           # 【r55-patch】禁止 !(await ...).exists() 语法陷阱
           if grep -qF "!(await " "${P}lib/core/download_service.dart"; then
             echo "::error::download_service.dart 仍有 !(await ...).exists()（Dart analyze 致命错误）"
@@ -274,7 +291,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第六十轮（加强版正片保护 / 服务端代理去广告已停用 / 播放页加强版去广告 / 下载广告风险提示 / 去广告稳定性 / 内容级 PTS / 转译零联网 / 源中文名 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第六十一轮（下载不去除广告 / 仅黄色风险提示 / 在线播放去广告保留 / 加强版正片保护 / 服务端代理去广告已停用 / 去广告稳定性 / 内容级 PTS / 转译零联网 / 源中文名 / 引擎 AAR 本地预取）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

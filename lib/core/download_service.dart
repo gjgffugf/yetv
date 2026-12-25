@@ -900,7 +900,13 @@ class DownloadService extends ChangeNotifier {
   /// 【第四十九轮】schema 校验：r48 冻结的 cleanText 由下载侧自己判定
   /// （口径与播放页分叉），必须作废重抓，否则升级后旧的续传任务里
   /// 广告还在。第四十七轮那种只有 text/segments 的格式同样作废。
-  static const String _frozenSchema = 'v57-server-adfilter';
+  /// 【第六十一轮】下载侧彻底不去广告：保留全部分片、不剥离、不检测、
+  /// 不显示任何去广告诊断；在线播放的去广告功能独立保留。
+  static const bool _kDownloadAdFree = false;
+  /// 旧冻结 schema（含剥离标记/PTS 判定）必须作废重抓，避免升级后
+  /// 旧的续传任务继续按旧清单删正片。
+  static const String _legacyFrozenSchema = 'v57-server-adfilter';
+  static const String _frozenSchema = 'v61-no-download-adfilter';
 
   Future<FrozenManifest?> _readFrozen(DownloadTask t) async {
     try {
@@ -912,9 +918,10 @@ class DownloadService extends ChangeNotifier {
       // 被永久固化的空结论，必须重判一次（不重抓、不重下）。
       // 【第五十七轮】r56 冻结清单内容仍可用（分片缓存有效），标记重判
       // 让升级后的任务有机会走一次服务端判定，但绝不重抓、不重下。
-      final bool reDetect = schema == 'v55-pts-aligned' ||
-          schema == 'v56-pts-stable';
-      if (schema != _frozenSchema && !reDetect) return null;
+      // 【第六十一轮】旧 schema 一律作废重抓（重抓会清旧分片缓存），
+      // 不再对 r55/r56 做 reDetect 放行，杜绝旧剥离结果残留。
+      const bool reDetect = false;
+      if (schema == _legacyFrozenSchema || schema != _frozenSchema) return null;
       final String raw = (m['rawText'] ?? '') as String;
       final String clean = (m['cleanText'] ?? '') as String;
       if (raw.isEmpty || clean.isEmpty) return null;
@@ -1131,7 +1138,7 @@ class DownloadService extends ChangeNotifier {
     final String name = t.episodeName.isEmpty
         ? t.title
         : '${t.title} · ${t.episodeName}';
-    final String ad = t.adRemoved > 0 ? ' · 已去除 ${t.adRemoved} 个广告分片' : '';
+    const String ad = ''; // 【第六十一轮】下载不再去除广告，通知不带去广告文案
     unawaited(DownloadForeground.complete(
       title: '下载完成：$name',
       message: '视频已下载并转译完成$ad，可离线播放',
@@ -1292,7 +1299,7 @@ class DownloadService extends ChangeNotifier {
     // 【第五十五轮】复用冻结的 PTS 判定结果，不重判、不重下。
     final String effectiveClean =
         M3u8AdFilter.dropSegmentsBySpec(cp.cleanText, cp.ptsAdSpecs.toSet());
-    t.adRemoved = cp.removed + cp.ptsAdSpecs.length;
+    t.adRemoved = _kDownloadAdFree ? cp.removed + cp.ptsAdSpecs.length : 0;
     final String mainText = effectiveClean;
     final String localText =
         M3u8AdFilter.localizePlaylist(effectiveClean, segFiles, uriFiles);
@@ -1303,7 +1310,7 @@ class DownloadService extends ChangeNotifier {
     if (writtenFiles.length != cleanFiles.length ||
         writtenFiles.difference(cleanFiles).isNotEmpty ||
         writtenFiles.intersection(adFiles).isNotEmpty) {
-      throw StateError('本地剥离校验失败（清单含广告或缺正片，已阻止转译）');
+      throw StateError('本地清单校验失败（缺分片，已阻止转译）');
     }
     final File local = File('${segDir.path}/local.m3u8');
     await local.writeAsString(mainText, flush: true);
@@ -1316,7 +1323,7 @@ class DownloadService extends ChangeNotifier {
     final StringBuffer list = StringBuffer();
     for (final String p in transcript) {
       if (adFiles.contains(p)) {
-        throw StateError('降级清单混入广告分片：$p（已阻止转译）');
+        throw StateError('降级清单混入非清单分片：$p（已阻止转译）');
       }
       list.writeln("file '$p'");
     }
@@ -1520,11 +1527,10 @@ class DownloadService extends ChangeNotifier {
       // 复用（同一索引可能对应完全不同的分片）。
       final Directory segDir = await _segDirOf(t);
       if (await segDir.exists()) await segDir.delete(recursive: true);
-      final RawPlaylist rp = await M3u8AdFilter.fetchRawForDownload(t.url);
-      // 【第六十轮】服务端代理去广告已停用：代理常返回另一个滑动窗口 /
-      // 不同清晰度的清单，差集把「代理清单里没有的正片分片」判成广告，
-      // 正是「有时候会删一些正片」的主因。cleanText 直接用播放页同款
-      // 本地去广告结果，分片仍直连 CDN，后台速度/断点续传不变。
+      // 【第六十一轮】下载不去广告：原始清单即转译清单，全部分片一片不删。
+      // 在线播放的去广告链路（_cleanOne/prepare）完全不受影响。
+      final RawPlaylist rp = await M3u8AdFilter.fetchRawForDownload(
+          t.url, adFree: _kDownloadAdFree);
       final String cleanText = rp.cleanText;
       final AdMarkResult mark =
           M3u8AdFilter.markAdSegments(rp.text, cleanText);
@@ -1534,22 +1540,18 @@ class DownloadService extends ChangeNotifier {
         baseUrl: rp.baseUrl,
         adUrls: mark.adUrls,
         removed: mark.removed,
-        reason: mark.reason,
+        reason: '',
         serverRemoved: 0,
         serverPath: '',
       );
-      t.adReason = mark.reason;
+      t.adReason = '';
       await _freeze(t, cp);
       final int n = CleanPlaylist.segmentsOf(cp.rawText).length;
-      t.message = cp.removed > 0
-          ? (cp.serverRemoved > 0
-              ? '服务端已标记 ${cp.serverRemoved} 个广告分片 · 待下载全部 $n 个'
-              : '已标记 ${cp.removed} 个广告分片 · 待下载全部 $n 个')
-          : '清单检查完成 · 待下载 $n 个分片';
+      t.message = '清单检查完成 · 待下载 $n 个分片';
     } else {
       t.message = '断点续传 · 复用已冻结清单（${CleanPlaylist.segmentsOf(cp.rawText).length} 个分片）';
     }
-    t.adRemoved = cp.removed;
+    t.adRemoved = 0;
     _notify();
     await _downloadAllSegments(t, cp, token);
   }
@@ -1670,7 +1672,9 @@ class DownloadService extends ChangeNotifier {
     final int markedAds = items.where((_SegItem e) => e.isAd).length;
     t.segTotal = items.length;
     t.durationMs = totalDurationMs;
-    t.message = '共 ${items.length} 个分片（已标记 $markedAds 个广告片）· $threads 线程';
+    t.message = _kDownloadAdFree
+        ? '共 ${items.length} 个分片（已标记 $markedAds 个广告片）· $threads 线程'
+        : '共 ${items.length} 个分片 · $threads 线程';
     _notify();
 
     int done = 0;
@@ -1732,7 +1736,7 @@ class DownloadService extends ChangeNotifier {
     // 判定结果回写冻结清单，断点续传 / 重新转译复用，绝不重判。
     cp = await _ensurePtsAds(t, cp, segDir, segFiles, lines);
     final Set<String> ptsSpecs = cp.ptsAdSpecs.toSet();
-    t.adRemoved = cp.removed + ptsSpecs.length;
+    t.adRemoved = _kDownloadAdFree ? cp.removed + ptsSpecs.length : 0;
     _notify();
 
     // PTS 冲突的分片从清单里剔除后才进入转译。cleanText 与播放页
@@ -1758,7 +1762,7 @@ class DownloadService extends ChangeNotifier {
     if (writtenFiles.length != cleanFiles.length ||
         writtenFiles.difference(cleanFiles).isNotEmpty ||
         writtenFiles.intersection(adFiles).isNotEmpty) {
-      throw StateError('下载后剥离校验失败（转译清单含广告或缺正片，已阻止转译）');
+      throw StateError('转译清单校验失败（缺分片，已阻止转译）');
     }
 
     final File local = File('${segDir.path}/local.m3u8');
@@ -1779,7 +1783,7 @@ class DownloadService extends ChangeNotifier {
     final StringBuffer list = StringBuffer();
     for (final String p in transcript) {
       if (adFiles.contains(p)) {
-        throw StateError('降级清单混入广告分片：$p（已阻止转译）');
+        throw StateError('降级清单混入非清单分片：$p（已阻止转译）');
       }
       list.writeln("file '$p'");
     }
@@ -1798,6 +1802,9 @@ class DownloadService extends ChangeNotifier {
   /// 下次「重新转译」会重判，避免一次误放弃毁掉整集。
   Future<FrozenManifest> _ensurePtsAds(DownloadTask t, FrozenManifest cp,
       Directory segDir, Map<String, String> segFiles, List<String> lines) async {
+    // 【第六十一轮】下载侧不再做内容级去广告检测：不读分片、不判定、
+    // 不写 pts_ads.json、不写诊断原因，全部分片原样进入转译。
+    if (!_kDownloadAdFree) return cp;
     if (cp.ptsAdSpecs.isNotEmpty) return cp;
     // 【第五十七轮】服务端已给出判定（删了片）→ 以服务端为准，
     // 不再跑客户端检测叠加，避免两套规则互相覆盖、误删正片。

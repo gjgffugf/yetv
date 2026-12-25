@@ -1063,21 +1063,29 @@ class M3u8AdFilter {
   /// 一定也不会写进转译清单。
   /// keepDiscontinuity:true 只保留段边界标记给 HLS demuxer，分片集合与
   /// 播放页完全一致。
-  static Future<RawPlaylist> fetchRawForDownload(String originalUrl) async {
+  /// [adFree] 只给在线播放用；下载侧传 false —— 【第六十一轮】下载
+  /// 不再去除广告：cleanText 与原始清单逐字节相同，一片都不剥离。
+  /// 在线播放仍走完整去广告链路（[prepare] / [_cleanOne] 一字未改）。
+  static Future<RawPlaylist> fetchRawForDownload(String originalUrl,
+      {bool adFree = true}) async {
     Future<RawPlaylist> one(String url) async {
       final String raw = await _fetch(url);
       final String abs = _absolutize(raw, Uri.parse(url));
-      final AdStripResult stripped = stripAdSegments(abs);
-      // 【第五十四轮】不再 keepDiscontinuity:true：播放页的 filter 删掉
-      // 全部 DISC 行（网页端去广告语义），下载侧必须逐字节同源；
-      // 否则本地化清单带着 DISC，ffmpeg 会把广告段当合法不连续段写进 MP4。
-      final String scored = superStripSegments(stripped.text);
-      // 【第五十九轮】与播放页 _cleanOne 完全相同的加强版过滤顺序，
-      // cleanText 逐字节同源，不制造播放/下载分叉。
-      final SuperFilterResult boosted = superFilterAdsFromM3U8(scored);
+      String cleanText = abs;
+      if (adFree) {
+        final AdStripResult stripped = stripAdSegments(abs);
+        // 【第五十四轮】不再 keepDiscontinuity:true：播放页的 filter 删掉
+        // 全部 DISC 行（网页端去广告语义），在线侧必须逐字节同源；
+        // 否则本地化清单带着 DISC，ffmpeg 会把广告段当合法不连续段写进 MP4。
+        final String scored = superStripSegments(stripped.text);
+        // 【第五十九轮】与播放页 _cleanOne 完全相同的加强版过滤顺序，
+        // cleanText 逐字节同源，不制造播放/在线分叉。
+        final SuperFilterResult boosted = superFilterAdsFromM3U8(scored);
+        cleanText = filter(boosted.text, dropAdSegments: false);
+      }
       return RawPlaylist(
         text: abs,
-        cleanText: filter(boosted.text, dropAdSegments: false),
+        cleanText: cleanText,
         baseUrl: url,
       );
     }
