@@ -75,6 +75,95 @@ class AcgbibiSource {
     return pageHex;
   }
 
+  /// 【第六十九轮】自动「标题 → hex」索引。
+  /// 真机诊断：数字 id / 拼音 en 的详情页路由全部 404，但
+  /// /anime/{hex}/play/1/1.html 200 且页面自带 172 集链接。
+  /// hex 只存在于站内 HTML 链接里，故从首页/分类/搜索页抓锚文本匹配。
+  static final Map<String, String> _titleHex = <String, String>{};
+  static String lastDiscoverTrace = '';
+
+  static String _normTitle(String s) => s.toLowerCase().replaceAll(
+      RegExp(r'''[\s\-_:：·,，.。!！?？\[\]【】()（）/\\]'''), '');
+
+  /// 最长公共子串长度（中文标题相似度），限长避免 O(n²) 膨胀。
+  static int _lcs(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return 0;
+    if (a.length > 60) a = a.substring(0, 60);
+    if (b.length > 60) b = b.substring(0, 60);
+    var prev = List<int>.filled(b.length + 1, 0);
+    var best = 0;
+    for (int i = 1; i <= a.length; i++) {
+      final cur = List<int>.filled(b.length + 1, 0);
+      for (int j = 1; j <= b.length; j++) {
+        if (a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1)) {
+          cur[j] = prev[j - 1] + 1;
+          if (cur[j] > best) best = cur[j];
+        }
+      }
+      prev = cur;
+    }
+    return best;
+  }
+
+  static final RegExp _animeHref = RegExp(
+      r'''<a[^>]+href\s*=\s*["']([^"']*/anime/([0-9a-fA-F]{16,40})(?:/[^"']*)?)["'][^>]*>([\s\S]{0,160}?)</a>''',
+      caseSensitive: false);
+
+  static String _playerName(String html) =>
+      RegExp(r'''"vod_name"\s*:\s*"([^"]+)"''', caseSensitive: false)
+          .firstMatch(html)
+          ?.group(1) ??
+          '';
+
+  static Future<String?> discoverHex(String title) async {
+    final key = _normTitle(title);
+    if (key.isEmpty) return null;
+    final cached = _titleHex[key];
+    if (cached != null) return cached;
+    final enc = Uri.encodeComponent(title);
+    final pages = <String>[
+      '$base/',
+      '$base/type/1.html',
+      '$base/type/2.html',
+      '$base/search/$enc-------------.html',
+      '$base/index.php/vod/search.html?wd=$enc',
+      '$base/search.html?wd=$enc',
+    ];
+    final trace = StringBuffer();
+    String? bestHex;
+    var bestScore = 0;
+    for (final u in pages) {
+      try {
+        final r = await _getWithUri(u);
+        final body = r.body.replaceAll('\\/', '/');
+        var hits = 0;
+        for (final m in _animeHref.allMatches(body)) {
+          final hex = m.group(2)!;
+          final text = _normTitle(
+              (m.group(3) ?? '').replaceAll(RegExp(r'<[^>]*>'), ''));
+          hits++;
+          if (text.isEmpty) continue;
+          final score = text == key
+              ? 100
+              : (text.contains(key) || key.contains(text) ? 80 : _lcs(text, key));
+          if (score > bestScore && score >= 2) {
+            bestScore = score;
+            bestHex = hex;
+          }
+          if (text.contains(key) || key.contains(text)) _titleHex[text] = hex;
+        }
+        trace.writeln('  ${Uri.parse(u).path} → ${body.length}字符 / '
+            'anime链接${hits}条 / 当前最佳${bestScore}分');
+        if (bestScore >= 80) break;
+      } catch (e) {
+        trace.writeln('  ${Uri.parse(u).path} → $e');
+      }
+    }
+    if (bestHex != null) _titleHex[key] = bestHex;
+    lastDiscoverTrace = trace.toString();
+    return bestHex;
+  }
+
   /// 【数字 id → 拼音 en】suggest 同时返回两者；详情页伪静态可能用 en。
   static final Map<String, String> _enById = <String, String>{};
   /// 【剧集候选逐项诊断】probe 会打印，一次就能对准真实详情页路径。
@@ -391,6 +480,35 @@ class AcgbibiSource {
         return <String>[for (final n in ns) marker(bestHex, rec[n] ?? 1, n)];
       } catch (e) {
         trace.writeln('  ${Uri.parse(u).path} → $e');
+      }
+    }
+    // 【第六十九轮】伪静态路由全 404 时，用站内 HTML 的「标题 → hex」索引
+    // 拿到已验证可打开的播放页，再从该页自身抽集数（播放页自带 172 集）。
+    final hex = await discoverHex(v.title.isNotEmpty ? v.title : id);
+    trace.writeln('自动索引：\n$lastDiscoverTrace');
+    if (hex != null) {
+      try {
+        final r = await _getWithUri('$base/anime/$hex/play/1/1.html');
+        final pn = _normTitle(_playerName(r.body));
+        final vk = _normTitle(v.title);
+        final matched = pn.isEmpty || vk.isEmpty ||
+            pn.contains(vk) || vk.contains(pn) || _lcs(pn, vk) >= 2;
+        final links = _playLinks(r.body, _playerHex(r.body) ?? hex);
+        trace.writeln('  索引 hex=$hex → ${r.body.length}字符 / '
+            '${links.length}条链接 / 剧名=${_playerName(r.body)} / 匹配=$matched');
+        if (matched && links.isNotEmpty) {
+          final byHex = <String, Map<int, int>>{};
+          for (final l in links) {
+            final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
+            if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
+          }
+          final rec = byHex[hex] ?? byHex.values.first;
+          final ns = rec.keys.toList()..sort();
+          lastEpisodesTrace = trace.toString();
+          return <String>[for (final n in ns) marker(hex, rec[n] ?? 1, n)];
+        }
+      } catch (e) {
+        trace.writeln('  索引 hex=$hex → $e');
       }
     }
     lastEpisodesTrace = trace.toString();

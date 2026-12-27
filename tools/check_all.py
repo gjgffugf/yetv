@@ -2997,6 +2997,14 @@ def check_ui_and_download_fixes():
         if "import '../core/acgbibi_source.dart';" not in st68:
             add("E", "app_state.dart 用了 AcgbibiSource 但漏带 import（CI undefined_name）")
     info.append("第六十八轮：0集回填 / 手动绑定播放页 检查完成")
+    # ---- 第六十九轮：自动「标题 → hex」索引，绕开全 404 的伪静态路由 ----
+    if ac66:
+        for k in ("static final Map<String, String> _titleHex",
+                  "Future<String?> discoverHex(", "自动索引",
+                  "_playerName", "lastDiscoverTrace"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（自动索引未落地）")
+    info.append("第六十九轮：自动标题→hex 索引 / 播放页抽集数 检查完成")
 
 
 

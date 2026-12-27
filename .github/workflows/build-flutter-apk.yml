@@ -374,6 +374,8 @@ jobs:
           chk ${P}lib/core/prefs.dart "Future<String> get acgBindHex"
           chk ${P}lib/state/app_state.dart "AcgbibiSource.boundHex = await prefs.acgBindHex"
           chk ${P}lib/state/app_state.dart "import '../core/acgbibi_source.dart';"
+          # 【第六十九轮】自动标题→hex 索引
+          chk ${P}lib/core/acgbibi_source.dart "Future<String?> discoverHex(" "自动索引" "_playerName"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
