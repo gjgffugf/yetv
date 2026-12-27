@@ -2937,7 +2937,9 @@ def check_ui_and_download_fixes():
         for k in ("static String lastDiagnosis", "static void _diag(",
                   "Future<String> probe()", "✗ 兑换失败",
                   "suggest 响应片段", "页面链接样例",
-                  "宽松 href 32hex", "已知片兑换成功"):
+                  "宽松 href hex id 兜底", "已知片兑换成功",
+                  "[0-9a-f]{16,40})/play", "static String _balancedJson(",
+                  "数字 id / 拼音 en"):
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（探活/诊断未落地）")
     if ap66 and "AcgbibiSource.lastDiagnosis = '搜索分流异常" not in ap66:

@@ -141,24 +141,31 @@ class AcgbibiSource {
       for (final e in arr) {
         if (e is! Map) continue;
         final m = Map<String, dynamic>.from(e);
-        // 32hex 是 acgbibi 的作品 id 形态；也兼容 vod_en / vod_id 等别名。
+        // 【实测修正】acgbibi 的 suggest 返回数字 id（18539 / 14912…）
+        // 与拼音 en（xianniyiji…），而不是播放页用的 hex 作品 id。
+        // hex 作品 id 只存在于详情页/播放页路径里，由 episodes() 二次抽取。
         final id = <String>[
-          for (final k in const ['vod_en', 'id', 'vod_id', 'en', 'vid'])
+          for (final k in const ['id', 'vod_id', 'vid'])
             if (m[k] != null) '${m[k]}'.trim(),
-        ].firstWhere((s) => RegExp(r'^[0-9a-f]{32}$').hasMatch(s),
-            orElse: () => '');
-        if (id.isEmpty) continue;
+        ].firstWhere((s) => s.isNotEmpty, orElse: () => '');
+        final en = '${m['en'] ?? m['vod_en'] ?? ''}'.trim();
+        final linkId = id.isNotEmpty ? id : en;
+        if (linkId.isEmpty || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(linkId)) {
+          continue;
+        }
         out.add(VideoItem(
           key: key,
           source: key,
-          id: id,
-          title: '${m['vod_name'] ?? m['name'] ?? ''}'.trim(),
-          poster: _absPic('${m['vod_pic'] ?? m['pic'] ?? ''}'),
+          id: linkId,
+          title: '${m['name'] ?? m['vod_name'] ?? ''}'.trim(),
+          poster: _absPic('${m['pic'] ?? m['vod_pic'] ?? ''}'),
           year: '${m['vod_year'] ?? ''}'.trim(),
         ));
       }
       if (out.isEmpty) {
-        _diag('$lastDiagnosis\n→ 返回 ${arr.length} 条，但没有 32hex 作品 id');
+        _diag('$lastDiagnosis\n→ 返回 ${arr.length} 条，但没有可用的 id/en');
+      } else {
+        _diag('suggest 命中 ${out.length} 条（数字 id / 拼音 en）');
       }
       return out;
     } catch (e) {
@@ -179,7 +186,7 @@ class AcgbibiSource {
     try {
       // 详情页可能是 /anime/{id}.html 或 /anime/{id}/，不把后缀写死。
       final re = RegExp(
-          r'<a\b[^>]*href="(?:https?://[^"/]+)?(/anime/([0-9a-f]{32})(?:\.html|/)?)"[^>]*>([\s\S]{0,600}?)</a>',
+          r'<a\b[^>]*href="(?:https?://[^"/]+)?(/anime/([0-9a-f]{16,40})(?:\.html|/)?)"[^>]*>([\s\S]{0,600}?)</a>',
           caseSensitive: false);
       final seen = <String>{};
       final out = <VideoItem>[];
@@ -213,12 +220,16 @@ class AcgbibiSource {
         ));
       }
       if (out.isEmpty) {
-        // 宽松 href 32hex 兜底：播放页路径已确认是 /anime/{32hex}/play/...，所以只要
-        // 搜索结果里任何 href 含 32hex 就能构造，不必限定前缀。
+        // 宽松 href hex id 兜底：播放页路径已确认是 /anime/{hex id}/play/...，所以只要
+        // 搜索结果里任何 href 含 hex 作品 id 就能构造，不必限定前缀。
         final loose = RegExp(
-            r'href\s*=\s*["\x27]([^"\x27]*?([0-9a-f]{32})[^"\x27]*?)["\x27]',
+            r'href\s*=\s*["\x27]([^"\x27]*?([0-9a-f]{16,40})[^"\x27]*?)["\x27]',
             caseSensitive: false);
         for (final m in loose.allMatches(html)) {
+          final href = m.group(1) ?? '';
+          // 海报文件名也可能是 32 位 hex（…/296502356e3ac1d445acec40511f8213.webp），
+          // 只认出现在 /anime/ 或 /play/ 路径里的，否则会造出假剧集。
+          if (!href.contains('/anime/') && !href.contains('/play/')) continue;
           final id = m.group(2)!;
           if (!seen.add(id)) continue;
           final end = m.end + 800 > html.length ? html.length : m.end + 800;
@@ -252,7 +263,7 @@ class AcgbibiSource {
             .where((h) => h.contains('/') && !h.startsWith('#'))
             .take(12)
             .toList();
-        _diag('搜索页返回 ${html.length} 字符，未匹配到 /anime/{32hex} 链接。\n'
+        _diag('搜索页返回 ${html.length} 字符，未匹配到 /anime/{hex id} 链接。\n'
             '页面链接样例：${hrefs.join("  |  ")}');
       }
       return out;
@@ -262,28 +273,52 @@ class AcgbibiSource {
     }
   }
 
-  /// 剧集：详情页与播放页都试一遍，取 /anime/{id}/play/1/{n}.html。
+  /// 剧集：suggest 给的是数字 id / 拼音 en，先请求详情页，再从 HTML 里
+  /// 抽出真实的 /anime/{hex id}/play/{sid}/{n}.html 构造 marker。
+  /// 【实测修正】旧版要求 v.id 本身是 32 位 hex（实测是 24 位），导致 suggest 结果全部被丢弃。
   static Future<List<String>> episodes(VideoItem v) async {
     final id = v.id.trim();
-    if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) return <String>[];
-    for (final u in <String>[
+    if (id.isEmpty || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
+      return <String>[];
+    }
+    // hex 形态也保留直接请求播放页的能力（兼容旧 marker 与网页端链接）。
+    final candidates = <String>[
+      if (RegExp(r'^[0-9a-f]{16,40}$').hasMatch(id))
+        '$base/anime/$id/play/1/1.html',
       '$base/anime/$id.html',
       '$base/anime/$id/',
-      '$base/anime/$id/play/1/1.html',
-    ]) {
+      '$base/index.php/vod/detail/id/$id.html',
+    ];
+    for (final u in candidates) {
       try {
         final html = await _get(u);
+        // 播放页链接形如 /anime/83c1c20587c0759ed65ac76f/play/1/154.html
         final re = RegExp(
-            r'/anime/' + RegExp.escape(id) + r'/play/1/(\d+)\.html',
+            r'/anime/([0-9a-f]{16,40})/play/(\d+)/(\d+)\.html',
             caseSensitive: false);
-        final set = <int>{};
+        final byHex = <String, Map<int, int>>{};
         for (final m in re.allMatches(html)) {
-          final n = int.tryParse(m.group(1) ?? '');
-          if (n != null && n > 0 && n < 10000) set.add(n);
+          final hex = m.group(1)!;
+          final sid = int.tryParse(m.group(2) ?? '') ?? 1;
+          final n = int.tryParse(m.group(3) ?? '');
+          if (n == null || n <= 0 || n >= 10000) continue;
+          final rec = byHex.putIfAbsent(hex, () => <int, int>{});
+          if (!rec.containsKey(n) || sid == 1) rec[n] = sid;
         }
-        if (set.isEmpty) continue;
-        final list = set.toList()..sort();
-        return <String>[for (final n in list) marker(id, 1, n)];
+        if (byHex.isEmpty) continue;
+        // 取出现次数最多的 hex 作品 id（详情页可能嵌了推荐位链接）。
+        String? bestHex;
+        var bestCount = 0;
+        for (final e in byHex.entries) {
+          if (e.value.length > bestCount) {
+            bestCount = e.value.length;
+            bestHex = e.key;
+          }
+        }
+        if (bestHex == null) continue;
+        final rec = byHex[bestHex]!;
+        final ns = rec.keys.toList()..sort();
+        return <String>[for (final n in ns) marker(bestHex, rec[n] ?? 1, n)];
       } catch (_) {}
     }
     return <String>[];
@@ -299,12 +334,14 @@ class AcgbibiSource {
     final nid = int.tryParse(parts[2]) ?? 1;
 
     final html = await _get('$base/anime/$id/play/$sid/$nid.html');
-    final pm = RegExp(
-            r'(?:var|const|let)\s+player_aaaa\s*=\s*(\{[\s\S]*?\})\s*;',
-            caseSensitive: false)
+    // 【实测修正】旧正则要求 var/const/let + 非贪婪到第一个 }，
+    // 遇到 window.player_aaaa / 嵌套 vod_data 会直接落空。
+    final pm = RegExp(r'player_aaaa\s*=\s*', caseSensitive: false)
         .firstMatch(html);
     if (pm == null) throw StateError('播放页缺少 player_aaaa');
-    final dynamic data = jsonDecode(pm.group(1)!);
+    final open = html.indexOf('{', pm.end);
+    if (open < 0) throw StateError('播放页 player_aaaa 无对象体');
+    final dynamic data = jsonDecode(_balancedJson(html, open));
     if (data is! Map) throw StateError('player_aaaa 解析失败');
     final m = Map<String, dynamic>.from(data);
     String token;
@@ -348,6 +385,36 @@ class AcgbibiSource {
     return mp4.replaceAll('%3D%3D', '==');
   }
 
+  /// 从 open 处的 `{` 起做括号配平，跳过字符串内的 `{`/`}`。
+  /// player_aaaa 含嵌套 vod_data，非贪婪正则必然截断。
+  static String _balancedJson(String s, int open) {
+    var depth = 0;
+    var inStr = false;
+    var esc = false;
+    for (int i = open; i < s.length; i++) {
+      final ch = s[i];
+      if (inStr) {
+        if (esc) {
+          esc = false;
+        } else if (ch == '\\') {
+          esc = true;
+        } else if (ch == '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inStr = true;
+      } else if (ch == '{') {
+        depth++;
+      } else if (ch == '}') {
+        depth--;
+        if (depth == 0) return s.substring(open, i + 1);
+      }
+    }
+    throw StateError('player_aaaa JSON 未闭合');
+  }
+
   /// 【第六十六轮补丁】设置页一键探活：把「请求 → 解析 → 兑换」每一步
   /// 的结果摊开，用户截图贴回即可定位是网络被拦、接口不存在，还是
   /// HTML 结构对不上，不用再猜。
@@ -374,7 +441,7 @@ class AcgbibiSource {
       sb.writeln('诊断：$lastDiagnosis');
     } else {
       final eps = await episodes(r.first);
-      sb.writeln('首条「${r.first.title}」→ ${eps.length} 集');
+      sb.writeln('首条「${r.first.title}」(id=${r.first.id}) → ${eps.length} 集');
       if (eps.isNotEmpty) {
         try {
           final mp4 = await resolve(eps.first);
@@ -392,6 +459,14 @@ class AcgbibiSource {
           '${mp4.substring(0, mp4.length > 70 ? 70 : mp4.length)}…');
     } catch (e) {
       sb.writeln('✗ 已知片兑换失败：$e');
+      try {
+        final h = await _get(
+            '$base/anime/83c1c20587c0759ed65ac76f/play/1/154.html');
+        final i = h.toLowerCase().indexOf('player_aaaa');
+        final start = i < 0 ? 0 : i;
+        final end = start + 220 > h.length ? h.length : start + 220;
+        sb.writeln('  播放页 player_aaaa 位置=$i 片段：${h.substring(start, end)}');
+      } catch (_) {}
     }
     _diag(sb.toString().trim());
     return lastDiagnosis;
