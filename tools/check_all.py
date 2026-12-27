@@ -2935,7 +2935,9 @@ def check_ui_and_download_fixes():
     # ---- 第六十六轮补丁：ACG 源「开关开着但搜不到」的可见诊断 ----
     if ac66:
         for k in ("static String lastDiagnosis", "static void _diag(",
-                  "Future<String> probe()", "✗ 兑换失败"):
+                  "Future<String> probe()", "✗ 兑换失败",
+                  "suggest 响应片段", "页面链接样例",
+                  "宽松 href 32hex", "已知片兑换成功"):
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（探活/诊断未落地）")
     if ap66 and "AcgbibiSource.lastDiagnosis = '搜索分流异常" not in ap66:

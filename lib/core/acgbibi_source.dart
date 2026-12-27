@@ -98,9 +98,15 @@ class AcgbibiSource {
       _diag('suggest 命中 ${fromJson.length} 条');
       return fromJson;
     }
+    // 保留上一步的诊断，不被 HTML 分支覆盖。
+    final String suggestDiag = lastDiagnosis;
     final List<VideoItem> fromHtml = await _searchHtml(word);
     if (fromHtml.isNotEmpty) {
       _diag('搜索页 HTML 命中 ${fromHtml.length} 条');
+    } else if (suggestDiag.isNotEmpty &&
+        suggestDiag != '尚未测试' &&
+        !lastDiagnosis.contains(suggestDiag)) {
+      _diag('$suggestDiag\n$lastDiagnosis');
     }
     return fromHtml;
   }
@@ -115,9 +121,14 @@ class AcgbibiSource {
       return <VideoItem>[];
     }
     if (!body.trimLeft().startsWith('{')) {
-      _diag('suggest 返回的不是 JSON（${body.length} 字符），改用搜索页 HTML');
+      _diag('suggest 返回的不是 JSON（${body.length} 字符）：'
+          '${body.substring(0, body.length > 300 ? 300 : body.length)}');
       return <VideoItem>[];
     }
+    // 把结构片段直接打进诊断：点一次测试就能看到 id 字段长什么样，
+    // 不必再 F12 抓包。
+    _diag('suggest 响应片段：'
+        '${body.substring(0, body.length > 500 ? 500 : body.length)}');
     try {
       final dynamic j = jsonDecode(body);
       if (j is! Map) return <VideoItem>[];
@@ -147,7 +158,7 @@ class AcgbibiSource {
         ));
       }
       if (out.isEmpty) {
-        _diag('suggest 返回 ${arr.length} 条，但没有 32hex 作品 id');
+        _diag('$lastDiagnosis\n→ 返回 ${arr.length} 条，但没有 32hex 作品 id');
       }
       return out;
     } catch (e) {
@@ -202,7 +213,47 @@ class AcgbibiSource {
         ));
       }
       if (out.isEmpty) {
-        _diag('搜索页返回 ${html.length} 字符，未匹配到 /anime/{32hex} 链接');
+        // 宽松 href 32hex 兜底：播放页路径已确认是 /anime/{32hex}/play/...，所以只要
+        // 搜索结果里任何 href 含 32hex 就能构造，不必限定前缀。
+        final loose = RegExp(
+            r'href\s*=\s*["\x27]([^"\x27]*?([0-9a-f]{32})[^"\x27]*?)["\x27]',
+            caseSensitive: false);
+        for (final m in loose.allMatches(html)) {
+          final id = m.group(2)!;
+          if (!seen.add(id)) continue;
+          final end = m.end + 800 > html.length ? html.length : m.end + 800;
+          final tail = html.substring(m.end, end);
+          final title = RegExp(r'(?:title|alt)="([^"]+)"',
+                  caseSensitive: false)
+              .firstMatch(tail)
+              ?.group(1) ??
+              '';
+          final pic = RegExp(
+                  r'(?:data-original|data-src|src)="([^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"',
+                  caseSensitive: false)
+              .firstMatch(tail)
+              ?.group(1) ??
+              '';
+          out.add(VideoItem(
+            key: key,
+            source: key,
+            id: id,
+            title: title.isEmpty ? 'ACG 动漫' : title,
+            poster: _absPic(pic),
+          ));
+        }
+      }
+      if (out.isEmpty) {
+        // 把页面里真实的链接形态打出来，一次就能对准正则。
+        final hrefs = RegExp(r'href\s*=\s*["\x27]([^"\x27]+)["\x27]',
+                caseSensitive: false)
+            .allMatches(html)
+            .map((m) => m.group(1) ?? '')
+            .where((h) => h.contains('/') && !h.startsWith('#'))
+            .take(12)
+            .toList();
+        _diag('搜索页返回 ${html.length} 字符，未匹配到 /anime/{32hex} 链接。\n'
+            '页面链接样例：${hrefs.join("  |  ")}');
       }
       return out;
     } catch (e) {
@@ -332,6 +383,15 @@ class AcgbibiSource {
           sb.writeln('✗ 兑换失败：$e');
         }
       }
+    }
+    // 无论搜索是否命中，都用已知播放页验证一次「播放页 → iframe → AES 兑换」
+    // 全链路，真机上 AES / 参数问题能一次暴露，不用等搜到片。
+    try {
+      final mp4 = await resolve(marker('83c1c20587c0759ed65ac76f', 1, 154));
+      sb.writeln('✓ 已知片兑换成功 → '
+          '${mp4.substring(0, mp4.length > 70 ? 70 : mp4.length)}…');
+    } catch (e) {
+      sb.writeln('✗ 已知片兑换失败：$e');
     }
     _diag(sb.toString().trim());
     return lastDiagnosis;
