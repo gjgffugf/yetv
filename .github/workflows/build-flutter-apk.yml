@@ -220,7 +220,7 @@ jobs:
           chk ${P}lib/core/prefs.dart "superScaleKeys" "playRatioOptions" "dataSourceKeys" "alternateDoubanBases"
           chk ${P}lib/state/app_state.dart "String dataSource = 'server';" "Future<void> setDataSource(String v)" "Future<void> setSuperScale(String v)" "Future<void> setPlayRatio(String v)"
           chk ${P}lib/core/api.dart "Future<List<DoubanItem>> _doubanViaDirectSite(" "baseOverride" "Prefs.alternateDoubanBases"
-          chk ${P}lib/ui/settings.dart "_card(c, '数据来源'" "st.setDataSource('direct')"
+          chk ${P}lib/ui/settings.dart "widget.prefs.setDataSource('server')" "AcgbibiSource.defaultSampleUrl"
           chk ${P}lib/ui/player.dart "bool _showSettingsPanel = false;" "_settingsPanel()" "Icons.tune_rounded" "const Color(0xCC101018)" "DropdownButton<String>" "Prefs.playRatioOptions" "_fitOf(playerAspect)" "setSuperResolution" "AnimatedPositioned("
           if grep -qF "color: const Color(0xFF101018)" ${P}lib/ui/player.dart; then
             echo "::error::设置侧边栏不是 80% 不透明"
@@ -376,6 +376,9 @@ jobs:
           chk ${P}lib/state/app_state.dart "import '../core/acgbibi_source.dart';"
           # 【第六十九轮】自动标题→hex 索引
           chk ${P}lib/core/acgbibi_source.dart "Future<String?> discoverHex(" "自动索引" "_playerName"
+          # 【第七十轮】直连豆瓣下线 / 全文 hex 索引 / 已验证线路兜底
+          chk ${P}lib/core/acgbibi_source.dart "defaultSampleHex" "hex候选" "已验证线路"
+          chk ${P}lib/ui/settings.dart "widget.prefs.setDataSource('server')" "AcgbibiSource.defaultSampleUrl"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

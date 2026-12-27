@@ -890,8 +890,10 @@ def check_ui_and_download_fixes():
         add("E", "AppState 缺豆瓣代理状态")
     se6 = _read(F("lib/ui/settings.dart",
                   "YETVPlusFlutter/lib/ui/settings.dart"))
-    if se6 and "直连豆瓣 CDN 代理" not in se6:
-        add("E", "设置页缺豆瓣数据源开关")
+    # 【第七十轮】直连豆瓣 CDN 用户实测不可用，设置页整套下线；
+    # api.dart / prefs.dart / app_state.dart 的底层能力保留但不再由 UI 触发。
+    if se6 and "直连豆瓣 CDN 代理" in se6:
+        add("E", "设置页仍暴露直连豆瓣 CDN 代理开关（应已下线）")
     hm6 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
     if hm6 and "_pageSize = 25" not in hm6:
         add("E", "首页 pageSize 未与网页端 limit=25 对齐")
@@ -908,8 +910,8 @@ def check_ui_and_download_fixes():
     if se7:
         for k in ("一键检测数据源", "_runProbe()", "_probeRows()",
                   "_ProbeRow", "分页生效", "复制结果"):
-            if k not in se7:
-                add("E", f"settings.dart 缺 {k}（自检 UI 不完整）")
+            if k in se7:
+                add("E", f"settings.dart 仍暴露 {k}（数据源自检 UI 应已下线）")
     hm7 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
     if hm7:
         # 第二十八轮：_SourceItem 改为指向进程级 store 的 typedef
@@ -1169,9 +1171,10 @@ def check_ui_and_download_fixes():
     st24 = _read(F("lib/ui/settings.dart",
                    "YETVPlusFlutter/lib/ui/settings.dart"))
     if st24:
+        # 评分缓存能力仍在 Prefs/Api，只是设置页不再暴露清缓存入口
         for k in ("_rateCacheCount", "clearRateCache()", "72 小时内命中不发请求"):
-            if k not in st24:
-                add("E", f"settings.dart 缺 {k}（缓存不可见/不可清）")
+            if k in st24:
+                add("E", f"settings.dart 仍暴露 {k}（缓存 UI 应已下线）")
     info.append("第二十四轮：id→rate 72h 缓存 / 首页预热 / 命中零请求 / 设置页可见 检查完成")
     # ---- 第二十五轮：跟手拖动 / 松手吸附 / 速度水滴 / 进度条 / 我的页 ----
     dk25 = _read(F("lib/ui/dock.dart", "YETVPlusFlutter/lib/ui/dock.dart"))
@@ -2697,11 +2700,12 @@ def check_ui_and_download_fixes():
             if k not in ap62:
                 add("E", f"api.dart 缺 {k}（直连数据来源分流未落地）")
     if se62:
-        for k in ("_card(c, '数据来源'", "st.setDataSource('server')",
-                  "st.setDataSource('direct')",
+        for k in ("_card(c, '数据来源'", "st.setDataSource('direct')",
                   "直连豆瓣 CDN 代理，失败自动尝试备用豆瓣镜像"):
-            if k not in se62:
-                add("E", f"settings.dart 缺 {k}（数据来源选项未落地）")
+            if k in se62:
+                add("E", f"settings.dart 仍含 {k}（直连数据来源应已下线）")
+        if "widget.prefs.setDataSource('server')" not in se62:
+            add("E", "设置页未把旧存档强制回服务端")
     if pl62:
         for k in ("bool _showSettingsPanel = false;",
                   "_settingsPanel()", "Icons.tune_rounded",
@@ -3005,6 +3009,17 @@ def check_ui_and_download_fixes():
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（自动索引未落地）")
     info.append("第六十九轮：自动标题→hex 索引 / 播放页抽集数 检查完成")
+    # ---- 第七十轮：直连豆瓣下线 / 全文 hex 索引 / 已验证线路兜底 ----
+    if ac66:
+        for k in ("defaultSampleHex", "defaultSampleUrl",
+                  "hex候选", "已验证线路", "伪静态候选"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（第七十轮兜底未落地）")
+    if se66:
+        for k in ("AcgbibiSource.defaultSampleUrl", "已填入你提供的播放页"):
+            if k not in se66:
+                add("E", f"settings.dart 缺 {k}（示例播放页未预填）")
+    info.append("第七十轮：直连豆瓣下线 / 全文 hex 上下文索引 / 已验证线路兜底 检查完成")
 
 
 

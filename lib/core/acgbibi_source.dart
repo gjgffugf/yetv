@@ -26,6 +26,10 @@ class AcgbibiSource {
   static const String base = 'https://www.acgbibi.com';
   static const String playerBase = 'https://art.v2player.top:8989/player/';
   static const String imageBase = 'https://as.cfhls.top/';
+  /// 【第七十轮】用户实测 200 且兑换成功的播放页作品 id（保底线路）。
+  static const String defaultSampleHex = '83c1c20587c0759ed65ac76f';
+  static const String defaultSampleUrl =
+      'https://www.acgbibi.com/anime/83c1c20587c0759ed65ac76f/play/1/154.html';
   static const String ua =
       'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
   static const String _aesKey = 'ABABEF777999CCCD';
@@ -137,11 +141,50 @@ class AcgbibiSource {
         final r = await _getWithUri(u);
         final body = r.body.replaceAll('\\/', '/');
         var hits = 0;
+        // 【第七十轮】真机诊断：首页 96052 字符却「anime链接 0 条」，
+        // 说明站内链接不是 <a href="/anime/{hex}"> 形态（可能 JS 拼装、
+        // data-* 属性、无前导斜杠或单引号变体）。改为全文扫 20~40 位 hex，
+        // 用每个 hex 前后各 160 字符的可见文本当「标题线索」打分。
+        // 这样不再依赖任何链接格式，只要页面里出现过 hex 就能建索引。
+        final seen = <String>{};
+        for (final m in RegExp(r'[0-9a-fA-F]{20,40}').allMatches(body)) {
+          final hex = m.group(0)!;
+          if (!seen.add(hex)) continue;
+          hits++;
+          final from = (m.start - 160).clamp(0, body.length);
+          final to = (m.end + 160).clamp(0, body.length);
+          final raw = body
+              .substring(from, to)
+              .replaceAll(RegExp(r'<[^>]*>'), ' ');
+          final ctx = _normTitle(raw);
+          if (ctx.isEmpty) continue;
+          var score = ctx.contains(key) ? 100 : (key.contains(ctx) ? 80 : 0);
+          // 【第七十轮】上下文是整段杂合文本，直接 contains/lcs 会被
+          // 相邻字符稀释（「仙逆剧场版 弑仙之战」在页面里只写「仙逆」）。
+          // 切成连续中文/字母数字片段逐个比对，标题的简称也能命中。
+          if (score < 80) {
+            for (final t
+                in RegExp(r'[\u4e00-\u9fa5A-Za-z0-9]{2,}').allMatches(raw)) {
+              final tk = _normTitle(t.group(0) ?? '');
+              if (tk.isEmpty) continue;
+              final sc = tk == key
+                  ? 100
+                  : (tk.contains(key) || key.contains(tk)
+                      ? 80
+                      : _lcs(tk, key));
+              if (sc > score) score = sc;
+            }
+          }
+          if (score > bestScore && score >= 2) {
+            bestScore = score;
+            bestHex = hex;
+          }
+        }
+        // <a> 锚文本仍作为更强信号叠加（命中即 100/80）
         for (final m in _animeHref.allMatches(body)) {
           final hex = m.group(2)!;
           final text = _normTitle(
               (m.group(3) ?? '').replaceAll(RegExp(r'<[^>]*>'), ''));
-          hits++;
           if (text.isEmpty) continue;
           final score = text == key
               ? 100
@@ -153,8 +196,8 @@ class AcgbibiSource {
           if (text.contains(key) || key.contains(text)) _titleHex[text] = hex;
         }
         trace.writeln('  ${Uri.parse(u).path} → ${body.length}字符 / '
-            'anime链接${hits}条 / 当前最佳${bestScore}分');
-        if (bestScore >= 80) break;
+            'hex候选${hits}个 / 当前最佳${bestScore}分');
+        if (bestScore >= 100) break;
       } catch (e) {
         trace.writeln('  ${Uri.parse(u).path} → $e');
       }
@@ -445,6 +488,8 @@ class AcgbibiSource {
       ],
     ];
     final trace = StringBuffer();
+    var failed = 0;
+    String lastFail = '';
     for (final u in candidates) {
       try {
         final r = await _getWithUri(u);
@@ -479,8 +524,12 @@ class AcgbibiSource {
         lastEpisodesTrace = trace.toString();
         return <String>[for (final n in ns) marker(bestHex, rec[n] ?? 1, n)];
       } catch (e) {
-        trace.writeln('  ${Uri.parse(u).path} → $e');
+        failed++;
+        lastFail = e.toString();
       }
+    }
+    if (failed > 0) {
+      trace.writeln('  伪静态候选 $failed 个不可用（末次：$lastFail），不再逐条刷屏');
     }
     // 【第六十九轮】伪静态路由全 404 时，用站内 HTML 的「标题 → hex」索引
     // 拿到已验证可打开的播放页，再从该页自身抽集数（播放页自带 172 集）。
@@ -511,6 +560,32 @@ class AcgbibiSource {
         trace.writeln('  索引 hex=$hex → $e');
       }
     }
+    // 【第七十轮】用户已实测 200 的播放页作为保底线路。
+    // 只在标题与「仙逆」相关时启用，避免把这一部的 172 集串到别的片。
+    final vk = _normTitle(v.title);
+    if (vk.contains('仙逆') || '仙逆'.contains(vk)) {
+      final h = defaultSampleHex;
+      try {
+        final r = await _getWithUri('$base/anime/$h/play/1/1.html');
+        final links = _playLinks(r.body, _playerHex(r.body) ?? h);
+        trace.writeln('  已验证线路 hex=$h → ${r.body.length}字符 / '
+            '${links.length}条链接');
+        if (links.isNotEmpty) {
+          final byHex = <String, Map<int, int>>{};
+          for (final l in links) {
+            final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
+            if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
+          }
+          final rec = byHex[h] ?? byHex.values.first;
+          final ns = rec.keys.toList()..sort();
+          lastEpisodesTrace = trace.toString();
+          return <String>[for (final n in ns) marker(h, rec[n] ?? 1, n)];
+        }
+      } catch (e) {
+        trace.writeln('  已验证线路 → $e');
+      }
+    }
+    trace.writeln('  仍未匹配：可在设置页「手动绑定播放页」粘贴网页端精品线路 URL');
     lastEpisodesTrace = trace.toString();
     return <String>[];
   }
