@@ -3037,9 +3037,12 @@ def check_ui_and_download_fixes():
                    "YETVPlusFlutter/lib/ui/acg_verify.dart"))
     if vp71:
         for k in ("WebViewWidget", "AcgVerifyPage", "indexFromHtml",
-                  "setAcgTitleHex", "setAcgCookie", "_save()"):
+                  "setAcgTitleHex", "setAcgCookie", "_save()",
+                  "jsonDecode(idx)"):
             if k not in vp71:
                 add("E", f"acg_verify.dart 缺 {k}（验证页不完整）")
+        if "AcgbibiSource.loadIndex(idx)" in vp71:
+            add("E", "acg_verify.dart 仍把 JSON 字符串直接传给 loadIndex（类型错误）")
     else:
         add("E", "缺 acg_verify.dart")
     if ac66:

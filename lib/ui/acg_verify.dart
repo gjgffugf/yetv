@@ -55,7 +55,17 @@ class _AcgVerifyPageState extends State<AcgVerifyPage> {
     final cookie = await widget.prefs.acgCookie;
     if (cookie.isNotEmpty) AcgbibiSource.setCookie(cookie);
     final idx = await widget.prefs.acgTitleHex;
-    if (idx.isNotEmpty) AcgbibiSource.loadIndex(idx);
+    if (idx.isNotEmpty) {
+      // acgTitleHex 落盘的是 JSON 字符串，loadIndex 要 Map<String,String>，
+      // 直接传 String 会触发 argument_type_not_assignable。
+      try {
+        final m = jsonDecode(idx);
+        if (m is Map) {
+          AcgbibiSource.loadIndex(m.map(
+              (k, v) => MapEntry<String, String>('$k', '$v')));
+        }
+      } catch (_) {}
+    }
     await _controller.loadRequest(Uri.parse('${AcgbibiSource.base}/'));
   }
 

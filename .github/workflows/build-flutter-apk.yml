@@ -382,7 +382,7 @@ jobs:
           # 【第七十一轮】JS 验证 WebView / 全站索引落盘 / 源条不自动滑动
           chk ${P}pubspec.yaml "webview_flutter"
           chk ${P}lib/core/acg_web_session.dart "static bool isVerifyPage" "Future<bool> check("
-          chk ${P}lib/ui/acg_verify.dart "WebViewWidget" "setAcgTitleHex" "indexFromHtml"
+          chk ${P}lib/ui/acg_verify.dart "WebViewWidget" "setAcgTitleHex" "indexFromHtml" "jsonDecode(idx)"
           chk ${P}lib/core/acgbibi_source.dart "webFetch" "indexFromHtml" "loadIndex("
           chk ${P}lib/ui/settings.dart "通过 JS 验证" "_openAcgVerify"
           chk ${P}lib/ui/detail.dart "PageStorageKey<String>('detail_source_row')" "_sourceScroll"
