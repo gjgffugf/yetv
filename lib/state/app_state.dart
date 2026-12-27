@@ -21,6 +21,11 @@ class AppState extends ChangeNotifier {
   int rateBadgeStyle = 0; // 0 锦旗 / 1 勋章 / 2 圆点
   bool doubanProxyEnabled = true;
   String doubanProxyBase = Prefs.defaultDoubanProxy;
+  /// 【第六十二轮】数据来源：'server' 服务端 / 'direct' 直连
+  String dataSource = 'server';
+  /// 播放器超分超帧 / 播放比例（播放页右上角侧边栏设置）
+  String superScale = 'auto';
+  String playRatio = '适应';
   /// 全屏播放时为 true：全局下载圆环此时隐藏
   bool fullscreenActive = false;
   String bgPath = '';
@@ -67,6 +72,9 @@ class AppState extends ChangeNotifier {
     rateBadgeStyle = await prefs.rateBadgeStyle;
     doubanProxyEnabled = await prefs.doubanProxyEnabled;
     doubanProxyBase = await prefs.doubanProxyBase;
+    dataSource = await prefs.dataSource;
+    superScale = await prefs.superScale;
+    playRatio = await prefs.playRatio;
     bgPath = await prefs.bgPath;
     bgDim = await prefs.bgDim;
     siteName = await prefs.siteName;
@@ -87,6 +95,24 @@ class AppState extends ChangeNotifier {
         ? Prefs.defaultDoubanProxy
         : v.trim().replaceAll(RegExp(r'/+$'), '');
     await prefs.setDoubanProxyBase(doubanProxyBase);
+    notifyListeners();
+  }
+
+  Future<void> setDataSource(String v) async {
+    dataSource = Prefs.dataSourceKeys.contains(v) ? v : 'server';
+    await prefs.setDataSource(dataSource);
+    notifyListeners();
+  }
+
+  Future<void> setSuperScale(String v) async {
+    superScale = Prefs.superScaleKeys.contains(v) ? v : 'auto';
+    await prefs.setSuperScale(superScale);
+    notifyListeners();
+  }
+
+  Future<void> setPlayRatio(String v) async {
+    playRatio = Prefs.playRatioOptions.contains(v) ? v : '适应';
+    await prefs.setPlayRatio(playRatio);
     notifyListeners();
   }
 

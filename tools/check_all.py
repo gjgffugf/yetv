@@ -1866,7 +1866,7 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r61'" not in up38b:
+    if up38b and "kBuildRound = 'r62'" not in up38b:
         add("E", "构建轮次标记不是 r55（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
@@ -1933,8 +1933,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r61'" not in up40:
-        add("E", "构建轮次不是 r61")
+    if up40 and "kBuildRound = 'r62'" not in up40:
+        add("E", "构建轮次不是 r62")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1984,8 +1984,8 @@ def check_ui_and_download_fixes():
         if "M3u8AdFilter.fetchCleanForDownload(" in code41:
             add("E", "下载侧仍抓「剥离后」清单（会少下正片分片）")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r61'" not in up41:
-        add("E", "构建轮次不是 r61")
+    if up41 and "kBuildRound = 'r62'" not in up41:
+        add("E", "构建轮次不是 r62")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w41 = _read(wf41)
@@ -2029,8 +2029,8 @@ def check_ui_and_download_fixes():
         if "'$i.seg'" in code42 or '"$i.seg"' in code42:
             add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
     up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up42 and "kBuildRound = 'r61'" not in up42:
-        add("E", "构建轮次不是 r61")
+    if up42 and "kBuildRound = 'r62'" not in up42:
+        add("E", "构建轮次不是 r62")
     for wf42 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w42 = _read(wf42)
@@ -2092,8 +2092,8 @@ def check_ui_and_download_fixes():
     if ds43 and "_maybeStopForeground()" not in ds43:
         add("E", "download_service.dart 缺 _maybeStopForeground（唤醒锁不释放会耗电）")
     up43 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up43 and "kBuildRound = 'r61'" not in up43:
-        add("E", "构建轮次不是 r61")
+    if up43 and "kBuildRound = 'r62'" not in up43:
+        add("E", "构建轮次不是 r62")
     for wf43 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w43 = _read(wf43)
@@ -2124,8 +2124,8 @@ def check_ui_and_download_fixes():
         if "setState(() => _current = r);" in code44:
             add("E", "onSelect 仍同步换页（硬切会先于过渡动画发生）")
     up44 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up44 and "kBuildRound = 'r61'" not in up44:
-        add("E", "构建轮次不是 r61")
+    if up44 and "kBuildRound = 'r62'" not in up44:
+        add("E", "构建轮次不是 r62")
     for wf44 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w44 = _read(wf44)
@@ -2167,8 +2167,8 @@ def check_ui_and_download_fixes():
             if k not in mi45:
                 add("E", f"mirrors.init.gradle 缺 {k}")
     up45 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up45 and "kBuildRound = 'r61'" not in up45:
-        add("E", "构建轮次不是 r61")
+    if up45 and "kBuildRound = 'r62'" not in up45:
+        add("E", "构建轮次不是 r62")
     for wf45 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w45 = _read(wf45)
@@ -2208,8 +2208,8 @@ def check_ui_and_download_fixes():
             if k not in dt46:
                 add("E", f"detail.dart 缺 {k}（详情页进度不会随写盘即时刷新）")
     up46 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up46 and "kBuildRound = 'r61'" not in up46:
-        add("E", "构建轮次不是 r61")
+    if up46 and "kBuildRound = 'r62'" not in up46:
+        add("E", "构建轮次不是 r62")
     for wf46 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w46 = _read(wf46)
@@ -2245,8 +2245,8 @@ def check_ui_and_download_fixes():
             if k not in ds47:
                 add("E", f"download_service.dart 缺 {k}（冻结清单/原子分片未落地）")
     up47 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up47 and "kBuildRound = 'r61'" not in up47:
-        add("E", "构建轮次不是 r61")
+    if up47 and "kBuildRound = 'r62'" not in up47:
+        add("E", "构建轮次不是 r62")
     for wf47 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w47 = _read(wf47)
@@ -2293,8 +2293,8 @@ def check_ui_and_download_fixes():
             if k not in fb48:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（本地 HLS 清单主路径未落地）")
     up48 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up48 and "kBuildRound = 'r61'" not in up48:
-        add("E", "构建轮次不是 r61")
+    if up48 and "kBuildRound = 'r62'" not in up48:
+        add("E", "构建轮次不是 r62")
     for wf48 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w48 = _read(wf48)
@@ -2332,8 +2332,8 @@ def check_ui_and_download_fixes():
             if k not in ds49:
                 add("E", f"download_service.dart 缺 {k}（r49 下载后剥离未落地）")
     up49 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up49 and "kBuildRound = 'r61'" not in up49:
-        add("E", "构建轮次不是 r61")
+    if up49 and "kBuildRound = 'r62'" not in up49:
+        add("E", "构建轮次不是 r62")
     for wf49 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2373,8 +2373,8 @@ def check_ui_and_download_fixes():
             if k not in fb50:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（r50 时长证伪/三层转译未落地）")
     up50 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up50 and "kBuildRound = 'r61'" not in up50:
-        add("E", "构建轮次不是 r61")
+    if up50 and "kBuildRound = 'r62'" not in up50:
+        add("E", "构建轮次不是 r62")
     for wf50 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2659,6 +2659,74 @@ def check_ui_and_download_fixes():
             if k not in pl61:
                 add("E", f"player.dart 缺 {k}（在线去广告/下载提示未保留）")
     info.append("第六十一轮：下载不去除广告 / 仅黄色风险提示 / 在线播放去广告保留 检查完成")
+    # ---- 第六十二轮：右上角设置侧边栏 / 超分超帧 / 播放比例 / 数据来源 ----
+    pr62 = _read(F("lib/core/prefs.dart",
+                   "YETVPlusFlutter/lib/core/prefs.dart"))
+    st62 = _read(F("lib/state/app_state.dart",
+                   "YETVPlusFlutter/lib/state/app_state.dart"))
+    ap62 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    se62 = _read(F("lib/ui/settings.dart",
+                   "YETVPlusFlutter/lib/ui/settings.dart"))
+    pl62 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    up62 = _read(F("lib/core/update.dart",
+                   "YETVPlusFlutter/lib/core/update.dart"))
+    if pr62:
+        for k in ("static const List<String> superScaleKeys",
+                  "static const List<String> playRatioOptions",
+                  "static const List<String> dataSourceKeys",
+                  "static const List<String> alternateDoubanBases",
+                  "Future<String> get superScale",
+                  "Future<String> get playRatio",
+                  "Future<String> get dataSource"):
+            if k not in pr62:
+                add("E", f"prefs.dart 缺 {k}（第六十二轮偏好未落地）")
+    if st62:
+        for k in ("String dataSource = 'server';",
+                  "String superScale = 'auto';",
+                  "String playRatio = '适应';",
+                  "Future<void> setDataSource(String v)",
+                  "Future<void> setSuperScale(String v)",
+                  "Future<void> setPlayRatio(String v)"):
+            if k not in st62:
+                add("E", f"app_state.dart 缺 {k}（数据来源/播放器设置未落地）")
+    if ap62:
+        for k in ("Future<List<DoubanItem>> _doubanViaDirectSite(", "baseOverride",
+                  "final bool directMode = await prefs.dataSource == 'direct';",
+                  "Prefs.alternateDoubanBases"):
+            if k not in ap62:
+                add("E", f"api.dart 缺 {k}（直连数据来源分流未落地）")
+    if se62:
+        for k in ("_card(c, '数据来源'", "st.setDataSource('server')",
+                  "st.setDataSource('direct')",
+                  "直连豆瓣 CDN 代理，失败自动尝试备用豆瓣镜像"):
+            if k not in se62:
+                add("E", f"settings.dart 缺 {k}（数据来源选项未落地）")
+    if pl62:
+        for k in ("bool _showSettingsPanel = false;",
+                  "_settingsPanel()", "Icons.tune_rounded",
+                  "const Color(0xCC101018)", "DropdownButton<String>",
+                  "Prefs.playRatioOptions", "_fitOf(playRatio)",
+                  "Future<void> _setSuperScale(String v)",
+                  "Future<void> _setPlayRatio(String v)",
+                  "setSuperResolution", "if (_showSettingsPanel) return;",
+                  "AnimatedPositioned("):
+            if k not in pl62:
+                add("E", f"player.dart 缺 {k}（设置侧边栏/超分超帧未落地）")
+        # 侧边栏必须是 80% 不透明（0xCC），不能是整屏不透明盖住画面
+        if "color: const Color(0xFF101018)" in pl62:
+            add("E", "设置侧边栏不是 80% 不透明")
+        # 播放比例必须真实作用于 FittedBox，不能只是存个值
+        code62 = "\n".join(l for l in pl62.splitlines()
+                            if not l.lstrip().startswith(("//", "///", "*")))
+        if "fit: _fitOf(playRatio)" not in code62:
+            add("E", "播放比例未作用到画面（只是存值）")
+        # 不得重新引入裸 Opacity 图层（玻璃折射退化）
+        if _re.search(r"(?<![.\w])Opacity\(", code62):
+            add("E", "播放页引入裸 Opacity 图层")
+    if up62 and "kBuildRound = 'r62'" not in up62:
+        add("E", "构建轮次不是 r62")
+    info.append("第六十二轮：右上角 80% 侧边栏 / 超分超帧下拉 / 播放比例 / 服务端-直连数据来源 检查完成")
+
 
 
 

@@ -80,6 +80,10 @@ class _PlayerPageState extends State<PlayerPage> {
   String _speedBanner = '';
   bool _showSpeedMenu = false;
   Timer? _bannerTimer;
+  /// 【第六十二轮】右上角设置按钮 → 80% 不透明侧边栏
+  bool _showSettingsPanel = false;
+  String _superScale = 'auto';
+  String _playRatio = '适应';
   static const double _longPressSpeed = 2.0;
 
   // ---- 【第二十九轮】长按 0.25s + 左右滑动精确调进度 ----
@@ -141,6 +145,45 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     unawaited(_loadProgress());
+    unawaited(_loadPlayerPrefs());
+  }
+
+  /// 【第六十二轮】读播放器设置并把超分档位下发给原生层。
+  /// 原生未实现该通道时静默忽略，不影响播放；播放比例纯 Dart 生效。
+  Future<void> _loadPlayerPrefs() async {
+    final String scale = await widget.prefs.superScale;
+    final String ratio = await widget.prefs.playRatio;
+    if (_disposed) return;
+    setState(() {
+      _superScale = scale;
+      _playRatio = ratio;
+    });
+    final st = context.read<AppState>();
+    await st.setSuperScale(scale);
+    await st.setPlayRatio(ratio);
+    try {
+      await _channel.invokeMethod('setSuperResolution',
+          <String, dynamic>{'mode': scale});
+    } catch (_) {}
+  }
+
+  Future<void> _setSuperScale(String v) async {
+    if (!mounted) return;
+    setState(() => _superScale = v);
+    await widget.prefs.setSuperScale(v);
+    await context.read<AppState>().setSuperScale(v);
+    // 超分/插帧由设备或播放内核实现；原生未接该通道时是 no-op。
+    try {
+      await _channel.invokeMethod('setSuperResolution',
+          <String, dynamic>{'mode': v});
+    } catch (_) {}
+  }
+
+  Future<void> _setPlayRatio(String v) async {
+    if (!mounted) return;
+    setState(() => _playRatio = v);
+    await widget.prefs.setPlayRatio(v);
+    await context.read<AppState>().setPlayRatio(v);
   }
 
   /// 选集网格一次性批量读进度（与详情页同口径，仍然是 0 基集号）。
@@ -473,6 +516,12 @@ class _PlayerPageState extends State<PlayerPage> {
       _suppressTapUntil = 0;
       return;
     }
+    // 【第六十二轮】侧边栏打开时，点画面只收侧边栏，不切控制条。
+    if (_showSettingsPanel) {
+      setState(() => _showSettingsPanel = false);
+      _resetHideTimer();
+      return;
+    }
     _toggleControls();
   }
 
@@ -490,8 +539,13 @@ class _PlayerPageState extends State<PlayerPage> {
 
   void _resetHideTimer() {
     _hideTimer?.cancel();
+    // 【第六十二轮】设置侧边栏是模态操作，打开期间控制条常驻，
+    // 否则 4 秒自动隐藏会把侧边栏一起带没。
+    if (_showSettingsPanel) return;
     _hideTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted && !_locked) setState(() => _controls = false);
+      if (mounted && !_locked && !_showSettingsPanel) {
+        setState(() => _controls = false);
+      }
     });
   }
 
@@ -871,6 +925,21 @@ class _PlayerPageState extends State<PlayerPage> {
         _resetHideTimer();
       },
       onClose: () => Navigator.of(context).pop(),
+      // 【第六十二轮】右上角设置按钮 / 80% 侧边栏
+      showSettingsPanel: _showSettingsPanel,
+      superScale: _superScale,
+      playRatio: _playRatio,
+      onOpenSettings: () => setState(() {
+            _showSettingsPanel = true;
+            _showSpeedMenu = false;
+            _resetHideTimer();
+          }),
+      onCloseSettings: () {
+        setState(() => _showSettingsPanel = false);
+        _resetHideTimer();
+      },
+      onSuperScaleChanged: _setSuperScale,
+      onPlayRatioChanged: _setPlayRatio,
     );
   }
 
@@ -1184,6 +1253,14 @@ class _PlayerSurface extends StatelessWidget {
   final VoidCallback onPlayPause;
   final ValueChanged<double> onSeek;
   final VoidCallback onClose;
+  // 【第六十二轮】右上角设置侧边栏
+  final bool showSettingsPanel;
+  final String superScale;
+  final String playRatio;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onCloseSettings;
+  final ValueChanged<String> onSuperScaleChanged;
+  final ValueChanged<String> onPlayRatioChanged;
 
   const _PlayerSurface({
     required this.ctrl,
@@ -1218,12 +1295,145 @@ class _PlayerSurface extends StatelessWidget {
     required this.onPlayPause,
     required this.onSeek,
     required this.onClose,
+    required this.showSettingsPanel,
+    required this.superScale,
+    required this.playRatio,
+    required this.onOpenSettings,
+    required this.onCloseSettings,
+    required this.onSuperScaleChanged,
+    required this.onPlayRatioChanged,
   });
+
+  static BoxFit _fitOf(String ratio) {
+    if (ratio == '填充') return BoxFit.cover;
+    if (ratio == '拉伸') return BoxFit.fill;
+    return BoxFit.contain;
+  }
+
+  /// 侧边栏下拉：超分超帧 自动 / 2x / 3x / 4x
+  static const List<(String, String)> _scaleItems = <(String, String)>[
+    ('auto', '自动'), ('2', '2x'), ('3', '3x'), ('4', '4x'),
+  ];
 
   static String _fmt(Duration d) {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  }
+
+  /// 【第六十二轮】播放比例真实作用于画面：
+  /// 适应=contain / 填充=cover / 拉伸=fill / 16:9、4:3=固定画幅居中。
+  Widget _videoLayer(VideoPlayerController controller) {
+    Widget layer = FittedBox(
+      fit: _fitOf(playRatio),
+      child: SizedBox(
+        width: controller.value.size.width,
+        height: controller.value.size.height,
+        child: VideoPlayer(controller),
+      ),
+    );
+    if (playRatio == '16:9' || playRatio == '4:3') {
+      layer = Center(
+        child: AspectRatio(
+          aspectRatio: playRatio == '16:9' ? 16 / 9 : 4 / 3,
+          child: layer,
+        ),
+      );
+    }
+    return layer;
+  }
+
+  /// 右上角设置按钮点开的侧边栏：不透明度 80%（0xCC）。
+  Widget _settingsPanel() {
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xCC101018),
+          border: Border(left: BorderSide(color: Colors.white.withOpacity(0.16))),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text('播放设置',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold)),
+                    ),
+                    _plainPlayerIcon(Icons.close_rounded, onCloseSettings),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Text('超分超帧',
+                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: DropdownButton<String>(
+                    value: superScale,
+                    isExpanded: true,
+                    underline: const SizedBox.shrink(),
+                    dropdownColor: const Color(0xFF1A1A26),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    items: _scaleItems
+                        .map((e) => DropdownMenuItem<String>(
+                              value: e.$1,
+                              child: Text(e.$2),
+                            ))
+                        .toList(),
+                    onChanged: (v) => onSuperScaleChanged(v ?? 'auto'),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text('自动按设备能力选择；实际画质提升需播放内核支持',
+                    style: TextStyle(color: Colors.white54, fontSize: 10)),
+                const SizedBox(height: 18),
+                const Text('播放比例',
+                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: DropdownButton<String>(
+                    value: playRatio,
+                    isExpanded: true,
+                    underline: const SizedBox.shrink(),
+                    dropdownColor: const Color(0xFF1A1A26),
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    items: Prefs.playRatioOptions
+                        .map((v) => DropdownMenuItem<String>(
+                              value: v,
+                              child: Text(v),
+                            ))
+                        .toList(),
+                    onChanged: (v) => onPlayRatioChanged(v ?? '适应'),
+                  ),
+                ),
+                const Spacer(),
+                const Text('设置即时生效并本地保存',
+                    style: TextStyle(color: Colors.white38, fontSize: 10)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -1261,14 +1471,7 @@ class _PlayerSurface extends StatelessWidget {
           // 视频画面
           Positioned.fill(
             child: ctrl != null && ctrl!.value.isInitialized
-                ? FittedBox(
-                    fit: BoxFit.contain,
-                    child: SizedBox(
-                      width: ctrl!.value.size.width,
-                      height: ctrl!.value.size.height,
-                      child: VideoPlayer(ctrl!),
-                    ),
-                  )
+                ? _videoLayer(ctrl!)
                 : const ColoredBox(color: Colors.black),
           ),
 
@@ -1327,6 +1530,20 @@ class _PlayerSurface extends StatelessWidget {
                                     fontWeight: FontWeight.bold),
                               ),
                             const Spacer(),
+                            if (superScale != 'auto')
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Text(
+                                  _scaleItems
+                                      .firstWhere((e) => e.$1 == superScale,
+                                          orElse: () => ('auto', '自动'))
+                                      .$2,
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 11),
+                                ),
+                              ),
+                            _plainPlayerIcon(
+                                Icons.tune_rounded, onOpenSettings),
                           ],
                         ),
                       ),
@@ -1442,7 +1659,28 @@ class _PlayerSurface extends StatelessWidget {
                       ),
                     ),
 
-                ],
+                      // 【第六十二轮】点右上角设置按钮后从右侧滑出，80% 不透明
+                  if (showSettingsPanel && !locked)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onCloseSettings,
+                        child: const ColoredBox(color: Colors.black26),
+                      ),
+                    ),
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    top: 0,
+                    bottom: 0,
+                    right: showSettingsPanel && !locked ? 0 : -320,
+                    width: 300,
+                    child: IgnorePointer(
+                      ignoring: !showSettingsPanel,
+                      child: _settingsPanel(),
+                    ),
+                  ),
+            ],
               ),
             ),
             // 【第二十九轮】全屏锁按钮改成「跟随控制条显隐、不常驻」。

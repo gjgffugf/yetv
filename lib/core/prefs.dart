@@ -189,6 +189,37 @@ class Prefs {
   Future<void> setRateBadgeStyle(int v) async =>
       (await sp).setInt('rate_badge_style', v.clamp(0, 2).toInt());
 
+  // ---- 【第六十二轮】播放器超分超帧 / 播放比例 / 数据来源 ----
+  /// 超分超帧档位：'auto' | '2' | '3' | '4'
+  static const List<String> superScaleKeys = <String>['auto', '2', '3', '4'];
+  static const List<String> superScaleLabels = <String>['自动', '2x', '3x', '4x'];
+  Future<String> get superScale async =>
+      (await sp).getString('player_super_scale') ?? 'auto';
+  Future<void> setSuperScale(String v) async =>
+      (await sp).setString('player_super_scale',
+          superScaleKeys.contains(v) ? v : 'auto');
+
+  /// 播放比例：'适应' | '填充' | '拉伸' | '16:9' | '4:3'
+  static const List<String> playRatioOptions = <String>[
+    '适应', '填充', '拉伸', '16:9', '4:3',
+  ];
+  Future<String> get playRatio async =>
+      (await sp).getString('player_ratio') ?? '适应';
+  Future<void> setPlayRatio(String v) async => (await sp).setString(
+      'player_ratio', playRatioOptions.contains(v) ? v : '适应');
+
+  /// 数据来源：'server'（服务端 /api/* 取海报数据）| 'direct'（直连豆瓣代理等）
+  static const List<String> dataSourceKeys = <String>['server', 'direct'];
+  Future<String> get dataSource async =>
+      (await sp).getString('data_source') ?? 'server';
+  Future<void> setDataSource(String v) async => (await sp).setString(
+      'data_source', dataSourceKeys.contains(v) ? v : 'server');
+  /// 直连模式下备用豆瓣 CDN（主地址用 doubanProxyBase 配置）
+  static const List<String> alternateDoubanBases = <String>[
+    'https://m.douban.cmliussss.net',
+    'https://m.douban.cmliusssn.net',
+  ];
+
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
   Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
 

@@ -931,9 +931,11 @@ class Api {
   ///                       rating:{value}} ] }
   /// 这里统一转成 App 内部的 DoubanItem。
   Future<List<DoubanItem>> _doubanViaProxy(String type, String tag,
-      {required int limit, required int start}) async {
-    final String base = (await prefs.doubanProxyBase).replaceAll(
-        RegExp(r'/+$'), '');
+      {required int limit, required int start, String? baseOverride}) async {
+    // 【第六十二轮】直连模式会按候选列表逐个试豆瓣 CDN 代理。
+    final String base =
+        (baseOverride ?? await prefs.doubanProxyBase).replaceAll(
+            RegExp(r'/+$'), '');
     final String kind = type == 'tv' ? 'tv' : 'movie';
     final (String category, String region) = _proxyParams(kind, tag);
     final String url = '$base/rexxar/api/v2/subject/recent_hot/$kind'
@@ -987,6 +989,56 @@ class Api {
         poster: '${pic['normal'] ?? pic['large'] ?? ''}',
         rate: rate,
         year: year,
+      ));
+    }
+    return out;
+  }
+
+  /// 【第六十二轮】直连模式的「其他影视数据接口」：不带登录 cookie，
+  /// 直接请求站点型 /api/douban 的电影/剧集榜单（{code,message,list}）。
+  /// 与豆瓣 CDN 并列作为候选，失败由 douban() 继续回退服务端，不会白屏。
+  Future<List<DoubanItem>> _doubanViaDirectSite(String type, String tag,
+      {required int limit, required int start}) async {
+    final String base = (await prefs.baseUrl).replaceAll(RegExp(r'/+$'), '');
+    final resp = await _dio.get(
+      '$base/api/douban',
+      queryParameters: <String, dynamic>{
+        'type': type,
+        'tag': tag,
+        'page_size': '$limit',
+        'page_limit': '$limit',
+        'page_start': '$start',
+      },
+      options: Options(headers: <String, String>{
+        'User-Agent': _ua,
+        'Accept': 'application/json, text/plain, */*',
+      }),
+    );
+    if (resp.statusCode == null ||
+        resp.statusCode! < 200 ||
+        resp.statusCode! >= 300) {
+      return <DoubanItem>[];
+    }
+    final dynamic j = _decodeExternal('${resp.data}');
+    if (j is! Map) return <DoubanItem>[];
+    final Map<String, dynamic> m = Map<String, dynamic>.from(j);
+    final String msg = _s(m, ['message', 'Message']);
+    final int code = _i(m, ['code', 'Code']);
+    if (code != 0 && (msg.contains('失败') || msg.toLowerCase().contains('fail'))) {
+      return <DoubanItem>[];
+    }
+    final arr = _findList(m, ['list', 'List', 'results', 'data']);
+    final List<DoubanItem> out = <DoubanItem>[];
+    for (final dynamic e in arr ?? <dynamic>[]) {
+      if (e is! Map) continue;
+      final Map<String, dynamic> x = Map<String, dynamic>.from(e);
+      if (_s(x, ['id', 'Id']).isEmpty) continue;
+      out.add(DoubanItem(
+        id: _s(x, ['id', 'Id']),
+        title: _s(x, ['title', 'Title']),
+        poster: _s(x, ['poster', 'Poster', 'cover']),
+        rate: _s(x, ['rate', 'Rate']),
+        year: _s(x, ['year', 'Year']),
       ));
     }
     return out;
@@ -1172,16 +1224,42 @@ class Api {
     //   ?start=N&limit=N&category=热门&type=全部
     // start/limit 天然生效。App 默认也直连这个代理；返回空或失败时自动
     // 回退站点 /api/douban，不会白屏。
-    if (await prefs.doubanProxyEnabled) {
-      try {
-        final direct = await _doubanViaProxy(type, tag,
-            limit: limit, start: start);
-        if (direct.isNotEmpty) {
-          await _warmRateCache(direct);
-          return direct;
+    // 【第六十二轮】数据来源分流：
+    //   server = 现在的效果（服务端 /api/douban 取海报数据）
+    //   direct = 依次尝试直连豆瓣 CDN 代理 → 备用豆瓣镜像 →
+    //            其他影视数据接口（站点型 /api/douban 裸请求）
+    // 全部失败才回退服务端，绝不白屏；旧 douban_proxy 开关仍生效。
+    final bool directMode = await prefs.dataSource == 'direct';
+    if (directMode || await prefs.doubanProxyEnabled) {
+      final List<String> bases = directMode
+          ? <String>[
+              await prefs.doubanProxyBase,
+              ...Prefs.alternateDoubanBases,
+            ]
+          : <String>[await prefs.doubanProxyBase];
+      for (final String b in bases) {
+        try {
+          final direct = await _doubanViaProxy(type, tag,
+              limit: limit, start: start, baseOverride: b);
+          if (direct.isNotEmpty) {
+            await _warmRateCache(direct);
+            return direct;
+          }
+        } catch (_) {
+          // 该候选不可用 → 试下一个
         }
-      } catch (_) {
-        // 代理不可用 → 回退站点接口
+      }
+      if (directMode) {
+        try {
+          final alt = await _doubanViaDirectSite(type, tag,
+              limit: limit, start: start);
+          if (alt.isNotEmpty) {
+            await _warmRateCache(alt);
+            return alt;
+          }
+        } catch (_) {
+          // 其他接口不可用 → 回退站点接口
+        }
       }
     }
 

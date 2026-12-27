@@ -487,6 +487,74 @@ class _SettingsPageState extends State<SettingsPage> {
 
                       const SizedBox(height: kGap),
 
+                      // 【第六十二轮】数据来源：服务端 / 直连
+                      _card(c, '数据来源', [
+                        Text('影视海报、榜单数据从哪里取',
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 12)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            GlassCard(
+                              radius: 16,
+                              blur: 0,
+                              centerContent: true,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 8),
+                              color: st.dataSource == 'server'
+                                  ? st.brand.withOpacity(0.26)
+                                  : null,
+                              onTap: () => st.setDataSource('server'),
+                              child: Text(
+                                '${st.dataSource == 'server' ? '✓ ' : ''}服务端',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: st.dataSource == 'server'
+                                        ? st.brand
+                                        : c.textPrimary,
+                                    fontWeight: st.dataSource == 'server'
+                                        ? FontWeight.bold
+                                        : FontWeight.normal),
+                              ),
+                            ),
+                            GlassCard(
+                              radius: 16,
+                              blur: 0,
+                              centerContent: true,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 8),
+                              color: st.dataSource == 'direct'
+                                  ? st.brand.withOpacity(0.26)
+                                  : null,
+                              onTap: () => st.setDataSource('direct'),
+                              child: Text(
+                                '${st.dataSource == 'direct' ? '✓ ' : ''}直连',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: st.dataSource == 'direct'
+                                        ? st.brand
+                                        : c.textPrimary,
+                                    fontWeight: st.dataSource == 'direct'
+                                        ? FontWeight.bold
+                                        : FontWeight.normal),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          st.dataSource == 'direct'
+                              ? '直连豆瓣 CDN 代理，失败自动尝试备用豆瓣镜像与其他影视数据接口，最后才回退服务端'
+                              : '从当前服务端获取影视海报数据（现在的效果）',
+                          style: TextStyle(
+                              color: c.textSecondary, fontSize: 11),
+                        ),
+                      ]),
+
+                      const SizedBox(height: kGap),
+
                       // 豆瓣数据源：网页端同款直连代理（start/limit 真分页）
                       _card(c, '豆瓣数据源', [
                         Row(
