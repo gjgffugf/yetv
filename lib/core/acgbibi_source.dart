@@ -43,6 +43,14 @@ class AcgbibiSource {
     },
   ));
 
+  /// 【第六十六轮补丁】最近一次搜索/探活的可见诊断，供设置页展示。
+  /// 旧版把请求与解析异常全部静默吞掉，用户「开关开着但搜不到」时
+  /// 无法判断是网络被拦、接口不存在，还是 HTML 结构对不上。
+  static String lastDiagnosis = '尚未测试';
+  static void _diag(String s) {
+    lastDiagnosis = s;
+  }
+
   static bool _dioReady = false;
   static void _ensureDio() {
     if (_dioReady) return;
@@ -63,7 +71,7 @@ class AcgbibiSource {
     _ensureDio();
     final r = await _dio.get<String>(url);
     if (r.statusCode != 200) {
-      throw StateError('HTTP ${r.statusCode}');
+      throw StateError('HTTP ${r.statusCode} · ${Uri.parse(url).host}');
     }
     return r.data ?? '';
   }
@@ -78,28 +86,57 @@ class AcgbibiSource {
   }
 
   /// 搜索：优先站内 suggest JSON，失败再抓 /search/{词}-------------.html。
+  /// 每一步都写 lastDiagnosis，不再静默返回空表。
   static Future<List<VideoItem>> search(String q) async {
     final word = q.trim();
-    if (word.isEmpty) return <VideoItem>[];
+    if (word.isEmpty) {
+      _diag('关键词为空');
+      return <VideoItem>[];
+    }
     final List<VideoItem> fromJson = await _searchSuggest(word);
-    if (fromJson.isNotEmpty) return fromJson;
-    return _searchHtml(word);
+    if (fromJson.isNotEmpty) {
+      _diag('suggest 命中 ${fromJson.length} 条');
+      return fromJson;
+    }
+    final List<VideoItem> fromHtml = await _searchHtml(word);
+    if (fromHtml.isNotEmpty) {
+      _diag('搜索页 HTML 命中 ${fromHtml.length} 条');
+    }
+    return fromHtml;
   }
 
   static Future<List<VideoItem>> _searchSuggest(String q) async {
+    final u = '$base/index.php/ajax/suggest?mid=1&wd=${Uri.encodeComponent(q)}&limit=30';
+    String body;
     try {
-      final u = '$base/index.php/ajax/suggest?mid=1&wd=${Uri.encodeComponent(q)}&limit=30';
-      final body = await _get(u);
+      body = await _get(u);
+    } catch (e) {
+      _diag('suggest 请求失败：$e');
+      return <VideoItem>[];
+    }
+    if (!body.trimLeft().startsWith('{')) {
+      _diag('suggest 返回的不是 JSON（${body.length} 字符），改用搜索页 HTML');
+      return <VideoItem>[];
+    }
+    try {
       final dynamic j = jsonDecode(body);
       if (j is! Map) return <VideoItem>[];
       final dynamic arr = j['list'] ?? j['data'] ?? j['results'];
-      if (arr is! List) return <VideoItem>[];
+      if (arr is! List) {
+        _diag('suggest JSON 无 list/data/results 数组');
+        return <VideoItem>[];
+      }
       final out = <VideoItem>[];
       for (final e in arr) {
         if (e is! Map) continue;
         final m = Map<String, dynamic>.from(e);
-        final id = '${m['vod_en'] ?? m['id'] ?? m['vod_id'] ?? ''}'.trim();
-        if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) continue;
+        // 32hex 是 acgbibi 的作品 id 形态；也兼容 vod_en / vod_id 等别名。
+        final id = <String>[
+          for (final k in const ['vod_en', 'id', 'vod_id', 'en', 'vid'])
+            if (m[k] != null) '${m[k]}'.trim(),
+        ].firstWhere((s) => RegExp(r'^[0-9a-f]{32}$').hasMatch(s),
+            orElse: () => '');
+        if (id.isEmpty) continue;
         out.add(VideoItem(
           key: key,
           source: key,
@@ -109,18 +146,29 @@ class AcgbibiSource {
           year: '${m['vod_year'] ?? ''}'.trim(),
         ));
       }
+      if (out.isEmpty) {
+        _diag('suggest 返回 ${arr.length} 条，但没有 32hex 作品 id');
+      }
       return out;
-    } catch (_) {
+    } catch (e) {
+      _diag('suggest 解析失败：$e');
       return <VideoItem>[];
     }
   }
 
   static Future<List<VideoItem>> _searchHtml(String q) async {
+    final u = '$base/search/${Uri.encodeComponent(q)}-------------.html';
+    String html;
     try {
-      final u = '$base/search/${Uri.encodeComponent(q)}-------------.html';
-      final html = await _get(u);
+      html = await _get(u);
+    } catch (e) {
+      _diag('搜索页请求失败：$e（URL $u）');
+      return <VideoItem>[];
+    }
+    try {
+      // 详情页可能是 /anime/{id}.html 或 /anime/{id}/，不把后缀写死。
       final re = RegExp(
-          r'<a\b[^>]*href="(/anime/([0-9a-f]{32})\.html)"[^>]*>([\s\S]{0,600}?)</a>',
+          r'<a\b[^>]*href="(?:https?://[^"/]+)?(/anime/([0-9a-f]{32})(?:\.html|/)?)"[^>]*>([\s\S]{0,600}?)</a>',
           caseSensitive: false);
       final seen = <String>{};
       final out = <VideoItem>[];
@@ -153,8 +201,12 @@ class AcgbibiSource {
           poster: _absPic(pic),
         ));
       }
+      if (out.isEmpty) {
+        _diag('搜索页返回 ${html.length} 字符，未匹配到 /anime/{32hex} 链接');
+      }
       return out;
-    } catch (_) {
+    } catch (e) {
+      _diag('搜索页解析失败：$e');
       return <VideoItem>[];
     }
   }
@@ -165,6 +217,7 @@ class AcgbibiSource {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) return <String>[];
     for (final u in <String>[
       '$base/anime/$id.html',
+      '$base/anime/$id/',
       '$base/anime/$id/play/1/1.html',
     ]) {
       try {
@@ -242,6 +295,46 @@ class AcgbibiSource {
     final mp4 = _decrypt(cm.group(1)!, cm.group(2)!);
     if (!mp4.startsWith('http')) throw StateError('精品线路地址解析失败');
     return mp4.replaceAll('%3D%3D', '==');
+  }
+
+  /// 【第六十六轮补丁】设置页一键探活：把「请求 → 解析 → 兑换」每一步
+  /// 的结果摊开，用户截图贴回即可定位是网络被拦、接口不存在，还是
+  /// HTML 结构对不上，不用再猜。
+  static Future<String> probe() async {
+    final sb = StringBuffer();
+    for (final u in <String>[
+      '$base/',
+      '$base/index.php/ajax/suggest?mid=1&wd=%E4%BB%99%E9%80%86&limit=30',
+      '$base/search/%E4%BB%99%E9%80%86-------------.html',
+      '$base/anime/83c1c20587c0759ed65ac76f/play/1/154.html',
+      '${playerBase}?url=bb1bf47922aa5fd7310208abde0560af',
+    ]) {
+      final uri = Uri.parse(u);
+      try {
+        final body = await _get(u);
+        sb.writeln('✓ ${uri.host}${uri.path} → 200 / ${body.length} 字符');
+      } catch (e) {
+        sb.writeln('✗ ${uri.host}${uri.path} → $e');
+      }
+    }
+    final r = await search('仙逆');
+    sb.writeln('搜索「仙逆」→ ${r.length} 条');
+    if (r.isEmpty) {
+      sb.writeln('诊断：$lastDiagnosis');
+    } else {
+      final eps = await episodes(r.first);
+      sb.writeln('首条「${r.first.title}」→ ${eps.length} 集');
+      if (eps.isNotEmpty) {
+        try {
+          final mp4 = await resolve(eps.first);
+          sb.writeln('✓ 兑换成功 → ${mp4.substring(0, mp4.length > 70 ? 70 : mp4.length)}…');
+        } catch (e) {
+          sb.writeln('✗ 兑换失败：$e');
+        }
+      }
+    }
+    _diag(sb.toString().trim());
+    return lastDiagnosis;
   }
 
   /// 与 common.js 的 playData 等价：AES-128-CBC / PKCS7 /

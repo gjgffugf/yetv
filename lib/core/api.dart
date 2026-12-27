@@ -631,9 +631,18 @@ class Api {
   }
 
   Future<List<VideoItem>> search(String q) async {
+    // 【第六十六轮补丁】网页型源与服务端搜索并行发起：既不拖慢主搜索，
+    // 服务端返回异常时 ACG 结果也不会被 `if (j is! Map) return []` 丢掉。
+    Future<List<VideoItem>>? acgFuture;
+    try {
+      if (await prefs.acgbibiEnabled) acgFuture = AcgbibiSource.search(q);
+    } catch (e) {
+      AcgbibiSource.lastDiagnosis = '搜索分流异常：$e';
+    }
     final j = await get('/api/search', params: {'q': q});
-    if (j is! Map) return [];
-    final arr = _findList(Map<String, dynamic>.from(j), ['results', 'list', 'data']);
+    final arr = j is Map
+        ? _findList(Map<String, dynamic>.from(j), ['results', 'list', 'data'])
+        : null;
     final out = <VideoItem>[];
     for (final e in arr ?? []) {
       if (e is Map) {
@@ -652,13 +661,15 @@ class Api {
         ));
       }
     }
-    // 【第六十六轮】网页型视频源（acgbibi 精品线路）：与采集源并列出现在
-    // 搜索结果里，失败静默跳过，绝不影响原有链路。
-    try {
-      if (await prefs.acgbibiEnabled) {
-        out.addAll(await AcgbibiSource.search(q));
+    // 【第六十六轮】网页型视频源与采集源并列出现在搜索结果里。
+    // 补丁：不再静默吞掉异常，设置页一键测试能看到具体原因。
+    if (acgFuture != null) {
+      try {
+        out.addAll(await acgFuture);
+      } catch (e) {
+        AcgbibiSource.lastDiagnosis = '搜索分流异常：$e';
       }
-    } catch (_) {}
+    }
     await _warmRateCacheFromSearch(out);
     return out;
   }

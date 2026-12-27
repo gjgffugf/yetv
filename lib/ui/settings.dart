@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../core/api.dart';
+import '../core/acgbibi_source.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
 import '../core/update.dart';
@@ -34,6 +35,9 @@ class _SettingsPageState extends State<SettingsPage> {
   int _rateCacheCount = 0;
   /// 【第六十六轮】ACG 精品源（网页型）开关
   bool _acgbibiEnabled = true;
+  /// 【第六十六轮补丁】一键探活结果与状态
+  bool _acgbibiProbing = false;
+  String _acgbibiDiag = AcgbibiSource.lastDiagnosis;
 
   @override
   void initState() {
@@ -45,6 +49,18 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadAcgbibiEnabled() async {
     final v = await widget.prefs.acgbibiEnabled;
     if (mounted) setState(() => _acgbibiEnabled = v);
+  }
+
+  Future<void> _runAcgbibiProbe() async {
+    if (mounted) setState(() => _acgbibiProbing = true);
+    try {
+      final d = await AcgbibiSource.probe();
+      if (mounted) setState(() => _acgbibiDiag = d);
+    } catch (e) {
+      if (mounted) setState(() => _acgbibiDiag = '探活异常：$e');
+    } finally {
+      if (mounted) setState(() => _acgbibiProbing = false);
+    }
   }
 
   Future<void> _refreshRateCacheCount() async {
@@ -576,7 +592,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                           color: Colors.white, fontSize: 14)),
                                   const SizedBox(height: 3),
                                   Text(
-                                    '单文件 MP4 直链线路，播放前实时解析地址；关闭后搜索不再返回该源',
+                                    '单文件 MP4 直链线路；同名合并后不会单独出卡片，详情页「选择源」里可见',
                                     style: TextStyle(
                                         color: c.textSecondary, fontSize: 11),
                                   ),
@@ -594,6 +610,29 @@ class _SettingsPageState extends State<SettingsPage> {
                               activeColor: st.brand,
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: GlassOutlinedButton(
+                            onPressed: _acgbibiProbing ? null : _runAcgbibiProbe,
+                            child: Text(_acgbibiProbing
+                                ? '正在逐项测试…'
+                                : '一键测试 ACG 源（不用抓包）'),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '逐项请求首页 / suggest / 搜索页 / 播放页 / 播放器页，'
+                          '再试搜「仙逆」与地址兑换；结果可直接复制发开发者',
+                          style: TextStyle(
+                              color: c.textSecondary, fontSize: 10),
+                        ),
+                        const SizedBox(height: 6),
+                        SelectableText(
+                          _acgbibiDiag.isEmpty ? '尚未测试' : _acgbibiDiag,
+                          style: TextStyle(
+                              color: st.brand, fontSize: 10, height: 1.5),
                         ),
                       ]),
 

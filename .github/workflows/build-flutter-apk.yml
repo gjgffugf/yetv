@@ -354,6 +354,11 @@ jobs:
             echo "::error::AES 误用默认 SIC/CTR 模式（common.js 是 CBC）"
             MISS=1
           fi
+          # 【第六十六轮补丁】ACG 源可见诊断 / 一键探活 / 合并组来源名
+          chk ${P}lib/core/acgbibi_source.dart "static String lastDiagnosis" "Future<String> probe()"
+          chk ${P}lib/core/api.dart "AcgbibiSource.lastDiagnosis = '搜索分流异常"
+          chk ${P}lib/ui/settings.dart "_runAcgbibiProbe" "一键测试 ACG 源"
+          chk ${P}lib/ui/search.dart "sourceName: g.variants"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

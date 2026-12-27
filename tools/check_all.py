@@ -2932,6 +2932,22 @@ def check_ui_and_download_fixes():
         if "'url': originUrl.isNotEmpty ? originUrl : url" not in ds66:
             add("E", "下载任务持久化未写回 marker（签名过期风险）")
     info.append("第六十六轮：ACG 精品源网页型接入 / AES-CBC 兑换 / IV 字节构造 / marker 持久化 检查完成")
+    # ---- 第六十六轮补丁：ACG 源「开关开着但搜不到」的可见诊断 ----
+    if ac66:
+        for k in ("static String lastDiagnosis", "static void _diag(",
+                  "Future<String> probe()", "✗ 兑换失败"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（探活/诊断未落地）")
+    if ap66 and "AcgbibiSource.lastDiagnosis = '搜索分流异常" not in ap66:
+        add("E", "api.dart 分流异常仍被静默吞掉（搜不到时无诊断）")
+    if se66 and "_runAcgbibiProbe" not in se66:
+        add("E", "settings.dart 缺 ACG 源一键测试入口")
+    sr66 = _read(F("lib/ui/search.dart",
+                   "YETVPlusFlutter/lib/ui/search.dart"))
+    if sr66 and "sourceName: g.variants" not in sr66:
+        add("E", "search.dart 未给合并组标出 ACG 精品来源名")
+    info.append("第六十六轮补丁：ACG 源可见诊断 / 一键探活 / 合并组来源名 检查完成")
+
 
 
 

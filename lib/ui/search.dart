@@ -241,6 +241,13 @@ class _SearchPageState extends State<SearchPage> {
                                           sourceBadge: g.sourceCount > 1
                                               ? '${g.sourceCount}源'
                                               : null,
+                                          // 【第六十六轮补丁】同名合并后 ACG 变体
+                                          // 不会单独出卡片，右下角标出来源名。
+                                          sourceName: g.variants
+                                                  .any((v) =>
+                                                      v.source == 'acgbibi')
+                                              ? 'ACG 精品'
+                                              : null,
                                         ),
                                       ),
                                     ),
