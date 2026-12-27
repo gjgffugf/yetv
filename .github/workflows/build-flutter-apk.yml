@@ -397,8 +397,14 @@ jobs:
           chk ${P}lib/ui/settings.dart "setAcgBindName"
           chk ${P}lib/ui/detail.dart "衍生标识:"
           # 【第七十四轮】搜索页直抽 hex / 12 候选 / C 档正片兜底
-          chk ${P}lib/core/acgbibi_source.dart "static int _scoreTitle" "_animeLinkFull" "ranked.take(12)" "C 档兜底" "fallbackHex"
+          chk ${P}lib/core/acgbibi_source.dart "static int _scoreTitle" "_animeLinkFull" "ranked.take(12)" "启发式兜底"
           chk ${P}lib/ui/acg_verify.dart 'type/$i.html'
+          # 【第七十五轮】确定性身份绑定 / 移除 C 档猜测
+          chk ${P}lib/core/acgbibi_source.dart "static void bindSuggest" "static String _playerDmid" "Future<String?> hexByDmid" "await bindSearchPage(word)" "拒绝猜测"
+          chk ${P}lib/core/prefs.dart "acgHexById"
+          chk ${P}lib/state/app_state.dart "loadHexById"
+          chk ${P}lib/core/api.dart "setAcgHexById"
+          chk ${P}lib/ui/detail.dart "精确绑定:"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

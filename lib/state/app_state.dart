@@ -79,6 +79,7 @@ class AppState extends ChangeNotifier {
     AppHaptics.enabled = hapticsEnabled;
     AcgbibiSource.boundHex = await prefs.acgBindHex;
     AcgbibiSource.boundVodName = await prefs.acgBindName;
+    AcgbibiSource.loadHexById(await prefs.acgHexById);
     // 【第七十一轮】冷启动恢复 JS 验证会话产物，索引命中后无需再联网验证。
     AcgbibiSource.setCookie(await prefs.acgCookie);
     final idx = await prefs.acgTitleHex;

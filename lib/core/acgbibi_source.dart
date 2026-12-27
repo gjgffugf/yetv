@@ -283,9 +283,180 @@ class AcgbibiSource {
       r'''<a[^>]*href\s*=\s*["']([^"']*/anime/([0-9a-fA-F]{16,40})(?:/[^"']*)?)["'][^>]*>([\s\S]{0,240}?)</a>''',
       caseSensitive: false);
 
+  // ============ 【第七十五轮】确定性身份绑定 ============
+  // 之前所有轮次都在用「标题相似度打分」猜 hex，同源多作品（正片 /
+  // 剧场版 / 第一季…）必然串片：完美世界给出 12 集、仙逆两部剧场版
+  // 内容互换。彻底对上搜索结果的办法不是调打分，而是用站方主键绑定：
+  //   ① 海报 URL：suggest.pic == 搜索页卡片 img，一对一
+  //   ② 数字 id：suggest.id == 播放页 d4ddy.dmid，一对一
+  //   ③ 标题归一化完全相等 + 衍生标识一致（仅唯一命中时采用）
+  // 三者都是精确相等，不做 lcs / 包含 / C 档「取集数最多」的猜测。
+
+  /// 数字 id → 播放页 hex（站方主键映射，冷启动可重建）。
+  static final Map<String, String> _hexById = <String, String>{};
+  static String exportHexById() => jsonEncode(_hexById);
+  static void loadHexById(String raw) {
+    if (raw.isEmpty) return;
+    try {
+      final m = jsonDecode(raw);
+      if (m is Map) {
+        _hexById.addAll(
+            m.map((k, v) => MapEntry<String, String>('$k', '$v')));
+      }
+    } catch (_) {}
+  }
+  static int get boundIdCount => _hexById.length;
+  /// 归一化标题 → 搜索页锚文本对应的 hex 列表（只在唯一时采用）。
+  static final Map<String, List<String>> _hexesByTitle =
+      <String, List<String>>{};
+  /// 归一化海报路径 → hex 列表（只在唯一时采用）。
+  static final Map<String, List<String>> _hexesByPic =
+      <String, List<String>>{};
+  /// 最近一次搜索页里出现的全部 hex（有序，用于 dmid 逐个核验）。
+  static final List<String> _searchHexes = <String>[];
+  static String lastBindTrace = '';
+
+  /// 海报 URL 归一化：去协议/域名/query，只留路径。
+  static String _picKey(String raw) {
+    if (raw.trim().isEmpty) return '';
+    var s = _absPic(raw).split('?').first.toLowerCase();
+    s = s.replaceFirst(RegExp(r'^https?://'), '');
+    final i = s.indexOf('/');
+    if (i >= 0) s = s.substring(i);
+    return s.replaceAll(RegExp(r'^/+'), '');
+  }
+
+  /// 播放页里的数字 id（d4ddy.dmid / dataflow.dmid / maccms.dmid）。
+  static String _playerDmid(String html) {
+    final m = RegExp(
+            r'''(?:d4ddy|dataflow|maccms)\s*\.\s*dmid\s*[:=]\s*"?(\d+)|["']dmid["']\s*:\s*"?(\d+)''',
+            caseSensitive: false)
+        .firstMatch(html);
+    return m?.group(1) ?? m?.group(2) ?? '';
+  }
+
+  /// 【第七十五轮】抓搜索页，把「海报 / 标题 → hex」建成精确索引。
+  /// 与 suggest 结果同页同卡片，不依赖任何相似度打分。
+  static Future<void> bindSearchPage(String word) async {
+    final enc = Uri.encodeComponent(word);
+    final pages = <String>[
+      '$base/search/$enc-------------.html',
+      '$base/',
+    ];
+    final pics = <String, List<String>>{};
+    final titles = <String, List<String>>{};
+    final hexes = <String>[];
+    final seen = <String>{};
+    final trace = StringBuffer();
+    for (final u in pages) {
+      try {
+        final body = (await _getWithUri(u)).body.replaceAll('\\/', '/');
+        for (final m in _animeLinkFull.allMatches(body)) {
+          final hex = m.group(2)!;
+          if (!seen.add(hex)) continue;
+          hexes.add(hex);
+          final tag = m.group(0)!;
+          final anchor = _jsonUnescape(
+              (m.group(3) ?? '').replaceAll(RegExp(r'<[^>]*>'), ' ').trim());
+          final tk = _normTitle(anchor);
+          if (tk.isNotEmpty) {
+            (titles.putIfAbsent(tk, () => <String>[])).add(hex);
+          }
+          final pic = RegExp(
+                  r'(?:data-original|data-src|src)\s*=\s*["\x27]([^"\x27]+\.(?:jpg|jpeg|png|webp)[^"\x27]*)["\x27]',
+                  caseSensitive: false)
+              .firstMatch(tag)
+              ?.group(1) ??
+              '';
+          final pk = _picKey(pic);
+          if (pk.isNotEmpty) {
+            (pics.putIfAbsent(pk, () => <String>[])).add(hex);
+          }
+        }
+        trace.writeln('  ${Uri.parse(u).path} → 卡片 ${hexes.length} 个 / '
+            '海报键 ${pics.length} / 标题键 ${titles.length}');
+      } catch (e) {
+        trace.writeln('  ${Uri.parse(u).path} → $e');
+      }
+    }
+    _hexesByPic
+      ..clear()
+      ..addAll(pics);
+    _hexesByTitle
+      ..clear()
+      ..addAll(titles);
+    _searchHexes
+      ..clear()
+      ..addAll(hexes);
+    lastBindTrace = trace.toString().trim();
+  }
+
+  /// suggest 命中后，用海报 → 标题精确相等把数字 id 绑到 hex。
+  static void bindSuggest(List<VideoItem> items) {
+    final trace = StringBuffer(lastBindTrace);
+    for (final v in items) {
+      final pks = _hexesByPic[_picKey(v.poster)] ?? <String>[];
+      final tks = _hexesByTitle[_normTitle(v.title)] ?? <String>[];
+      String? hex;
+      String how = '';
+      if (pks.length == 1) {
+        hex = pks.first;
+        how = '海报精确';
+      } else if (tks.length == 1) {
+        hex = tks.first;
+        how = '标题精确';
+      } else if (pks.isNotEmpty && tks.isNotEmpty) {
+        for (final h in pks) {
+          if (tks.contains(h)) {
+            hex = h;
+            how = '海报+标题交集';
+            break;
+          }
+        }
+      }
+      if (hex != null) {
+        _hexById[v.id] = hex;
+        trace.writeln('  ✓ ${v.title} (id=${v.id}) → ${hex.substring(0, 8)} '
+            '[$how]');
+      } else {
+        trace.writeln('  ✗ ${v.title} (id=${v.id}) 未绑定：海报候选'
+            '${pks.length} / 标题候选${tks.length}');
+      }
+    }
+    lastBindTrace = trace.toString().trim();
+  }
+
+  /// 用播放页 dmid 对候选 hex 做确定性核验（最多 12 个，命中即返回）。
+  static Future<String?> hexByDmid(String id, {String title = ''}) async {
+    if (!RegExp(r'^\d+$').hasMatch(id)) return null;
+    // 冷启动 / 从历史进入时还没有搜索页卡片缓存，先补抓一次。
+    if (_searchHexes.isEmpty && title.isNotEmpty) {
+      await bindSearchPage(title);
+    }
+    for (final hex in _searchHexes.take(12)) {
+      try {
+        final html = (await _getWithUri('$base/anime/$hex/play/1/1.html')).body;
+        final dmid = _playerDmid(html);
+        if (dmid == id) {
+          _hexById[id] = hex;
+          return hex;
+        }
+        // dmid 读不到时，剧名完全相等也可作为站方身份的等价确认。
+        if (dmid.isEmpty && title.isNotEmpty) {
+          final pn = _playerName(html);
+          if (_normTitle(pn) == _normTitle(title) &&
+              _variantTag(pn) == _variantTag(title)) {
+            _hexById[id] = hex;
+            return hex;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   /// 【第七十四轮】返回按分数降序的 hex 候选（最多 12 个）。
-  /// 候选同时来自落盘索引与搜索页直抽链接；单候选校验失败时 episodes
-  /// 会依次试下一个，不再整集放弃。
+  /// 【第七十五轮】降级为最后兜底；主路径已改为精确身份绑定。
   static Future<List<String>> discoverHexes(String title) async {
     final key = _normTitle(title);
     if (key.isEmpty) return <String>[];
@@ -425,10 +596,15 @@ class AcgbibiSource {
     }
     final List<VideoItem> fromJson = await _searchSuggest(word);
     if (fromJson.isNotEmpty) {
-      // 【第七十一轮】每搜一个词就顺手把该搜索页的 hex 索引灌进来，
-      // 让「其他动漫」也能拿到自己的播放页，而不是只靠写死的那部。
+      // 【第七十五轮】suggest 给数字 id，搜索页卡片给 hex；必须在此处
+      // 用海报/标题精确相等把两者绑死，否则后面只能靠标题打分猜，
+      // 正片与剧场版/各季必然串片（完美世界 12 集、剧场版互换）。
+      await bindSearchPage(word);
+      bindSuggest(fromJson);
       unawaited(_indexSearchPage(word));
-      _diag('suggest 命中 ${fromJson.length} 条');
+      _diag('suggest 命中 ${fromJson.length} 条 / 精确绑定 '
+          '${fromJson.where((v) => _hexById.containsKey(v.id)).length} 条\n'
+          '$lastBindTrace');
       return fromJson;
     }
     // 保留上一步的诊断，不被 HTML 分支覆盖。
@@ -627,6 +803,48 @@ class AcgbibiSource {
     }
     final en = _enById[id] ?? '';
     final trace = StringBuffer();
+
+    // 【第七十五轮】确定性主路径：search() 已用海报/标题精确相等把
+    // suggest 的数字 id 绑到搜索页卡片的 hex。这里直接请求该播放页，
+    // 并用 dmid / 剧名完全相等再确认一次身份，抽出的集数就是这一部。
+    // 不再走任何标题相似度打分，杜绝 12 集错内容、剧场版互换。
+    var exactHex = _hexById[id];
+    if (exactHex == null) exactHex = await hexByDmid(id, title: v.title);
+    if (exactHex != null) {
+      try {
+        final r = await _getWithUri('$base/anime/$exactHex/play/1/1.html');
+        final pn = _playerName(r.body);
+        final dmid = _playerDmid(r.body);
+        final sameName = _normTitle(pn) == _normTitle(v.title) &&
+            _variantTag(pn) == _variantTag(v.title);
+        final sameId = dmid.isEmpty || dmid == id;
+        final links = _playLinks(r.body, _playerHex(r.body) ?? exactHex);
+        trace.writeln('  精确绑定 hex=${exactHex.substring(0, 8)} → '
+            '${r.body.length}字符 / ${links.length}条链接 / 剧名=$pn / '
+            'dmid=$dmid（期望$id）/ 剧名一致=$sameName / id一致=$sameId');
+        if ((sameName || pn.isEmpty) && sameId && links.isNotEmpty) {
+          final byHex = <String, Map<int, int>>{};
+          for (final l in links) {
+            final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
+            if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
+          }
+          final rec = byHex[exactHex] ??
+              (byHex.values.isEmpty ? <int, int>{} : byHex.values.first);
+          final ns = rec.keys.toList()..sort();
+          lastEpisodesTrace = '精确绑定：\n$lastBindTrace\n${trace.toString()}';
+          return <String>[
+            for (final n in ns) marker(exactHex, rec[n] ?? 1, n)
+          ];
+        }
+        trace.writeln('  精确绑定身份校验未通过，转入兜底');
+      } catch (e) {
+        trace.writeln('  精确绑定请求失败：$e');
+      }
+    } else {
+      trace.writeln('  无精确绑定（id=$id），转入兜底；'
+          '建议在验证页「补抓」该片名后重试');
+    }
+
     // 手动绑定优先：直接用用户确认过的播放页，绕开数字 id → 伪静态路由。
     // 【第七十三轮】绑定页剧名与目标标题（含剧场版/季标识）不一致时跳过，
     // 避免绑定仙逆后所有作品都被塞成原版 172 集。
@@ -722,21 +940,19 @@ class AcgbibiSource {
     final title = v.title.isNotEmpty ? v.title : id;
     final hexes = await discoverHexes(title);
     trace.writeln('自动索引：\n$lastDiscoverTrace');
-    // 【第七十三轮】逐个候选请求播放页并做「剧名 + 衍生标识」二次校验；
-    // 单个候选校验失败不再整集放弃，剧场版不会退回原版线路。
-    // 【第七十四轮】C 档兜底：目标标题无衍生标识、候选全带衍生标识
-    //（完美世界 → 剧场版/第一季…）时，取「主体同名且集数最多」的
-    // 那个作为正片，避免剧场版 10 集或某季 59 集冒充整部。
+    // 【第七十五轮】兜底也只认「剧名归一化完全相等 + 衍生标识一致」。
+    // 移除 C 档「取主体同名且集数最多」——它就是「完美世界 12 集、
+    // 内容与网页端不一样」的来源：宁可 0 集 + 明确诊断，也不给错内容。
     final tTag = _variantTag(title);
-    final tk = _normTitle(title);
-    String? fallbackHex;
-    List<int>? fallbackNs;
-    Map<int, int>? fallbackRec;
+    trace.writeln('  启发式兜底（仅完全相等才接受）');
     for (final hex in hexes) {
       try {
         final r = await _getWithUri('$base/anime/$hex/play/1/1.html');
         final pn = _playerName(r.body);
-        final matched = pn.isEmpty || title.isEmpty || titleMatches(pn, title);
+        final matched = pn.isEmpty ||
+            title.isEmpty ||
+            (_normTitle(pn) == _normTitle(title) &&
+                _variantTag(pn) == _variantTag(title));
         final links = _playLinks(r.body, _playerHex(r.body) ?? hex);
         final byHex = <String, Map<int, int>>{};
         for (final l in links) {
@@ -755,37 +971,16 @@ class AcgbibiSource {
           lastEpisodesTrace = trace.toString();
           return <String>[for (final n in ns) marker(hex, rec[n] ?? 1, n)];
         }
-        // C 档：仅目标无标识、候选带标识、主体同名时收集，
-        // 最后取集数最多者。带标识的目标（剧场版/第N季）不走这里。
-        final pnk = _normTitle(pn);
-        if (tTag.isEmpty && pnTag.isNotEmpty && tk.isNotEmpty &&
-            (pnk.contains(tk) || tk.contains(pnk)) && ns.isNotEmpty) {
-          if (fallbackNs == null || ns.length > fallbackNs.length) {
-            fallbackNs = ns;
-            fallbackHex = hex;
-            fallbackRec = rec;
-          }
-        }
       } catch (e) {
         trace.writeln('  索引 hex=$hex → $e');
       }
-    }
-    if (fallbackHex != null && fallbackNs != null) {
-      final rec = fallbackRec ?? <int, int>{};
-      trace.writeln('  C 档兜底：取主体同名且集数最多的 '
-          '${fallbackHex.substring(0, 8)} → ${fallbackNs.length}集');
-      lastEpisodesTrace = trace.toString();
-      return <String>[
-        for (final n in fallbackNs) marker(fallbackHex, rec[n] ?? 1, n)
-      ];
     }
     // 【第七十轮】用户已实测 200 的播放页作为保底线路。
     // 【第七十三轮】只在标题与「仙逆」等价且无衍生标识时启用：
     // 剧场版 / 第N季不能再借这条拿到原版的 172 集。
     final vk = _normTitle(v.title);
     final vTag = _variantTag(v.title);
-    if (vTag == _variantTag('仙逆') &&
-        (vk.contains('仙逆') || '仙逆'.contains(vk))) {
+    if (vTag == _variantTag('仙逆') && vk == _normTitle('仙逆')) {
       final h = defaultSampleHex;
       try {
         final r = await _getWithUri('$base/anime/$h/play/1/1.html');
@@ -807,7 +1002,8 @@ class AcgbibiSource {
         trace.writeln('  已验证线路 → $e');
       }
     }
-    trace.writeln('  仍未匹配：可在设置页「手动绑定播放页」粘贴网页端精品线路 URL');
+    trace.writeln('  仍未匹配（拒绝猜测，避免给错内容）：请到设置页「通过 JS 验证」'
+        '补抓该片名重新建立精确绑定，或「手动绑定播放页」粘贴地址');
     lastEpisodesTrace = trace.toString();
     return <String>[];
   }
@@ -962,6 +1158,9 @@ class AcgbibiSource {
     // 【第七十二轮】把验证会话产物直接写进一键测试诊断，
     // 「其他动漫搜不出」时一眼看出是没通过验证、cookie 失效还是索引没覆盖。
     final keys = exportIndex().keys.toList();
+    if (lastBindTrace.isNotEmpty) {
+      sb.writeln('精确绑定：\n$lastBindTrace');
+    }
     sb.writeln('会话状态：索引 ${keys.length} 条 / '
         'cookie ${cookie.isEmpty ? '无' : '有'} / '
         'needsVerify=$needsVerify / '

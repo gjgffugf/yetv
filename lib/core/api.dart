@@ -666,6 +666,8 @@ class Api {
     if (acgFuture != null) {
       try {
         out.addAll(await acgFuture);
+        // 【第七十五轮】精确绑定落盘，冷启动后从历史/收藏进详情也能对上。
+        await prefs.setAcgHexById(AcgbibiSource.exportHexById());
       } catch (e) {
         AcgbibiSource.lastDiagnosis = '搜索分流异常：$e';
       }

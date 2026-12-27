@@ -3109,13 +3109,34 @@ def check_ui_and_download_fixes():
     # ---- 第七十四轮：搜索页直抽链接 / 候选扩池 / C 档正片兜底 ----
     if ac66:
         for k in ("static int _scoreTitle", "static final RegExp _animeLinkFull",
-                  "ranked.take(12)", "C 档兜底", "fallbackHex", "tTag.isEmpty",
+                  "ranked.take(12)", "启发式兜底", "tTag.isEmpty",
                   "for (int i = 1; i <= 6; i++) '$base/type/$i.html'"):
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（第七十四轮修复未落地）")
     if vp71 and "type/$i.html" not in vp71:
         add("E", "acg_verify.dart 未同步扩到 type/1~6")
     info.append("第七十四轮：搜索页直抽 hex / 12 候选 / C 档正片兜底 检查完成")
+    # ---- 第七十五轮：确定性身份绑定（海报/标题精确 + dmid 核验）----
+    if ac66:
+        for k in ("static String exportHexById", "static void loadHexById",
+                  "static String _picKey", "static String _playerDmid",
+                  "Future<void> bindSearchPage", "static void bindSuggest",
+                  "Future<String?> hexByDmid", "lastBindTrace",
+                  "await bindSearchPage(word)", "bindSuggest(fromJson)",
+                  "var exactHex = _hexById[id]", "精确绑定：", "拒绝猜测"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（第七十五轮精确绑定未落地）")
+        if "C 档兜底" in ac66:
+            add("E", "acgbibi_source.dart 仍保留 C 档猜测（会给错内容）")
+    if pf71 and "acgHexById" not in pf71:
+        add("E", "prefs.dart 缺 acgHexById（精确绑定无法落盘）")
+    if st71 and "loadHexById" not in st71:
+        add("E", "app_state.dart 未恢复精确绑定")
+    if ap66 and "setAcgHexById" not in ap66:
+        add("E", "api.dart 未落盘精确绑定")
+    if de71 and "精确绑定:" not in de71:
+        add("E", "detail.dart 报错信息未含精确绑定诊断")
+    info.append("第七十五轮：确定性身份绑定 / 移除 C 档猜测 检查完成")
 
 
 
