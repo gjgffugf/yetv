@@ -3106,6 +3106,16 @@ def check_ui_and_download_fixes():
     if de71 and "衍生标识:" not in de71:
         add("E", "detail.dart 报错信息未包含衍生标识")
     info.append("第七十三轮：unicode 剧名反转义 / 剧场版标识隔离 / 多候选校验 检查完成")
+    # ---- 第七十四轮：搜索页直抽链接 / 候选扩池 / C 档正片兜底 ----
+    if ac66:
+        for k in ("static int _scoreTitle", "static final RegExp _animeLinkFull",
+                  "ranked.take(12)", "C 档兜底", "fallbackHex", "tTag.isEmpty",
+                  "for (int i = 1; i <= 6; i++) '$base/type/$i.html'"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（第七十四轮修复未落地）")
+    if vp71 and "type/$i.html" not in vp71:
+        add("E", "acg_verify.dart 未同步扩到 type/1~6")
+    info.append("第七十四轮：搜索页直抽 hex / 12 候选 / C 档正片兜底 检查完成")
 
 
 

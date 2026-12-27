@@ -113,10 +113,7 @@ class _AcgVerifyPageState extends State<AcgVerifyPage> {
     final all = <String, String>{};
     final pages = <String>[
       '${AcgbibiSource.base}/',
-      '${AcgbibiSource.base}/type/1.html',
-      '${AcgbibiSource.base}/type/2.html',
-      '${AcgbibiSource.base}/type/3.html',
-      '${AcgbibiSource.base}/type/4.html',
+      for (int i = 1; i <= 6; i++) '${AcgbibiSource.base}/type/$i.html',
       _searchUrl,
     ];
     for (final u in pages) {

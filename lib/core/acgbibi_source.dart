@@ -264,17 +264,38 @@ class AcgbibiSource {
   static Map<String, String> exportIndex() =>
       Map<String, String>.from(_titleHex);
 
-  /// 【第七十三轮】返回按分数降序的 hex 候选（最多 6 个）。
-  /// 单候选 + 严格剧名校验失败时，episodes 会依次试下一个，不再整集放弃。
+  /// 【第七十四轮】标题打分（索引 token / 搜索页锚文本共用）。
+  /// 衍生标识不一致的条目压到 20 分，避免「剧场版」抢走原版 hex。
+  static int _scoreTitle(String tk, String key, String tag) {
+    var s = tk == key
+        ? 100
+        : (tk.contains(key) || key.contains(tk) ? 80 : _lcs(tk, key));
+    if (_variantTag(tk) != tag && s > 20) s = 20;
+    return s;
+  }
+
+  /// 【第七十四轮】搜索页里 `<a href="/anime/{hex}...">锚文本</a>` 全量清单。
+  /// 关键修复：indexFromHtml 返回 Map<String,String>，一个标题 token 只能
+  /// 存一个 hex——「完美世界」「完美世界剧场版」「完美世界第四季」这些同名
+  /// 前缀条目会互相覆盖，导致正片 hex 根本进不了候选池（真机诊断里 6 个
+  /// 候选全是衍生作品）。这里按 hex 去重直抽，锚文本完整保留衍生词。
+  static final RegExp _animeLinkFull = RegExp(
+      r'''<a[^>]*href\s*=\s*["']([^"']*/anime/([0-9a-fA-F]{16,40})(?:/[^"']*)?)["'][^>]*>([\s\S]{0,240}?)</a>''',
+      caseSensitive: false);
+
+  /// 【第七十四轮】返回按分数降序的 hex 候选（最多 12 个）。
+  /// 候选同时来自落盘索引与搜索页直抽链接；单候选校验失败时 episodes
+  /// 会依次试下一个，不再整集放弃。
   static Future<List<String>> discoverHexes(String title) async {
     final key = _normTitle(title);
     if (key.isEmpty) return <String>[];
     final tag = _variantTag(title);
     final enc = Uri.encodeComponent(title);
+    // 首页可见分类：日漫/国漫/动画/剧场/特摄/美漫 → type/1~6。
+    // 多抓几页能把正片、剧场版、各季的 hex 都收进打分池。
     final pages = <String>[
       '$base/',
-      '$base/type/1.html',
-      '$base/type/2.html',
+      for (int i = 1; i <= 6; i++) '$base/type/$i.html',
       '$base/search/$enc-------------.html',
       '$base/index.php/vod/search.html?wd=$enc',
       '$base/search.html?wd=$enc',
@@ -292,18 +313,22 @@ class AcgbibiSource {
         for (final e in _titleHex.entries) {
           final tk = e.key;
           hits++;
-          var score = tk == key
-              ? 100
-              : (tk.contains(key) || key.contains(tk)
-                  ? 80
-                  : _lcs(tk, key));
-          // 【第七十三轮】衍生标识不一致的候选大幅降权：
-          //「仙逆剧场版 弑仙之战」不能因包含「仙逆」就拿 80 分抢到原版
-          // hex，剧场版必须命中带同样标识的索引条目。
-          if (_variantTag(tk) != tag && score > 20) score = 20;
+          final score = _scoreTitle(tk, key, tag);
           if (score >= 2 && score > (scores[e.value] ?? -1)) {
             scores[e.value] = score;
           }
+        }
+        // 【第七十四轮】同一页面直接用「hex → 完整锚文本」打分，
+        // 不受 Map<标题,hex> 覆盖影响。锚文本带「剧场版/第四季」等
+        // 衍生词，_scoreTitle 会正确降权，正片条目能进候选池。
+        for (final m in _animeLinkFull.allMatches(r.body.replaceAll('\\/', '/'))) {
+          final hex = m.group(2)!;
+          final anchor = _jsonUnescape(
+              (m.group(3) ?? '').replaceAll(RegExp(r'<[^>]*>'), ' ').trim());
+          final tk = _normTitle(anchor);
+          if (tk.isEmpty) continue;
+          final score = _scoreTitle(tk, key, tag);
+          if (score >= 2 && score > (scores[hex] ?? -1)) scores[hex] = score;
         }
         trace.writeln('  ${Uri.parse(u).path} → ${r.body.length}字符 / '
             'hex候选/索引${hits}条 / 当前最高'
@@ -314,9 +339,10 @@ class AcgbibiSource {
     }
     final ranked = scores.keys.toList()
       ..sort((a, b) => (scores[b] ?? 0).compareTo(scores[a] ?? 0));
-    final out = ranked.take(6).toList();
+    final out = ranked.take(12).toList();
     if (out.isNotEmpty) _titleHex[key] = out.first;
-    trace.writeln('  衍生标识=$tag / 候选 ${out.length} 个：'
+    trace.writeln("  衍生标识=${tag.isEmpty ? '无' : tag} / 候选 ${out.length} 个"
+        '（打分池 ${ranked.length}）：'
         '${out.map((h) => '${h.substring(0, h.length > 8 ? 8 : h.length)}'
             '(${scores[h]})').join('、')}');
     lastDiscoverTrace = trace.toString();
@@ -698,29 +724,60 @@ class AcgbibiSource {
     trace.writeln('自动索引：\n$lastDiscoverTrace');
     // 【第七十三轮】逐个候选请求播放页并做「剧名 + 衍生标识」二次校验；
     // 单个候选校验失败不再整集放弃，剧场版不会退回原版线路。
+    // 【第七十四轮】C 档兜底：目标标题无衍生标识、候选全带衍生标识
+    //（完美世界 → 剧场版/第一季…）时，取「主体同名且集数最多」的
+    // 那个作为正片，避免剧场版 10 集或某季 59 集冒充整部。
+    final tTag = _variantTag(title);
+    final tk = _normTitle(title);
+    String? fallbackHex;
+    List<int>? fallbackNs;
+    Map<int, int>? fallbackRec;
     for (final hex in hexes) {
       try {
         final r = await _getWithUri('$base/anime/$hex/play/1/1.html');
         final pn = _playerName(r.body);
         final matched = pn.isEmpty || title.isEmpty || titleMatches(pn, title);
         final links = _playLinks(r.body, _playerHex(r.body) ?? hex);
+        final byHex = <String, Map<int, int>>{};
+        for (final l in links) {
+          final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
+          if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
+        }
+        final rec = byHex[hex] ??
+            (byHex.values.isEmpty ? <int, int>{} : byHex.values.first);
+        final ns = rec.keys.toList()..sort();
+        final pnTag = _variantTag(pn);
         trace.writeln('  索引 hex=$hex → ${r.body.length}字符 / '
-            '${links.length}条链接 / 剧名=$pn / 标识=${_variantTag(pn)}'
-            '（期望${_variantTag(title)}） / 匹配=$matched');
-        if (matched && links.isNotEmpty) {
-          final byHex = <String, Map<int, int>>{};
-          for (final l in links) {
-            final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
-            if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
-          }
-          final rec = byHex[hex] ?? byHex.values.first;
-          final ns = rec.keys.toList()..sort();
+            '${links.length}条链接 / ${ns.length}集 / 剧名=$pn / '
+            "标识=${pnTag.isEmpty ? '无' : pnTag}"
+            "（期望${tTag.isEmpty ? '无' : tTag}） / 匹配=$matched");
+        if (matched && ns.isNotEmpty) {
           lastEpisodesTrace = trace.toString();
           return <String>[for (final n in ns) marker(hex, rec[n] ?? 1, n)];
+        }
+        // C 档：仅目标无标识、候选带标识、主体同名时收集，
+        // 最后取集数最多者。带标识的目标（剧场版/第N季）不走这里。
+        final pnk = _normTitle(pn);
+        if (tTag.isEmpty && pnTag.isNotEmpty && tk.isNotEmpty &&
+            (pnk.contains(tk) || tk.contains(pnk)) && ns.isNotEmpty) {
+          if (fallbackNs == null || ns.length > fallbackNs.length) {
+            fallbackNs = ns;
+            fallbackHex = hex;
+            fallbackRec = rec;
+          }
         }
       } catch (e) {
         trace.writeln('  索引 hex=$hex → $e');
       }
+    }
+    if (fallbackHex != null && fallbackNs != null) {
+      final rec = fallbackRec ?? <int, int>{};
+      trace.writeln('  C 档兜底：取主体同名且集数最多的 '
+          '${fallbackHex.substring(0, 8)} → ${fallbackNs.length}集');
+      lastEpisodesTrace = trace.toString();
+      return <String>[
+        for (final n in fallbackNs) marker(fallbackHex, rec[n] ?? 1, n)
+      ];
     }
     // 【第七十轮】用户已实测 200 的播放页作为保底线路。
     // 【第七十三轮】只在标题与「仙逆」等价且无衍生标识时启用：
