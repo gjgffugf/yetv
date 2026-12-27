@@ -51,6 +51,30 @@ class AcgbibiSource {
     lastDiagnosis = s;
   }
 
+  /// 【手动绑定】网页端点开的播放页/详情页 URL 里必然带 hex 作品 id。
+  /// 数字 id → 详情页的伪静态路由各站不同、无法从外部实测，与其继续猜，
+  /// 不如让用户粘一条真实 URL，直接从里面取 hex 并复用同一页面抽集数。
+  static String boundHex = '';
+  static String boundTitle = '';
+
+  /// 从用户粘贴的 URL 抽 hex；成功返回 hex，并立即抓该页抽一次集数。
+  static Future<String> bindFromUrl(String raw) async {
+    final s = raw.trim();
+    final hex = _hexFromPath(Uri.tryParse(s)?.path ?? s) ??
+        RegExp(r'[0-9a-fA-F]{16,40}', caseSensitive: false)
+            .firstMatch(s)
+            ?.group(0);
+    if (hex == null || hex.isEmpty) {
+      throw StateError('URL 里没找到作品 id（应含 /anime/ 后的一串字母数字）');
+    }
+    final r = await _getWithUri(s.startsWith('http') ? s : '$base$s');
+    final pageHex = _playerHex(r.body) ?? _hexFromPath(r.realUri.toString()) ?? hex;
+    final links = _playLinks(r.body, pageHex);
+    boundHex = pageHex;
+    boundTitle = links.isEmpty ? '' : '（${links.length} 集）';
+    return pageHex;
+  }
+
   /// 【数字 id → 拼音 en】suggest 同时返回两者；详情页伪静态可能用 en。
   static final Map<String, String> _enById = <String, String>{};
   /// 【剧集候选逐项诊断】probe 会打印，一次就能对准真实详情页路径。
@@ -292,6 +316,28 @@ class AcgbibiSource {
       return <String>[];
     }
     final en = _enById[id] ?? '';
+    // 手动绑定优先：直接用用户确认过的播放页，绕开数字 id → 伪静态路由。
+    if (boundHex.isNotEmpty) {
+      try {
+        final r = await _getWithUri('$base/anime/$boundHex/play/1/1.html');
+        final links = _playLinks(r.body, boundHex);
+        if (links.isNotEmpty) {
+          final byHex = <String, Map<int, int>>{};
+          for (final l in links) {
+            final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
+            if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
+          }
+          final rec = byHex[boundHex] ?? byHex.values.first;
+          final ns = rec.keys.toList()..sort();
+          lastEpisodesTrace = '  手动绑定 hex=$boundHex → ${r.body.length}字符 / '
+              '${links.length}条链接';
+          return <String>[for (final n in ns) marker(boundHex, rec[n] ?? 1, n)];
+        }
+        lastEpisodesTrace = '  手动绑定 hex=$boundHex → ${r.body.length}字符 / 0条链接';
+      } catch (e) {
+        lastEpisodesTrace = '  手动绑定 hex=$boundHex → $e';
+      }
+    }
     final hexDirect = RegExp(r'^[0-9a-fA-F]{16,40}$').hasMatch(id) ? id : '';
     // 【实测修正】suggest 给的是数字 id（18531）或拼音 en，
     // 旧版拿它拼 /anime/{id}.html 全部落空 → 详情页 0 集。

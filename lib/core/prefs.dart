@@ -249,6 +249,12 @@ class Prefs {
   Future<void> setAcgbibiEnabled(bool v) async =>
       (await sp).setBool('acgbibi_enabled', v);
 
+  /// 【第六十七轮补丁】ACG 精品源手动绑定的作品 hex（绕开伪静态路由猜测）。
+  Future<String> get acgBindHex async =>
+      (await sp).getString('acg_bind_hex') ?? '';
+  Future<void> setAcgBindHex(String v) async =>
+      (await sp).setString('acg_bind_hex', v);
+
   /// 【第六十六轮补丁】关闭振动：false 时全局触感反馈短路。
   Future<bool> get hapticsEnabled async =>
       (await sp).getBool('haptics_enabled') ?? true;

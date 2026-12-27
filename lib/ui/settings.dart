@@ -38,6 +38,10 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 【第六十六轮补丁】一键探活结果与状态
   bool _acgbibiProbing = false;
   String _acgbibiDiag = AcgbibiSource.lastDiagnosis;
+  /// 【第六十七轮补丁】手动绑定播放页 URL（绕开数字 id 伪静态路由）
+  final TextEditingController _acgBindCtrl = TextEditingController();
+  bool _acgBinding = false;
+  String _acgBindResult = '';
 
   @override
   void initState() {
@@ -48,7 +52,34 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _loadAcgbibiEnabled() async {
     final v = await widget.prefs.acgbibiEnabled;
+    final h = await widget.prefs.acgBindHex;
+    if (h.isNotEmpty) {
+      _acgBindCtrl.text = '${AcgbibiSource.base}/anime/$h/play/1/1.html';
+      _acgBindResult = '已绑定 $h';
+    }
     if (mounted) setState(() => _acgbibiEnabled = v);
+  }
+
+  /// 网页端搜到片 → 点开「精品」线路 → 复制地址栏整条 URL 粘进来。
+  Future<void> _bindAcg() async {
+    final raw = _acgBindCtrl.text.trim();
+    if (raw.isEmpty) {
+      if (mounted) setState(() => _acgBindResult = '请先粘贴播放页地址');
+      return;
+    }
+    if (mounted) setState(() => _acgBinding = true);
+    try {
+      final hex = await AcgbibiSource.bindFromUrl(raw);
+      await widget.prefs.setAcgBindHex(hex);
+      if (mounted) {
+        setState(() => _acgBindResult =
+            '绑定成功 $hex ${AcgbibiSource.boundTitle}；回详情页切「ACG 精品」即可');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _acgBindResult = '绑定失败：$e');
+    } finally {
+      if (mounted) setState(() => _acgBinding = false);
+    }
   }
 
   Future<void> _runAcgbibiProbe() async {
@@ -659,6 +690,63 @@ class _SettingsPageState extends State<SettingsPage> {
                           style: TextStyle(
                               color: st.brand, fontSize: 10, height: 1.5),
                         ),
+
+                        const SizedBox(height: 12),
+                        Text('手动绑定播放页（自动搜索不到集数时用这个）',
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 11)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '网页端搜到片 → 点「精品」线路 → 复制地址栏整条 URL 粘进来',
+                          style: TextStyle(
+                              color: c.textSecondary, fontSize: 10),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _acgBindCtrl,
+                          onSubmitted: (_) => _bindAcg(),
+                          style: TextStyle(
+                              color: c.textPrimary, fontSize: 12),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: 'https://www.acgbibi.com/anime/…/play/1/1.html',
+                            hintStyle: TextStyle(
+                                color: c.textSecondary, fontSize: 10),
+                            filled: true,
+                            fillColor: Colors.white.withOpacity(0.08),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(children: [
+                          Expanded(
+                            child: GlassOutlinedButton(
+                              onPressed: _acgBinding ? null : _bindAcg,
+                              child: Text(_acgBinding ? '正在绑定…' : '绑定并生效'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          GlassOutlinedButton(
+                            onPressed: () async {
+                              await widget.prefs.setAcgBindHex('');
+                              AcgbibiSource.boundHex = '';
+                              _acgBindCtrl.clear();
+                              if (mounted) {
+                                setState(() => _acgBindResult = '已清除绑定');
+                              }
+                            },
+                            child: const Text('清除'),
+                          ),
+                        ]),
+                        if (_acgBindResult.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(_acgBindResult,
+                              style: TextStyle(
+                                  color: st.brand, fontSize: 10, height: 1.4)),
+                        ],
                       ]),
 
                       const SizedBox(height: kGap),

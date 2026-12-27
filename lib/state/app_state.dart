@@ -74,6 +74,7 @@ class AppState extends ChangeNotifier {
     mergeSearch = await prefs.mergeSearch;
     hapticsEnabled = await prefs.hapticsEnabled;
     AppHaptics.enabled = hapticsEnabled;
+    AcgbibiSource.boundHex = await prefs.acgBindHex;
     downloadThreads = await prefs.downloadThreads;
     bundleConcurrency = await prefs.bundleConcurrency;
     rateBadgeStyle = await prefs.rateBadgeStyle;

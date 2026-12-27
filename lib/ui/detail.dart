@@ -129,7 +129,16 @@ class _DetailPageState extends State<DetailPage> {
   Future<void> _fetchDetail() async {
     final d = await widget.api.detail(_base);
     if (!mounted) return;
-    setState(() => _info = d);
+    setState(() {
+      _info = d;
+      // 【第六十七轮补丁】选源按钮读的是 _variants[i].episodes.length，
+      // 旧版 detail 结果只进 _info，按钮永远显示「0集」——即使剧集已加载。
+      // 这里把真实集数回填进变体，切源按钮与选集网格口径统一。
+      if (d.episodes.isNotEmpty && _variant < _variants.length) {
+        _variants[_variant] =
+            _variants[_variant].copyWith(episodes: d.episodes);
+      }
+    });
     _lockPoster();
   }
 

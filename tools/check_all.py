@@ -2969,6 +2969,31 @@ def check_ui_and_download_fixes():
     if se66 and "'关闭振动'" not in se66:
         add("E", "settings.dart 缺关闭振动选项")
     info.append("第六十七轮：剧集候选多路径 + 关闭振动选项 检查完成")
+    # ---- 第六十八轮：0集显示回填 + 手动绑定播放页 ----
+    if ac66:
+        for k in ("static String boundHex", "Future<String> bindFromUrl(",
+                  "手动绑定优先"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（手动绑定未落地）")
+    de68 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if de68 and "copyWith(episodes: d.episodes)" not in de68:
+        add("E", "detail.dart 未把 detail 集数回填变体，选源按钮永远显示 0集")
+    if se66:
+        for k in ("手动绑定播放页", "_bindAcg", "绑定并生效", "已清除绑定"):
+            if k not in se66:
+                add("E", f"settings.dart 缺 {k}（手动绑定入口未落地）")
+    if pf66:
+        for k in ("Future<String> get acgBindHex",
+                  "Future<void> setAcgBindHex(String v)"):
+            if k not in pf66:
+                add("E", f"prefs.dart 缺 {k}（绑定未持久化）")
+    if ap66:
+        pass
+    st68 = _read(F("lib/state/app_state.dart",
+                   "YETVPlusFlutter/lib/state/app_state.dart"))
+    if st68 and "AcgbibiSource.boundHex = await prefs.acgBindHex" not in st68:
+        add("E", "app_state.dart 启动未恢复绑定 hex")
+    info.append("第六十八轮：0集回填 / 手动绑定播放页 检查完成")
 
 
 
