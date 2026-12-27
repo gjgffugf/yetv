@@ -373,8 +373,87 @@ class AcgbibiSource {
             (pics.putIfAbsent(pk, () => <String>[])).add(hex);
           }
         }
-        trace.writeln('  ${Uri.parse(u).path} → 卡片 ${hexes.length} 个 / '
-            '海报键 ${pics.length} / 标题键 ${titles.length}');
+        // 【第七十六轮】全文路径：真机诊断「卡片 0 个 / 海报键 0 / 标题键 0」，
+        // 但 indexFromHtml 从同一批页面能抽出 295 条标题索引 —— 说明站点把
+        // hex 放在 JS / data-* 里，不是 <a href="/anime/{hex}">。
+        // 直接全文扫 hex + 前后 240 字符上下文取标题 token / 海报路径，
+        // 不再依赖 <a> 结构；bindSuggest 仍只在候选唯一时采用。
+        var fullHits = 0;
+        for (final m in _hexIn.allMatches(body)) {
+          final hex = m.group(0)!;
+          if (!seen.add(hex)) continue;
+          hexes.add(hex);
+          fullHits++;
+          // 窗口只取 ±120 字符：密集卡片列表里开太大（±240）会把隔壁
+          // 作品的标题/海报串到当前 hex 上，精确绑定反而更不准。
+          final from = (m.start - 120).clamp(0, body.length);
+          final to = (m.end + 120).clamp(0, body.length);
+          final raw = body.substring(from, to);
+          final clean = raw.replaceAll(RegExp(r'<[^>]*>'), ' ');
+          // 中文标题优先；anime/play/url/src 这类路径噪声不能占据
+          //「最近 2 个 token」把真正的剧名挤掉。纯英文 token 只在
+          // 完全没有中文时兜底。
+          const noise = <String>{
+            'anime', 'play', 'url', 'http', 'https', 'data', 'var',
+            'list', 'title', 'pic', 'cover', 'image', 'poster', 'src',
+          };
+          final nearCn = <MapEntry<int, String>>[];
+          final nearEn = <MapEntry<int, String>>[];
+          for (final t in _titleToken.allMatches(clean)) {
+            final rawTk = t.group(0) ?? '';
+            final tk = _normTitle(rawTk);
+            if (tk.length < 2 || tk.length > 30 ||
+                RegExp(r'^[0-9a-fA-F]{8,}$').hasMatch(tk)) continue;
+            final e = MapEntry<int, String>(
+                (t.start - (m.start - from)).abs(), tk);
+            if (RegExp(r'[\u4e00-\u9fa5]').hasMatch(rawTk)) {
+              nearCn.add(e);
+            } else if (!noise.contains(tk)) {
+              nearEn.add(e);
+            }
+          }
+          nearCn.sort((a, b) => a.key.compareTo(b.key));
+          nearEn.sort((a, b) => a.key.compareTo(b.key));
+          final picked = <String>[
+            for (final e in nearCn.take(2)) e.value,
+            if (nearCn.isEmpty)
+              for (final e in nearEn.take(2)) e.value,
+          ];
+          for (final tk in picked) {
+            final list = titles.putIfAbsent(tk, () => <String>[]);
+            if (!list.contains(hex)) list.add(hex);
+          }
+          // 站点把卡片数据塞在 JS 里时海报是 "pic":"https://..."，
+          // HTML 属性形态（data-original / src）也要兼容；两种形态都
+          // 扫描，只取离 hex 最近的一张，避免沾到隔壁卡片。
+          String? nearestPic;
+          var picDist = 1 << 30;
+          for (final re in <RegExp>[
+            RegExp(
+                r'''["'](?:pic|cover|image|poster)["']\s*[:=]\s*["']([^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']''',
+                caseSensitive: false),
+            RegExp(
+                r'(?:data-original|data-src|src)\s*=\s*["\x27]([^"\x27]+\.(?:jpg|jpeg|png|webp)[^"\x27]*)["\x27]',
+                caseSensitive: false),
+          ]) {
+            for (final pm in re.allMatches(raw)) {
+              final d = (pm.start - (m.start - from)).abs();
+              if (d < picDist) {
+                picDist = d;
+                nearestPic = pm.group(1);
+              }
+            }
+          }
+          if (nearestPic != null) {
+            final pk = _picKey(nearestPic);
+            if (pk.isNotEmpty) {
+              final list = pics.putIfAbsent(pk, () => <String>[]);
+              if (!list.contains(hex)) list.add(hex);
+            }
+          }
+        }
+        trace.writeln('  ${Uri.parse(u).path} → 卡片 ${hexes.length} 个'
+            '（本页全文 $fullHits）/ 海报键 ${pics.length} / 标题键 ${titles.length}');
       } catch (e) {
         trace.writeln('  ${Uri.parse(u).path} → $e');
       }
@@ -427,13 +506,25 @@ class AcgbibiSource {
   }
 
   /// 用播放页 dmid 对候选 hex 做确定性核验（最多 12 个，命中即返回）。
-  static Future<String?> hexByDmid(String id, {String title = ''}) async {
+  /// 【第七十六轮】候选顺序改为「标题精确索引 → 海报精确索引 → 全文 hex」，
+  /// 不再盲取 `_searchHexes` 前 12 个（全文扫后可能有几百个）。
+  static Future<String?> hexByDmid(String id,
+      {String title = '', String poster = ''}) async {
     if (!RegExp(r'^\d+$').hasMatch(id)) return null;
     // 冷启动 / 从历史进入时还没有搜索页卡片缓存，先补抓一次。
     if (_searchHexes.isEmpty && title.isNotEmpty) {
       await bindSearchPage(title);
     }
-    for (final hex in _searchHexes.take(12)) {
+    final ordered = <String>[
+      ...(_hexesByTitle[_normTitle(title)] ?? <String>[]),
+      ...(_hexesByPic[_picKey(poster)] ?? <String>[]),
+      ..._searchHexes,
+    ];
+    final seen = <String>{};
+    var budget = 18;
+    for (final hex in ordered) {
+      if (!seen.add(hex) || budget <= 0) continue;
+      budget--;
       try {
         final html = (await _getWithUri('$base/anime/$hex/play/1/1.html')).body;
         final dmid = _playerDmid(html);
@@ -793,6 +884,37 @@ class AcgbibiSource {
     }
   }
 
+  /// 【第七十六轮】请求某 hex 的播放页，用 dmid / 剧名完全相等核验身份，
+  /// 通过后按页面自带集数链接生成 marker；不通过返回 null 由调用方继续。
+  static Future<List<String>?> _episodesOfExactHex(
+      String hex, VideoItem v, StringBuffer trace) async {
+    try {
+      final r = await _getWithUri('$base/anime/$hex/play/1/1.html');
+      final pn = _playerName(r.body);
+      final dmid = _playerDmid(r.body);
+      final sameName = _normTitle(pn) == _normTitle(v.title) &&
+          _variantTag(pn) == _variantTag(v.title);
+      final sameId = dmid.isEmpty || dmid == v.id;
+      final links = _playLinks(r.body, _playerHex(r.body) ?? hex);
+      trace.writeln('  精确绑定 hex=${hex.substring(0, 8)} → '
+          '${r.body.length}字符 / ${links.length}条链接 / 剧名=$pn / '
+          'dmid=$dmid（期望${v.id}）/ 剧名一致=$sameName / id一致=$sameId');
+      if (!((sameName || pn.isEmpty) && sameId) || links.isEmpty) return null;
+      final byHex = <String, Map<int, int>>{};
+      for (final l in links) {
+        final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
+        if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
+      }
+      final rec = byHex[hex] ??
+          (byHex.values.isEmpty ? <int, int>{} : byHex.values.first);
+      final ns = rec.keys.toList()..sort();
+      return <String>[for (final n in ns) marker(hex, rec[n] ?? 1, n)];
+    } catch (e) {
+      trace.writeln('  精确绑定请求失败：$e');
+      return null;
+    }
+  }
+
   /// 剧集：suggest 给的是数字 id / 拼音 en，先请求详情页，再从 HTML 里
   /// 抽出真实的 /anime/{hex id}/play/{sid}/{n}.html 构造 marker。
   /// 【实测修正】旧版要求 v.id 本身是 32 位 hex（实测是 24 位），导致 suggest 结果全部被丢弃。
@@ -809,37 +931,29 @@ class AcgbibiSource {
     // 并用 dmid / 剧名完全相等再确认一次身份，抽出的集数就是这一部。
     // 不再走任何标题相似度打分，杜绝 12 集错内容、剧场版互换。
     var exactHex = _hexById[id];
-    if (exactHex == null) exactHex = await hexByDmid(id, title: v.title);
+    if (exactHex == null) {
+      exactHex = await hexByDmid(id, title: v.title, poster: v.poster);
+    }
     if (exactHex != null) {
-      try {
-        final r = await _getWithUri('$base/anime/$exactHex/play/1/1.html');
-        final pn = _playerName(r.body);
-        final dmid = _playerDmid(r.body);
-        final sameName = _normTitle(pn) == _normTitle(v.title) &&
-            _variantTag(pn) == _variantTag(v.title);
-        final sameId = dmid.isEmpty || dmid == id;
-        final links = _playLinks(r.body, _playerHex(r.body) ?? exactHex);
-        trace.writeln('  精确绑定 hex=${exactHex.substring(0, 8)} → '
-            '${r.body.length}字符 / ${links.length}条链接 / 剧名=$pn / '
-            'dmid=$dmid（期望$id）/ 剧名一致=$sameName / id一致=$sameId');
-        if ((sameName || pn.isEmpty) && sameId && links.isNotEmpty) {
-          final byHex = <String, Map<int, int>>{};
-          for (final l in links) {
-            final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
-            if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
-          }
-          final rec = byHex[exactHex] ??
-              (byHex.values.isEmpty ? <int, int>{} : byHex.values.first);
-          final ns = rec.keys.toList()..sort();
-          lastEpisodesTrace = '精确绑定：\n$lastBindTrace\n${trace.toString()}';
-          return <String>[
-            for (final n in ns) marker(exactHex, rec[n] ?? 1, n)
-          ];
-        }
-        trace.writeln('  精确绑定身份校验未通过，转入兜底');
-      } catch (e) {
-        trace.writeln('  精确绑定请求失败：$e');
+      final got = await _episodesOfExactHex(exactHex, v, trace);
+      if (got != null) {
+        lastEpisodesTrace = '精确绑定：\n$lastBindTrace\n${trace.toString()}';
+        return got;
       }
+      // 【第七十六轮】全文路径的上下文窗口可能沾到隔壁卡片的标题/海报，
+      // 错绑在这里被 dmid/剧名校验拦住。清掉错绑，用播放页 dmid
+      // 重新遍历候选找真正的那部（站方主键，确定性）。
+      trace.writeln('  精确绑定身份校验未通过，清掉错绑后按 dmid 重新核验');
+      _hexById.remove(id);
+      final retry = await hexByDmid(id, title: v.title, poster: v.poster);
+      if (retry != null && retry != exactHex) {
+        final got2 = await _episodesOfExactHex(retry, v, trace);
+        if (got2 != null) {
+          lastEpisodesTrace = 'dmid 复核：\n$lastBindTrace\n${trace.toString()}';
+          return got2;
+        }
+      }
+      trace.writeln('  dmid 复核仍未通过，转入兜底');
     } else {
       trace.writeln('  无精确绑定（id=$id），转入兜底；'
           '建议在验证页「补抓」该片名后重试');

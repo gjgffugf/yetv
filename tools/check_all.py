@@ -871,16 +871,18 @@ def check_ui_and_download_fixes():
     info.append("第十五轮补：分页实测结论 / bigPage 试探 / 分类轮转补量 检查完成")
     # ---- 第十六轮：豆瓣直连代理（网页端同款 rexxar） ----
     ap6 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    # 【第七十六轮】用户实测直连豆瓣 CDN 不行，设置中豆瓣图片源相关设置
+    # 已去除；榜单统一走服务端 /api/douban，仅保留 probeDouban 诊断能力。
     if ap6:
-        for k in ("_doubanViaProxy", "_proxyParams", "doubanProxyEnabled",
-                  "recent_hot/", "Uri.encodeComponent(category)",
-                  "'items'", "rating['value']", "card_subtitle",
-                  "'Referer': 'https://m.douban.com/'",
-                  "'page_start': '$start'", "'page_limit': '$limit'"):
+        for k in ("recent_hot/", "'Referer': 'https://m.douban.com/'",
+                  "'page_start': '$start'", "'page_limit': '$limit'",
+                  "'items'", "probeDouban()"):
             if k not in ap6:
-                add("E", f"api.dart 缺 {k}（豆瓣直连代理/分页兼容不完整）")
-        if "return direct;" not in ap6 and "if (direct.isNotEmpty) return direct;" not in ap6:
-            add("E", "直连代理未做空结果回退（会白屏）")
+                add("E", f"api.dart 缺 {k}（豆瓣诊断/分页参数不完整）")
+        for k in ("_doubanViaProxy", "_proxyParams",
+                  "Uri.encodeComponent(category)", "card_subtitle"):
+            if k in ap6:
+                add("E", f"api.dart 仍含 {k}（直连豆瓣图片源应已下线）")
     pf6 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
     if pf6 and "defaultDoubanProxy" not in pf6:
         add("E", "Prefs 缺豆瓣代理配置")
@@ -1160,7 +1162,7 @@ def check_ui_and_download_fixes():
     ap24 = _read(F("lib/core/api.dart",
                    "YETVPlusFlutter/lib/core/api.dart"))
     if ap24:
-        for k in ("_warmRateCache(direct)", "_warmRateCache(out)",
+        for k in ("_warmRateCache(out)",
                   "_warmRateCacheFromSearch(out)",
                   "prefs.cachedRate(key)", "prefs.rateCacheSnapshot",
                   "prefs.putCachedRates(<String, String>{key: rate})"):
@@ -2694,18 +2696,25 @@ def check_ui_and_download_fixes():
             if k not in st62:
                 add("E", f"app_state.dart 缺 {k}（数据来源/播放器设置未落地）")
     if ap62:
-        for k in ("Future<List<DoubanItem>> _doubanViaDirectSite(", "baseOverride",
-                  "final bool directMode = await prefs.dataSource == 'direct';",
-                  "Prefs.alternateDoubanBases"):
+        for k in ("import 'bangumi.dart';",
+                  "Future<void> _fillBangumiPosters(",
+                  "BangumiSource.hybrid(",
+                  "豆瓣图片源相关设置已去除"):
             if k not in ap62:
-                add("E", f"api.dart 缺 {k}（直连数据来源分流未落地）")
+                add("E", f"api.dart 缺 {k}（第七十六轮混合海报未落地）")
+        for k in ("_doubanViaDirectSite(", "baseOverride",
+                  "final bool directMode = await prefs.dataSource == 'direct';"):
+            if k in ap62:
+                add("E", f"api.dart 仍含 {k}（豆瓣直连图片源应已下线）")
     if se62:
         for k in ("_card(c, '数据来源'", "st.setDataSource('direct')",
                   "直连豆瓣 CDN 代理，失败自动尝试备用豆瓣镜像"):
             if k in se62:
                 add("E", f"settings.dart 仍含 {k}（直连数据来源应已下线）")
-        if "widget.prefs.setDataSource('server')" not in se62:
-            add("E", "设置页未把旧存档强制回服务端")
+        if "widget.prefs.setDataSource('server')" in se62:
+            add("E", "设置页仍有豆瓣图片源强制回写（第七十六轮应已去除）")
+        if "封面来源：豆瓣 + Bangumi 混合" not in se62:
+            add("E", "设置页缺混合封面说明")
     if pl62:
         for k in ("bool _showSettingsPanel = false;",
                   "_settingsPanel()", "Icons.tune_rounded",
@@ -3137,6 +3146,36 @@ def check_ui_and_download_fixes():
     if de71 and "精确绑定:" not in de71:
         add("E", "detail.dart 报错信息未含精确绑定诊断")
     info.append("第七十五轮：确定性身份绑定 / 移除 C 档猜测 检查完成")
+    # ---- 第七十六轮：Bangumi 混合封面 / 豆瓣图片源设置下线 / ACG 全文绑定 ----
+    bg76 = _read(F("lib/core/bangumi.dart",
+                   "YETVPlusFlutter/lib/core/bangumi.dart"))
+    pf76 = _read(F("lib/core/prefs.dart",
+                   "YETVPlusFlutter/lib/core/prefs.dart"))
+    ac76 = _read(F("lib/core/acgbibi_source.dart",
+                   "YETVPlusFlutter/lib/core/acgbibi_source.dart"))
+    if not bg76:
+        add("E", "缺 lib/core/bangumi.dart（Bangumi 混合封面未落地）")
+    else:
+        for k in ("class BangumiSource", "api.bgm.tv", "posterFor(",
+                  "static Future<String> hybrid", "bangumiPosterMap",
+                  "_pickImage", "cacheCount"):
+            if k not in bg76:
+                add("E", f"bangumi.dart 缺 {k}（第七十六轮封面源不完整）")
+    if pf76 and "bangumi_poster_map" not in pf76:
+        add("E", "prefs.dart 缺 bangumi_poster_map（封面缓存无法落盘）")
+    if ac76:
+        for k in ("【第七十六轮】全文路径", "本页全文", "hexByDmid(String id,",
+                  "poster: v.poster", "_episodesOfExactHex",
+                  "dmid 复核", "中文标题优先"):
+            if k not in ac76:
+                add("E", f"acgbibi_source.dart 缺 {k}（全文精确绑定未落地）")
+    if ap66 and "setDataSource('server')" in ap66:
+        add("E", "api.dart 仍残留数据来源强制回写")
+    wd76 = _read(F("lib/ui/widgets.dart",
+                   "YETVPlusFlutter/lib/ui/widgets.dart"))
+    if wd76 and "widget.url.contains('bgm.tv')" not in wd76:
+        add("E", "widgets.dart 未对 Bangumi 图床区分请求头")
+    info.append("第七十六轮：Bangumi 混合封面 / 豆瓣图片源设置下线 / ACG 全文绑定 检查完成")
 
 
 

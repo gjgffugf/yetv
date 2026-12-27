@@ -174,11 +174,19 @@ class _PosterImageState extends State<PosterImage> {
             child: CachedNetworkImage(
               imageUrl: url,
               fit: widget.fit,
-              httpHeaders: const {
-                'User-Agent':
-                    'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
-                'Referer': 'https://movie.douban.com/',
-              },
+              // 【第七十六轮】混合海报：豆瓣图床要带 movie.douban.com 的
+              // Referer，Bangumi 图床（lain.bgm.tv）带豆瓣 Referer 反而
+              // 容易被拦，按 host 分开。
+              httpHeaders: widget.url.contains('bgm.tv')
+                  ? <String, String>{
+                      'User-Agent':
+                          'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+                    }
+                  : <String, String>{
+                      'User-Agent':
+                          'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+                      'Referer': 'https://movie.douban.com/',
+                    },
               memCacheWidth: 320,
               placeholder: (_, __) => const DefaultPoster(spinner: true),
               errorWidget: (_, __, ___) {

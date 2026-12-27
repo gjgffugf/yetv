@@ -219,8 +219,8 @@ jobs:
           # 【第六十二轮】右上角 80% 侧边栏 / 超分超帧 / 播放比例 / 数据来源
           chk ${P}lib/core/prefs.dart "superScaleKeys" "playRatioOptions" "dataSourceKeys" "alternateDoubanBases"
           chk ${P}lib/state/app_state.dart "String dataSource = 'server';" "Future<void> setDataSource(String v)" "Future<void> setSuperScale(String v)" "Future<void> setPlayRatio(String v)"
-          chk ${P}lib/core/api.dart "Future<List<DoubanItem>> _doubanViaDirectSite(" "baseOverride" "Prefs.alternateDoubanBases"
-          chk ${P}lib/ui/settings.dart "widget.prefs.setDataSource('server')" "AcgbibiSource.defaultSampleUrl"
+          chk ${P}lib/core/api.dart "import 'bangumi.dart';" "Future<void> _fillBangumiPosters(" "BangumiSource.hybrid("
+          chk ${P}lib/ui/settings.dart "AcgbibiSource.defaultSampleUrl" "封面来源：豆瓣 + Bangumi 混合"
           chk ${P}lib/ui/player.dart "bool _showSettingsPanel = false;" "_settingsPanel()" "Icons.tune_rounded" "const Color(0xCC101018)" "DropdownButton<String>" "Prefs.playRatioOptions" "_fitOf(playerAspect)" "setSuperResolution" "AnimatedPositioned("
           if grep -qF "color: const Color(0xFF101018)" ${P}lib/ui/player.dart; then
             echo "::error::设置侧边栏不是 80% 不透明"
@@ -378,7 +378,7 @@ jobs:
           chk ${P}lib/core/acgbibi_source.dart "Future<String?> discoverHex(" "自动索引" "_playerName"
           # 【第七十轮】直连豆瓣下线 / 全文 hex 索引 / 已验证线路兜底
           chk ${P}lib/core/acgbibi_source.dart "defaultSampleHex" "hex候选" "已验证线路"
-          chk ${P}lib/ui/settings.dart "widget.prefs.setDataSource('server')" "AcgbibiSource.defaultSampleUrl"
+          chk ${P}lib/ui/settings.dart "AcgbibiSource.defaultSampleUrl" "封面来源：豆瓣 + Bangumi 混合"
           # 【第七十一轮】JS 验证 WebView / 全站索引落盘 / 源条不自动滑动
           chk ${P}pubspec.yaml "webview_flutter"
           chk ${P}lib/core/acg_web_session.dart "static bool isVerifyPage" "Future<bool> check("
@@ -405,6 +405,12 @@ jobs:
           chk ${P}lib/state/app_state.dart "loadHexById"
           chk ${P}lib/core/api.dart "setAcgHexById"
           chk ${P}lib/ui/detail.dart "精确绑定:"
+          # 【第七十六轮】Bangumi 混合封面 / 豆瓣图片源设置下线 / ACG 全文绑定
+          chk ${P}lib/core/bangumi.dart "class BangumiSource" "api.bgm.tv" "static Future<String> hybrid"
+          chk ${P}lib/core/prefs.dart "bangumi_poster_map"
+          chk ${P}lib/core/acgbibi_source.dart "【第七十六轮】全文路径" "本页全文"
+          chk ${P}lib/core/acgbibi_source.dart "_episodesOfExactHex" "dmid 复核" "中文标题优先"
+          chk ${P}lib/ui/widgets.dart "widget.url.contains('bgm.tv')"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

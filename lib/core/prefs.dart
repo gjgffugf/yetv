@@ -267,6 +267,12 @@ class Prefs {
   Future<void> setAcgHexById(String v) async =>
       (await sp).setString('acg_hex_by_id', v);
 
+  /// 【第七十六轮】Bangumi 封面缓存（标题归一化 → 图片 URL，JSON）。
+  Future<String> get bangumiPosterMap async =>
+      (await sp).getString('bangumi_poster_map') ?? '';
+  Future<void> setBangumiPosterMap(String v) async =>
+      (await sp).setString('bangumi_poster_map', v);
+
   /// 【第六十六轮补丁】关闭振动：false 时全局触感反馈短路。
   Future<bool> get hapticsEnabled async =>
       (await sp).getBool('haptics_enabled') ?? true;

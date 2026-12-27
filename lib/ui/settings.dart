@@ -46,10 +46,9 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _loadAcgbibiEnabled() async {
-    // 【第七十轮】直连豆瓣 CDN 已下线，把旧存档强制回服务端，
-    // 避免升级后残留的 direct / 代理开关继续生效。
-    await widget.prefs.setDataSource('server');
-    await widget.prefs.setDoubanProxyEnabled(false);
+    // 【第七十六轮】豆瓣图片源相关设置已全部去除：不再写 dataSource、
+    // 不再强制改写 douban_proxy 存档；榜单海报统一走服务端 /api/douban，
+    // 空封面由 Bangumi 混合补齐（见 core/bangumi.dart）。
     final v = await widget.prefs.acgbibiEnabled;
     final h = await widget.prefs.acgBindHex;
     if (h.isNotEmpty) {
@@ -426,6 +425,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                         const SizedBox(height: 6),
                         Text('高分暖金 / 中分主题色 / 低分冷灰，与网页端分档一致',
+                            style: TextStyle(
+                                color: c.textSecondary, fontSize: 10)),
+                        const SizedBox(height: 6),
+                        Text('封面来源：豆瓣 + Bangumi 混合；Bangumi 命中时优先使用',
                             style: TextStyle(
                                 color: c.textSecondary, fontSize: 10)),
                       ]),

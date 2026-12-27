@@ -4,6 +4,7 @@ import 'package:dio/io.dart';
 import 'prefs.dart';
 import 'models.dart';
 import 'acgbibi_source.dart';
+import 'bangumi.dart';
 
 /// 数据源自检结果（一条 = 一次请求）。UI 按 label+start 归并展示。
 class DoubanProbe {
@@ -673,6 +674,7 @@ class Api {
       }
     }
     await _warmRateCacheFromSearch(out);
+    await _fillBangumiPosters(out);
     return out;
   }
 
@@ -949,170 +951,6 @@ class Api {
     return DetailInfo(item: v);
   }
 
-  /// 网页端同款豆瓣 CDN 直连：`recent_hot` 榜单，start/limit 真分页。
-  ///
-  /// 上游响应结构与站点 /api/douban 不同：
-  ///   { total, items: [ {id, title, card_subtitle, pic:{large,normal},
-  ///                       rating:{value}} ] }
-  /// 这里统一转成 App 内部的 DoubanItem。
-  Future<List<DoubanItem>> _doubanViaProxy(String type, String tag,
-      {required int limit, required int start, String? baseOverride}) async {
-    // 【第六十二轮】直连模式会按候选列表逐个试豆瓣 CDN 代理。
-    final String base =
-        (baseOverride ?? await prefs.doubanProxyBase).replaceAll(
-            RegExp(r'/+$'), '');
-    final String kind = type == 'tv' ? 'tv' : 'movie';
-    final (String category, String region) = _proxyParams(kind, tag);
-    final String url = '$base/rexxar/api/v2/subject/recent_hot/$kind'
-        '?start=$start&limit=$limit'
-        '&category=${Uri.encodeComponent(category)}'
-        '&type=${Uri.encodeComponent(region)}';
-    final resp = await _dio.get(
-      url,
-      options: Options(headers: <String, String>{
-        'User-Agent': _doubanUa,
-        'Accept': 'application/json, text/plain, */*',
-        'Referer': 'https://m.douban.com/',
-      }),
-    );
-    if (resp.statusCode == null ||
-        resp.statusCode! < 200 ||
-        resp.statusCode! >= 300) {
-      return <DoubanItem>[];
-    }
-    // 【第三十七轮】豆瓣 CDN 代理的 access token 24h 过期会返回 200 +
-    // 纯文本 "Access token expired"；旧版裸 jsonDecode 直接抛
-    // FormatException，搜索/首页整页失败。这里静默返回空，由 douban()
-    // 的 catch 回退站点 /api/douban。
-    final dynamic j = _decodeExternal('${resp.data}');
-    if (j is! Map) return <DoubanItem>[];
-    final dynamic rawItems = j['items'];
-    if (rawItems is! List) return <DoubanItem>[];
-    final List<DoubanItem> out = <DoubanItem>[];
-    for (final dynamic e in rawItems) {
-      if (e is! Map) continue;
-      final Map<String, dynamic> m = Map<String, dynamic>.from(e);
-      final dynamic picRaw = m['pic'];
-      final Map<String, dynamic> pic = picRaw is Map
-          ? Map<String, dynamic>.from(picRaw)
-          : <String, dynamic>{};
-      final dynamic ratingRaw = m['rating'];
-      final Map<String, dynamic> rating = ratingRaw is Map
-          ? Map<String, dynamic>.from(ratingRaw)
-          : <String, dynamic>{};
-      final dynamic v = rating['value'];
-      final String rate = v is num
-          ? v.toDouble().toStringAsFixed(1)
-          : (v == null ? '' : '$v');
-      final String sub = '${m['card_subtitle'] ?? ''}';
-      final String year = RegExp(r'(\d{4})').firstMatch(sub)?.group(1) ?? '';
-      final String id = '${m['id'] ?? ''}';
-      if (id.isEmpty) continue;
-      out.add(DoubanItem(
-        id: id,
-        title: '${m['title'] ?? ''}',
-        poster: '${pic['normal'] ?? pic['large'] ?? ''}',
-        rate: rate,
-        year: year,
-      ));
-    }
-    return out;
-  }
-
-  /// 【第六十二轮】直连模式的「其他影视数据接口」：不带登录 cookie，
-  /// 直接请求站点型 /api/douban 的电影/剧集榜单（{code,message,list}）。
-  /// 与豆瓣 CDN 并列作为候选，失败由 douban() 继续回退服务端，不会白屏。
-  Future<List<DoubanItem>> _doubanViaDirectSite(String type, String tag,
-      {required int limit, required int start}) async {
-    final String base = (await prefs.baseUrl).replaceAll(RegExp(r'/+$'), '');
-    final resp = await _dio.get(
-      '$base/api/douban',
-      queryParameters: <String, dynamic>{
-        'type': type,
-        'tag': tag,
-        'page_size': '$limit',
-        'page_limit': '$limit',
-        'page_start': '$start',
-      },
-      options: Options(headers: <String, String>{
-        'User-Agent': _ua,
-        'Accept': 'application/json, text/plain, */*',
-      }),
-    );
-    if (resp.statusCode == null ||
-        resp.statusCode! < 200 ||
-        resp.statusCode! >= 300) {
-      return <DoubanItem>[];
-    }
-    final dynamic j = _decodeExternal('${resp.data}');
-    if (j is! Map) return <DoubanItem>[];
-    final Map<String, dynamic> m = Map<String, dynamic>.from(j);
-    final String msg = _s(m, ['message', 'Message']);
-    final int code = _i(m, ['code', 'Code']);
-    if (code != 0 && (msg.contains('失败') || msg.toLowerCase().contains('fail'))) {
-      return <DoubanItem>[];
-    }
-    final arr = _findList(m, ['list', 'List', 'results', 'data']);
-    final List<DoubanItem> out = <DoubanItem>[];
-    for (final dynamic e in arr ?? <dynamic>[]) {
-      if (e is! Map) continue;
-      final Map<String, dynamic> x = Map<String, dynamic>.from(e);
-      if (_s(x, ['id', 'Id']).isEmpty) continue;
-      out.add(DoubanItem(
-        id: _s(x, ['id', 'Id']),
-        title: _s(x, ['title', 'Title']),
-        poster: _s(x, ['poster', 'Poster', 'cover']),
-        rate: _s(x, ['rate', 'Rate']),
-        year: _s(x, ['year', 'Year']),
-      ));
-    }
-    return out;
-  }
-
-  /// App 的中文子栏目 → rexxar 的 (category, type)。
-  ///
-  /// 电影：category 是榜单名（热门/最新/豆瓣高分/冷门佳片），
-  ///       type 是地区（全部/华语/欧美/韩国/日本）—— 与用户抓包一致。
-  /// 剧集：category=tv/show，type 是细分类型（tv / tv_domestic /
-  ///       tv_animation / tv_documentary / show 等）。
-  /// 不认识的组合返回基准值；上游若返回空会自动回退 /api/douban，
-  /// 所以不会把错榜单塞给用户。
-  (String, String) _proxyParams(String kind, String tag) {
-    if (kind == 'movie') {
-      const Set<String> cats = <String>{
-        '热门', '最新', '豆瓣高分', '冷门佳片',
-      };
-      const Map<String, String> alias = <String, String>{
-        '经典': '豆瓣高分',
-        '高分': '豆瓣高分',
-        '豆瓣高分': '豆瓣高分',
-      };
-      if (cats.contains(tag)) return (tag, '全部');
-      if (alias.containsKey(tag)) return (alias[tag]!, '全部');
-      const Set<String> regions = <String>{'华语', '欧美', '韩国', '日本'};
-      if (regions.contains(tag)) return ('热门', tag);
-      return ('热门', '全部');
-    }
-    if (tag == '综艺' || tag == '脱口秀') {
-      return ('show', tag == '脱口秀' ? 'show_domestic' : 'show');
-    }
-    const Map<String, String> tvRegions = <String, String>{
-      '美剧': 'tv_american',
-      '英剧': 'tv_english',
-      '日剧': 'tv_japanese',
-      '韩剧': 'tv_korean',
-      '国产剧': 'tv_domestic',
-      '日本动画': 'tv_animation',
-      '国产动画': 'tv_animation',
-      '动画': 'tv_animation',
-      '纪录片': 'tv_documentary',
-      '人文': 'tv_documentary',
-    };
-    final String? r = tvRegions[tag];
-    if (r != null) return ('tv', r);
-    return ('tv', 'tv');
-  }
-
   /// 数据源自检：不再靠用户抓包，App 自己把结果吐出来。
   ///
   /// 对每个候选分别请求 start=0 / start=25，比较首条 id：
@@ -1240,54 +1078,72 @@ class Api {
     );
   }
 
-  Future<List<DoubanItem>> douban(String type, String tag,
-      {int limit = 24, int start = 0}) async {
-    // 实测结论：站点 /api/douban 忽略 start 与 page，永远回同一页；
-    // 而网页端分页正常，是因为它根本没走这个接口 —— MoonTVPlus 在配置了
-    // NEXT_PUBLIC_DOUBAN_PROXY_TYPE=cmliussss-cdn-* 时，浏览器直接请求
-    //   m.douban.cmliussss.net/rexxar/api/v2/subject/recent_hot/{movie|tv}
-    //   ?start=N&limit=N&category=热门&type=全部
-    // start/limit 天然生效。App 默认也直连这个代理；返回空或失败时自动
-    // 回退站点 /api/douban，不会白屏。
-    // 【第六十二轮】数据来源分流：
-    //   server = 现在的效果（服务端 /api/douban 取海报数据）
-    //   direct = 依次尝试直连豆瓣 CDN 代理 → 备用豆瓣镜像 →
-    //            其他影视数据接口（站点型 /api/douban 裸请求）
-    // 全部失败才回退服务端，绝不白屏；旧 douban_proxy 开关仍生效。
-    final bool directMode = await prefs.dataSource == 'direct';
-    if (directMode || await prefs.doubanProxyEnabled) {
-      final List<String> bases = directMode
-          ? <String>[
-              await prefs.doubanProxyBase,
-              ...Prefs.alternateDoubanBases,
-            ]
-          : <String>[await prefs.doubanProxyBase];
-      for (final String b in bases) {
-        try {
-          final direct = await _doubanViaProxy(type, tag,
-              limit: limit, start: start, baseOverride: b);
-          if (direct.isNotEmpty) {
-            await _warmRateCache(direct);
-            return direct;
-          }
-        } catch (_) {
-          // 该候选不可用 → 试下一个
-        }
-      }
-      if (directMode) {
-        try {
-          final alt = await _doubanViaDirectSite(type, tag,
-              limit: limit, start: start);
-          if (alt.isNotEmpty) {
-            await _warmRateCache(alt);
-            return alt;
-          }
-        } catch (_) {
-          // 其他接口不可用 → 回退站点接口
-        }
+  /// 【第七十六轮】豆瓣 + Bangumi 混合海报。
+  /// 只补「原图为空」的条目，以及 ACG 精品源（网页型源的海报经常解析不到，
+  /// 用户要求封面改用 Bangumi）；每批最多 8 次查询、结果按标题落盘缓存，
+  /// 不会给列表页带来全量外链请求。
+  Future<void> _fillBangumiPosters(List<VideoItem> items) async {
+    // 每批最多 6 次且并行发起，避免串行 8 个超时把搜索拖慢。
+    final idx = <int>[];
+    for (int i = 0; i < items.length && idx.length < 6; i++) {
+      final VideoItem v = items[i];
+      if (v.title.trim().isEmpty) continue;
+      final bool acg = v.key == AcgbibiSource.key;
+      if (!acg && v.poster.trim().isNotEmpty) continue;
+      idx.add(i);
+    }
+    if (idx.isEmpty) return;
+    final got = await Future.wait(<Future<String>>[
+      for (final i in idx)
+        BangumiSource.hybrid(items[i].title, items[i].poster, prefs,
+                preferBangumi: items[i].key == AcgbibiSource.key)
+            .catchError((_) => items[i].poster),
+    ]);
+    for (int k = 0; k < idx.length; k++) {
+      final int i = idx[k];
+      if (got[k] != items[i].poster) {
+        items[i] = items[i].copyWith(poster: got[k]);
       }
     }
+  }
 
+  /// 榜单空海报同样由 Bangumi 补位，与豆瓣原图混合展示。
+  Future<List<DoubanItem>> _fillBangumiDouban(
+      List<DoubanItem> items) async {
+    final List<DoubanItem> out = List<DoubanItem>.from(items);
+    final idx = <int>[];
+    for (int i = 0; i < out.length && idx.length < 6; i++) {
+      final DoubanItem v = out[i];
+      if (v.title.trim().isEmpty || v.poster.trim().isNotEmpty) continue;
+      idx.add(i);
+    }
+    if (idx.isEmpty) return out;
+    final got = await Future.wait(<Future<String>>[
+      for (final i in idx)
+        BangumiSource.hybrid(out[i].title, out[i].poster, prefs)
+            .catchError((_) => ''),
+    ]);
+    for (int k = 0; k < idx.length; k++) {
+      final int i = idx[k];
+      if (got[k].isEmpty) continue;
+      final DoubanItem v = out[i];
+      out[i] = DoubanItem(
+        id: v.id,
+        title: v.title,
+        poster: got[k],
+        rate: v.rate,
+        year: v.year,
+      );
+    }
+    return out;
+  }
+
+  Future<List<DoubanItem>> douban(String type, String tag,
+      {int limit = 24, int start = 0}) async {
+    // 【第七十六轮】豆瓣图片源相关设置已去除：榜单海报统一走服务端
+    // /api/douban（现在的效果），不再尝试任何直连豆瓣 CDN 代理 / 备用镜像
+    // / 站点裸请求。用户实测直连豆瓣 CDN 不行，设置里的相关项与强制回写
+    // 一并下线；空海报由 Bangumi 封面混合补齐，不会白屏。
     // 回退路径：把常见分页参数名全带上。
     // MoonTV 原版 route.ts 构造上游 URL 时用的是
     //   movie.douban.com/j/search_subjects?...&page_limit=N&page_start=N
@@ -1329,7 +1185,7 @@ class Api {
       }
     }
     await _warmRateCache(out);
-    return out;
+    return await _fillBangumiDouban(out);
   }
 
   Future<String?> login(String username, String password, bool localMode) async {
