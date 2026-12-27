@@ -457,8 +457,20 @@ class _HomePageState extends State<HomePage> {
     final box = btnCtx.findRenderObject();
     if (box is! RenderBox) return;
     final Offset pos = box.localToGlobal(Offset.zero);
-    final double top = pos.dy + box.size.height + 8;
     final double maxW = MediaQuery.of(context).size.width - 28;
+    // 【第八十二轮】选「向上移」：气泡展开电影子分类时不再压到 Dock 栏。
+    // 以 Dock 上沿为下界反推锚点，必要时整体向上挪；再给气泡一个
+    // 不超过剩余空间的最大高度，内容超高就在气泡内部滚动。
+    final double dockTop = MediaQuery.of(context).size.height -
+        (76.0 + MediaQuery.of(context).padding.bottom);
+    final double anchorTop = pos.dy + box.size.height + 8;
+    const double bubbleFullH = 330;
+    double upper = dockTop - bubbleFullH - 12;
+    if (upper < 0) upper = 0;
+    final double top = anchorTop.clamp(0.0, upper);
+    double maxH = dockTop - top - 12;
+    if (maxH < 160) maxH = 160;
+    if (maxH > 420) maxH = 420;
     showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -474,6 +486,7 @@ class _HomePageState extends State<HomePage> {
               color: Colors.transparent,
               child: _FilterBubble(
                 width: maxW.clamp(240.0, 340.0),
+                maxHeight: maxH,
                 brand: state.brand,
                 initial: _filterMajor,
                 movieSubs: kMainSections[0].tags,
@@ -969,6 +982,8 @@ class _HomeCarouselState extends State<_HomeCarousel> {
 /// 直接切换。顶部小三角指向筛选按钮，浅白底 + 深色字，不受主题影响。
 class _FilterBubble extends StatefulWidget {
   final double width;
+  /// 【第八十二轮】气泡最大高度：不超过 Dock 上沿，超高内部滚动。
+  final double maxHeight;
   final Color brand;
   final String initial;
   final List<String> movieSubs;
@@ -976,6 +991,7 @@ class _FilterBubble extends StatefulWidget {
 
   const _FilterBubble({
     required this.width,
+    required this.maxHeight,
     required this.brand,
     required this.initial,
     required this.movieSubs,
@@ -1039,6 +1055,9 @@ class _FilterBubbleState extends State<_FilterBubble> {
         ),
         Container(
           width: widget.width,
+          // 【第八十二轮】气泡整体不超过「锚点到 Dock 上沿」的剩余空间，
+          // 超高时内部滚动，绝不再盖住 Dock 栏。
+          constraints: BoxConstraints(maxHeight: widget.maxHeight),
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           decoration: BoxDecoration(
             color: _bg,
@@ -1048,7 +1067,8 @@ class _FilterBubbleState extends State<_FilterBubble> {
                   color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 6)),
             ],
           ),
-          child: Column(
+          child: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1115,6 +1135,7 @@ class _FilterBubbleState extends State<_FilterBubble> {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ],

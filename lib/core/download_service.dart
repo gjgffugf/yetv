@@ -394,6 +394,13 @@ class DownloadService extends ChangeNotifier {
   final List<DownloadTask> tasks = [];
   final Map<String, CancelToken> _tokens = {};
   bool _pumping = false;
+  /// 【第八十二轮】正在后台跑「转译 / 发布 / 加片头」的任务数。
+  /// 这些后处理已脱离串行泵，但前台服务要等它们结束才能停。
+  int _postProcessing = 0;
+  /// 国内连 TikTok/Akamai CDN 偶发连接重置：直链下载失败最多重试 3 次，
+  /// 每次请求连接/接收超时 15s，断点续传从已落盘字节继续。
+  static const int _directMaxRetries = 3;
+  static const Duration _directTimeout = Duration(seconds: 15);
   /// 正在执行中的整合下载任务 id，防止 resume/重复触发启动多个 _runBundle。
   final Set<String> _activeBundles = <String>{};
   Directory? _dir;
@@ -690,7 +697,9 @@ class DownloadService extends ChangeNotifier {
           try {
             // 整合下载的每集只是子任务：不发 heads-up / 不弹应用内弹窗，
             // 等整个 ZIP 打包完成由主任务统一提醒一次。
-            await _run(child, announce: false);
+            // 【第八十二轮】整合下载要拿到转译后的成片才能打包，
+            // 子任务的后处理必须同步等待；普通队列任务才并行放行。
+            await _run(child, announce: false, awaitPostProcess: true);
           } catch (_) {}
           tm.cancel();
           final c = t.bundleChildren[i];
@@ -1023,13 +1032,16 @@ class DownloadService extends ChangeNotifier {
       }
     } finally {
       _pumping = false;
-      // 队列清空：通知改成「下载完成」，不再常驻 ongoing
-      await DownloadForeground.update(
-        title: '全部任务已完成',
-        percent: 100,
-        speed: '',
-        active: false,
-      );
+      // 【第八十二轮】队列清空时若还有后处理在跑，通知保持 ongoing，
+      // 由 _postProcess 的 finally 在最后一个后处理结束时发完成态。
+      if (_postProcessing == 0) {
+        await DownloadForeground.update(
+          title: '全部任务已完成',
+          percent: 100,
+          speed: '',
+          active: false,
+        );
+      }
       await _maybeStopForeground();
     }
   }
@@ -1038,6 +1050,9 @@ class DownloadService extends ChangeNotifier {
   /// 释放 CPU/WiFi 唤醒锁，避免下载完仍持续耗电。
   Future<void> _maybeStopForeground() async {
     if (_activeBundles.isNotEmpty) return;
+    // 【第八十二轮】后处理并行时前台服务不能提前停，否则 Service.onDestroy
+    // 释放唤醒锁，转译/拼片头可能在 Doze 下被打断。
+    if (_postProcessing > 0) return;
     if (tasks.any((t) => t.active)) return;
     await DownloadForeground.stop();
   }
@@ -1058,6 +1073,8 @@ class DownloadService extends ChangeNotifier {
         cancelToken: token,
         options: Options(
           responseType: ResponseType.stream,
+          connectTimeout: _directTimeout,
+          receiveTimeout: _directTimeout,
           headers: {'User-Agent': _ua, 'Accept': '*/*'},
         ),
       );
@@ -1073,7 +1090,8 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
-  Future<void> _run(DownloadTask t, {bool announce = true}) async {
+  Future<void> _run(DownloadTask t,
+      {bool announce = true, bool awaitPostProcess = false}) async {
     t.status = DownloadStatus.running;
     t.speedBps = 0;
     t.message = '正在连接…';
@@ -1115,24 +1133,20 @@ class DownloadService extends ChangeNotifier {
           t.convertPercent = 0;
           t.convertMessage = '正在转译…';
           t.message = '正在转译…';
-          _persist();
-          _notify();
-          await _convert(t);
         } else {
           t.status = DownloadStatus.completed;
           t.message = '已完成';
         }
-      }
-      // 【第七十九轮】mp4 直链成片发布到公共 Download 目录，
-      // 再在最终文件上加片头（片头只加一次，顺序不能反）。
-      if (t.status == DownloadStatus.completed) {
-        await _publishDirectMp4(t);
-        if (!t.introAttached) await _attachIntro(t);
-      }
-      // 【第三十八轮】下载 +（按需）转译全部完成后，发前台消息弹窗。
-      // 只有真正 completed 才发，暂停 / 失败 / 取消都不打扰用户。
-      if (announce && t.status == DownloadStatus.completed) {
-        _announceCompleted(t);
+        await _persist();
+        _notify();
+        // 【第八十二轮】成片/分片已落盘，转译、发布、加片头都不再占着
+        // 串行泵：立刻放行队列里的下一个影视下载任务，后处理在后台跑。
+        // 整合下载的子任务例外（awaitPostProcess=true），必须等成片才能打包。
+        if (awaitPostProcess) {
+          await _postProcess(t, announce);
+        } else {
+          unawaited(_postProcess(t, announce));
+        }
       }
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
@@ -1155,6 +1169,48 @@ class DownloadService extends ChangeNotifier {
       t.speedBps = 0;
       await _persist();
       _notify();
+    }
+  }
+
+  /// 【第八十二轮】下载完成后的纯本地后处理（转译 / 发布到 Download /
+  /// 加片头 / 完成通知）。与串行泵解耦，可和下一个影视下载任务同时进行。
+  /// 全程不联网，不占带宽；失败也不推翻已完成态，最差是「没加片头」。
+  Future<void> _postProcess(DownloadTask t, bool announce) async {
+    _postProcessing++;
+    try {
+      if (t.status == DownloadStatus.converting) await _convert(t);
+      // 【第七十九轮】mp4 直链成片发布到公共 Download 目录，
+      // 再在最终文件上加片头（片头只加一次，顺序不能反）。
+      if (t.status == DownloadStatus.completed) {
+        await _publishDirectMp4(t);
+        if (!t.introAttached) await _attachIntro(t);
+      }
+      // 只有真正 completed 才发，暂停 / 失败 / 取消都不打扰用户。
+      if (announce && t.status == DownloadStatus.completed) {
+        _announceCompleted(t);
+      }
+    } catch (e) {
+      // 后处理异常不把已下载好的成片判为失败，仅留个可读提示。
+      if (t.status == DownloadStatus.converting) {
+        t.status = DownloadStatus.completed;
+        t.reconvertReady = true;
+        t.message = '转译未完成 · 点「重新转译」即可，无需重新下载';
+      }
+    } finally {
+      _postProcessing--;
+      t.speedBps = 0;
+      await _persist();
+      _notify();
+      // 最后一个后处理结束且队列已空时，才收尾前台服务与完成通知。
+      if (_postProcessing == 0 && !_pumping) {
+        await DownloadForeground.update(
+          title: '全部任务已完成',
+          percent: 100,
+          speed: '',
+          active: false,
+        );
+      }
+      await _maybeStopForeground();
     }
   }
 
@@ -1436,7 +1492,32 @@ class DownloadService extends ChangeNotifier {
 
   /// 直链（mp4 等）：服务器支持 Range 且设置了多线程时，按线程数分段并行下载；
   /// 不支持则回退单线程断点续传。
+  /// 【第八十二轮】国内连 TikTok/Akamai 单文件 MP4 偶发 Connection reset。
+  /// 外层整段重试 3 次：每次重新探测长度、重新读已落盘字节数，从断点
+  /// 续传，不会把已下载的部分重复写入；单次连接/接收超时 15s。
+  /// 暂停/取消不重试，立即抛出让状态机收敛。
   Future<void> _downloadDirect(DownloadTask t, CancelToken token) async {
+    int attempt = 0;
+    while (true) {
+      try {
+        await _downloadDirectOnce(t, token);
+        return;
+      } catch (e) {
+        if (token.isCancelled ||
+            (e is DioException && e.type == DioExceptionType.cancel) ||
+            attempt >= _directMaxRetries) {
+          rethrow;
+        }
+        attempt++;
+        t.message = '连接中断，重试 $attempt/$_directMaxRetries…';
+        t.speedBps = 0;
+        _notify();
+        await Future<void>.delayed(Duration(milliseconds: 400 * attempt));
+      }
+    }
+  }
+
+  Future<void> _downloadDirectOnce(DownloadTask t, CancelToken token) async {
     final threads = await _threads();
     final part = File(await _partPath(t));
     int existing = 0;
@@ -1452,6 +1533,8 @@ class DownloadService extends ChangeNotifier {
         options: Options(
           headers: {'User-Agent': _ua, 'Accept': '*/*'},
           responseType: ResponseType.plain,
+          connectTimeout: _directTimeout,
+          receiveTimeout: _directTimeout,
         ),
       );
       total = int.tryParse(head.headers['content-length']?.first ?? '') ?? 0;
@@ -1480,6 +1563,8 @@ class DownloadService extends ChangeNotifier {
       cancelToken: token,
       options: Options(
         responseType: ResponseType.stream,
+        connectTimeout: _directTimeout,
+        receiveTimeout: _directTimeout,
         headers: {
           'User-Agent': _ua,
           'Accept': '*/*',
@@ -1535,6 +1620,8 @@ class DownloadService extends ChangeNotifier {
             cancelToken: token,
             options: Options(
               responseType: ResponseType.stream,
+              connectTimeout: _directTimeout,
+              receiveTimeout: _directTimeout,
               headers: {
                 'User-Agent': _ua,
                 'Accept': '*/*',
@@ -2096,6 +2183,10 @@ class DownloadService extends ChangeNotifier {
           cancelToken: token,
           options: Options(
             responseType: ResponseType.stream,
+            // 【第八十二轮】分片请求同样 15s 超时，连接重置由
+            // _withRetry 的 3 次重试兜住，不再干等 60s。
+            connectTimeout: _directTimeout,
+            receiveTimeout: _directTimeout,
             headers: {'User-Agent': _ua, 'Accept': '*/*'},
           ),
         );

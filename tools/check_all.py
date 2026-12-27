@@ -3336,6 +3336,44 @@ def check_ui_and_download_fixes():
         if "_info.item.desc.isNotEmpty\n                                          ? _info.item.desc" in de81:
             add("E", "detail.dart 仍直接读 best.desc，会显示「暂无简介」")
     info.append("第八十一轮：ACG 置顶后简介/评分/年份组内兜底 检查完成")
+    # ---- 第八十二轮：TikTok CDN 重试 / 历史自适应 / 气泡上移 / 后处理并行 ----
+    ds82 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    se82 = _read(F("lib/ui/search.dart", "YETVPlusFlutter/lib/ui/search.dart"))
+    ho82 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    if ds82:
+        for k in ("static const int _directMaxRetries = 3;",
+                  "static const Duration _directTimeout = Duration(seconds: 15);",
+                  "Future<void> _downloadDirectOnce",
+                  "connectTimeout: _directTimeout",
+                  "receiveTimeout: _directTimeout",
+                  "int _postProcessing = 0;",
+                  "Future<void> _postProcess(DownloadTask t, bool announce)",
+                  "unawaited(_postProcess(t, announce))",
+                  "awaitPostProcess: true",
+                  "if (_postProcessing > 0) return;",
+                  "if (_postProcessing == 0 && !_pumping)"):
+            if k not in ds82:
+                add("E", f"download_service.dart 缺 {k}（第八十二轮未落地）")
+        if "连接中断，重试 $attempt/$_directMaxRetries…" not in ds82:
+            add("E", "download_service.dart 缺重试进度提示")
+    if se82:
+        for k in ("child: Wrap(", "spacing: 6,", "runSpacing: 6,"):
+            if k not in se82:
+                add("E", f"search.dart 缺 {k}（搜索历史未改自适应布局）")
+        if "ListView.separated(" in se82:
+            add("E", "search.dart 仍是固定一行横向历史列表")
+    if ho82:
+        for k in ("final double dockTop", "double upper = dockTop - bubbleFullH - 12;",
+                  "final double top = anchorTop.clamp(0.0, upper);",
+                  "maxHeight: maxH", "final double maxHeight;",
+                  "constraints: BoxConstraints(maxHeight: widget.maxHeight)",
+                  "child: SingleChildScrollView("):
+            if k not in ho82:
+                add("E", f"home.dart 缺 {k}（tips 气泡上移未落地）")
+        if "final double top = pos.dy + box.size.height + 8;" in ho82:
+            add("E", "home.dart 仍用旧锚点，气泡会压住 Dock 栏")
+    info.append("第八十二轮：直链 3 次重试 15s / 历史自适应 / 气泡上移 / 后处理并行 检查完成")
 
 
 

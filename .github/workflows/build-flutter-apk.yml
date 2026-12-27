@@ -438,6 +438,10 @@ jobs:
           chk ${P}lib/core/models.dart "String? desc," "String get desc {"
           chk ${P}lib/core/api.dart "desc: v.desc.isEmpty ? g.desc : null"
           chk ${P}lib/ui/detail.dart "VideoItem get _metaItem" "_descText," "_rateText"
+          # 【第八十二轮】直链 3 次重试 15s / 历史自适应 / 气泡上移 / 后处理并行
+          chk ${P}lib/core/download_service.dart "_directMaxRetries = 3" "_directTimeout = Duration(seconds: 15)" "unawaited(_postProcess(t, announce))" "awaitPostProcess: true"
+          chk ${P}lib/ui/search.dart "child: Wrap(" "runSpacing: 6,"
+          chk ${P}lib/ui/home.dart "final double dockTop" "constraints: BoxConstraints(maxHeight: widget.maxHeight)"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

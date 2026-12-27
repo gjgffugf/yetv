@@ -144,31 +144,34 @@ class _SearchPageState extends State<SearchPage> {
 
         // 搜索历史（搜索时隐藏）
         if (showHistory && _history.isNotEmpty)
-          SizedBox(
-            height: 40,
+          // 【第八十二轮】搜索历史改自适应流式布局：字数不一也能完整显示，
+          // 多了自动换行，不再挤在固定 40 高的一行横向列表里。
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    itemCount: _history.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 6),
-                    itemBuilder: (_, i) => GlassCard(
-                      radius: 16,
-                      blur: 0,
-                      centerContent: true,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 7),
-                      onTap: () {
-                        _ctrl.text = _history[i];
-                        _submit(_history[i]);
-                      },
-                      child: Text(_history[i],
-                          style: const TextStyle(fontSize: 11)),
-                    ),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: List<Widget>.generate(_history.length, (i) =>
+                        GlassCard(
+                          radius: 16,
+                          blur: 0,
+                          centerContent: true,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 7),
+                          onTap: () {
+                            _ctrl.text = _history[i];
+                            _submit(_history[i]);
+                          },
+                          child: Text(_history[i],
+                              style: const TextStyle(fontSize: 11)),
+                        )),
                   ),
                 ),
+                const SizedBox(width: 6),
                 GlassIconButton(
                   icon: const Icon(Icons.delete_outline, size: 18),
                   onPressed: () async {
