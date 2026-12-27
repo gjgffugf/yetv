@@ -30,13 +30,8 @@ class _SettingsPageState extends State<SettingsPage> {
   final _picker = ImagePicker();
   /// 【第六十六轮】ACG 精品源（网页型）开关
   bool _acgbibiEnabled = true;
-  /// 【第六十六轮补丁】一键探活结果与状态
+  /// 【第六十六轮补丁】一键探活状态；【第七十八轮】结果不再铺在设置页
   bool _acgbibiProbing = false;
-  String _acgbibiDiag = AcgbibiSource.lastDiagnosis;
-  /// 【第六十七轮补丁】手动绑定播放页 URL（绕开数字 id 伪静态路由）
-  final TextEditingController _acgBindCtrl = TextEditingController();
-  bool _acgBinding = false;
-  String _acgBindResult = '';
 
   @override
   void initState() {
@@ -50,50 +45,16 @@ class _SettingsPageState extends State<SettingsPage> {
     // 不再强制改写 douban_proxy 存档；榜单海报统一走服务端 /api/douban，
     // 空封面由 Bangumi 混合补齐（见 core/bangumi.dart）。
     final v = await widget.prefs.acgbibiEnabled;
-    final h = await widget.prefs.acgBindHex;
-    if (h.isNotEmpty) {
-      _acgBindCtrl.text = '${AcgbibiSource.base}/anime/$h/play/1/1.html';
-      _acgBindResult = '已绑定 $h';
-    } else {
-      // 【第七十轮】用户实测 200 的播放页直接填好，点一下即可绑定。
-      _acgBindCtrl.text = AcgbibiSource.defaultSampleUrl;
-      _acgBindResult = '已填入你提供的播放页，点「绑定并生效」即可';
-    }
     if (mounted) setState(() => _acgbibiEnabled = v);
-  }
-
-  /// 网页端搜到片 → 点开「精品」线路 → 复制地址栏整条 URL 粘进来。
-  Future<void> _bindAcg() async {
-    final raw = _acgBindCtrl.text.trim();
-    if (raw.isEmpty) {
-      if (mounted) setState(() => _acgBindResult = '请先粘贴播放页地址');
-      return;
-    }
-    if (mounted) setState(() => _acgBinding = true);
-    try {
-      final hex = await AcgbibiSource.bindFromUrl(raw);
-      await widget.prefs.setAcgBindHex(hex);
-      await widget.prefs.setAcgBindName(AcgbibiSource.boundVodName);
-      if (mounted) {
-        setState(() => _acgBindResult =
-            '绑定成功 $hex ${AcgbibiSource.boundTitle}'
-            '${AcgbibiSource.boundVodName.isEmpty ? '' : '（${AcgbibiSource.boundVodName}）'}；'
-            '回详情页切「ACG 精品」即可');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _acgBindResult = '绑定失败：$e');
-    } finally {
-      if (mounted) setState(() => _acgBinding = false);
-    }
   }
 
   Future<void> _runAcgbibiProbe() async {
     if (mounted) setState(() => _acgbibiProbing = true);
     try {
-      final d = await AcgbibiSource.probe();
-      if (mounted) setState(() => _acgbibiDiag = d);
-    } catch (e) {
-      if (mounted) setState(() => _acgbibiDiag = '探活异常：$e');
+      // 【第七十八轮】诊断文字不再铺在设置页；probe 仍会刷新
+      // AcgbibiSource.lastDiagnosis，详情页「复制报错信息」照常能取到。
+      await AcgbibiSource.probe();
+    } catch (_) {
     } finally {
       if (mounted) setState(() => _acgbibiProbing = false);
     }
@@ -108,7 +69,6 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (ok == true && mounted) {
-      setState(() => _acgBindResult = 'JS 验证已完成，全站标题索引已更新');
       await _runAcgbibiProbe();
     }
   }
@@ -436,24 +396,15 @@ class _SettingsPageState extends State<SettingsPage> {
                       const SizedBox(height: kGap),
 
                       // 【第六十六轮】网页型视频源（无采集接口，播放页解析）
+                      // 【第七十八轮】按用户截图删除被涂红的说明/诊断/绑定文字：
+                      // 只保留开关与两个功能按钮，卡片不再铺任何调试文案。
                       _card(c, 'ACG 精品源', [
                         Row(
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('参与搜索',
-                                      style: TextStyle(
-                                          color: Colors.white, fontSize: 14)),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '单文件 MP4 直链线路；同名合并后不会单独出卡片，详情页「选择源」里可见',
-                                    style: TextStyle(
-                                        color: c.textSecondary, fontSize: 11),
-                                  ),
-                                ],
-                              ),
+                            const Expanded(
+                              child: Text('参与搜索',
+                                  style: TextStyle(
+                                      color: Colors.white, fontSize: 14)),
                             ),
                             GlassSwitch(
                               value: _acgbibiEnabled,
@@ -474,7 +425,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             onPressed: _acgbibiProbing ? null : _runAcgbibiProbe,
                             child: Text(_acgbibiProbing
                                 ? '正在逐项测试…'
-                                : '一键测试 ACG 源（不用抓包）'),
+                                : '一键测试 ACG 源'),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -482,88 +433,9 @@ class _SettingsPageState extends State<SettingsPage> {
                           width: double.infinity,
                           child: GlassOutlinedButton(
                             onPressed: _openAcgVerify,
-                            child: const Text('通过 JS 验证（其他动漫也能出集数）'),
+                            child: const Text('通过 JS 验证'),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '搜索页有混淆 JS 安全验证，会显示网页让你点「继续访问」；'
-                          '通过后抓取全站标题索引并保存，不再只认写死的那一部',
-                          style: TextStyle(
-                              color: c.textSecondary, fontSize: 10),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '逐项请求首页 / suggest / 搜索页 / 播放页 / 播放器页，'
-                          '再试搜「仙逆」与地址兑换；结果可直接复制发开发者',
-                          style: TextStyle(
-                              color: c.textSecondary, fontSize: 10),
-                        ),
-                        const SizedBox(height: 6),
-                        SelectableText(
-                          _acgbibiDiag.isEmpty ? '尚未测试' : _acgbibiDiag,
-                          style: TextStyle(
-                              color: st.brand, fontSize: 10, height: 1.5),
-                        ),
-
-                        const SizedBox(height: 12),
-                        Text('手动绑定播放页（自动搜索不到集数时用这个）',
-                            style: TextStyle(
-                                color: c.textSecondary, fontSize: 11)),
-                        const SizedBox(height: 4),
-                        Text(
-                          '网页端搜到片 → 点「精品」线路 → 复制地址栏整条 URL 粘进来',
-                          style: TextStyle(
-                              color: c.textSecondary, fontSize: 10),
-                        ),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: _acgBindCtrl,
-                          onSubmitted: (_) => _bindAcg(),
-                          style: TextStyle(
-                              color: c.textPrimary, fontSize: 12),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: 'https://www.acgbibi.com/anime/…/play/1/1.html',
-                            hintStyle: TextStyle(
-                                color: c.textSecondary, fontSize: 10),
-                            filled: true,
-                            fillColor: Colors.white.withOpacity(0.08),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(children: [
-                          Expanded(
-                            child: GlassOutlinedButton(
-                              onPressed: _acgBinding ? null : _bindAcg,
-                              child: Text(_acgBinding ? '正在绑定…' : '绑定并生效'),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          GlassOutlinedButton(
-                            onPressed: () async {
-                              await widget.prefs.setAcgBindHex('');
-                              await widget.prefs.setAcgBindName('');
-                              AcgbibiSource.boundHex = '';
-                              AcgbibiSource.boundVodName = '';
-                              _acgBindCtrl.clear();
-                              if (mounted) {
-                                setState(() => _acgBindResult = '已清除绑定');
-                              }
-                            },
-                            child: const Text('清除'),
-                          ),
-                        ]),
-                        if (_acgBindResult.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(_acgBindResult,
-                              style: TextStyle(
-                                  color: st.brand, fontSize: 10, height: 1.4)),
-                        ],
                       ]),
 
                       const SizedBox(height: kGap),

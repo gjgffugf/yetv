@@ -220,7 +220,7 @@ jobs:
           chk ${P}lib/core/prefs.dart "superScaleKeys" "playRatioOptions" "dataSourceKeys" "alternateDoubanBases"
           chk ${P}lib/state/app_state.dart "String dataSource = 'server';" "Future<void> setDataSource(String v)" "Future<void> setSuperScale(String v)" "Future<void> setPlayRatio(String v)"
           chk ${P}lib/core/api.dart "import 'bangumi.dart';" "Future<void> _fillBangumiPosters(" "BangumiSource.hybrid("
-          chk ${P}lib/ui/settings.dart "AcgbibiSource.defaultSampleUrl" "封面来源：豆瓣 + Bangumi 混合"
+          chk ${P}lib/ui/settings.dart "封面来源：豆瓣 + Bangumi 混合" "一键测试 ACG 源"
           chk ${P}lib/ui/player.dart "bool _showSettingsPanel = false;" "_settingsPanel()" "Icons.tune_rounded" "const Color(0xCC101018)" "DropdownButton<String>" "Prefs.playRatioOptions" "_fitOf(playerAspect)" "setSuperResolution" "AnimatedPositioned("
           if grep -qF "color: const Color(0xFF101018)" ${P}lib/ui/player.dart; then
             echo "::error::设置侧边栏不是 80% 不透明"
@@ -370,7 +370,7 @@ jobs:
           # 【第六十八轮】0集回填 + 手动绑定播放页
           chk ${P}lib/core/acgbibi_source.dart "static String boundHex" "Future<String> bindFromUrl(" "手动绑定优先"
           chk ${P}lib/ui/detail.dart "copyWith(episodes: d.episodes)"
-          chk ${P}lib/ui/settings.dart "手动绑定播放页" "_bindAcg" "绑定并生效"
+          chk ${P}lib/ui/settings.dart "_runAcgbibiProbe" "通过 JS 验证"
           chk ${P}lib/core/prefs.dart "Future<String> get acgBindHex"
           chk ${P}lib/state/app_state.dart "AcgbibiSource.boundHex = await prefs.acgBindHex"
           chk ${P}lib/state/app_state.dart "import '../core/acgbibi_source.dart';"
@@ -378,7 +378,7 @@ jobs:
           chk ${P}lib/core/acgbibi_source.dart "Future<String?> discoverHex(" "自动索引" "_playerName"
           # 【第七十轮】直连豆瓣下线 / 全文 hex 索引 / 已验证线路兜底
           chk ${P}lib/core/acgbibi_source.dart "defaultSampleHex" "hex候选" "已验证线路"
-          chk ${P}lib/ui/settings.dart "AcgbibiSource.defaultSampleUrl" "封面来源：豆瓣 + Bangumi 混合"
+          chk ${P}lib/ui/settings.dart "封面来源：豆瓣 + Bangumi 混合" "一键测试 ACG 源"
           # 【第七十一轮】JS 验证 WebView / 全站索引落盘 / 源条不自动滑动
           chk ${P}pubspec.yaml "webview_flutter"
           chk ${P}lib/core/acg_web_session.dart "static bool isVerifyPage" "Future<bool> check("
@@ -394,7 +394,7 @@ jobs:
           chk ${P}lib/core/acgbibi_source.dart "_jsonUnescape" "_variantTag" "static bool titleMatches" "discoverHexes" "boundVodName"
           chk ${P}lib/core/prefs.dart "acgBindName"
           chk ${P}lib/state/app_state.dart "boundVodName"
-          chk ${P}lib/ui/settings.dart "setAcgBindName"
+          chk ${P}lib/state/app_state.dart "AcgbibiSource.boundVodName"
           chk ${P}lib/ui/detail.dart "衍生标识:"
           # 【第七十四轮】搜索页直抽 hex / 12 候选 / C 档正片兜底
           chk ${P}lib/core/acgbibi_source.dart "static int _scoreTitle" "_animeLinkFull" "ranked.take(12)" "启发式兜底"
@@ -418,6 +418,15 @@ jobs:
           chk ${P}lib/core/api.dart "vs.insert(0, v)"
           chk ${P}lib/ui/detail.dart "'蓝光 beta'," "_prefetchAcgEpisodes"
           test -s ${P}assets/intro.mp4 || { echo "::error::缺片头素材 assets/intro.mp4"; MISS=1; }
+          # 【第七十八轮】设置页红字清理 / 第 2 幅图应用图标
+          for W in "单文件 MP4 直链线路" "（不用抓包）" "（其他动漫也能出集数）" "搜索页有混淆 JS 安全验证" "逐项请求首页" "手动绑定播放页" "网页端搜到片" "绑定并生效"; do
+            if grep -q "$W" ${P}lib/ui/settings.dart; then echo "::error::设置页仍含被涂红字：$W"; MISS=1; fi
+          done
+          chk ${P}lib/ui/settings.dart "'一键测试 ACG 源'" "'通过 JS 验证'"
+          test -s ${P}assets/app_icon.png || { echo "::error::缺 assets/app_icon.png"; MISS=1; }
+          test -s ${P}assets/app_icon_source.png || { echo "::error::缺 assets/app_icon_source.png"; MISS=1; }
+          chk ${P}android/app/src/main/res/values/colors.xml "#FF150836"
+          chk ${P}tools/gen_launcher_icons.py "rounded_alpha"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

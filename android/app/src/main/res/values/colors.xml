@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FF181236</color>
+    <!-- 【第七十八轮】与第 2 幅图主体深紫底一致 -->
+    <color name="ic_launcher_background">#FF150836</color>
 </resources>

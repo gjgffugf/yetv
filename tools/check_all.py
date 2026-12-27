@@ -2991,10 +2991,11 @@ def check_ui_and_download_fixes():
     de68 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
     if de68 and "copyWith(episodes: d.episodes)" not in de68:
         add("E", "detail.dart 未把 detail 集数回填变体，选源按钮永远显示 0集")
+    # 【第七十八轮】设置页红字清理后，手动绑定 UI 下线；底层能力保留。
     if se66:
-        for k in ("手动绑定播放页", "_bindAcg", "绑定并生效", "已清除绑定"):
+        for k in ("_card(c, 'ACG 精品源'", "一键测试 ACG 源", "通过 JS 验证"):
             if k not in se66:
-                add("E", f"settings.dart 缺 {k}（手动绑定入口未落地）")
+                add("E", f"settings.dart 缺 {k}（精简后的 ACG 卡片不完整）")
     if pf66:
         for k in ("Future<String> get acgBindHex",
                   "Future<void> setAcgBindHex(String v)"):
@@ -3024,10 +3025,7 @@ def check_ui_and_download_fixes():
                   "hex候选", "已验证线路", "伪静态候选"):
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（第七十轮兜底未落地）")
-    if se66:
-        for k in ("AcgbibiSource.defaultSampleUrl", "已填入你提供的播放页"):
-            if k not in se66:
-                add("E", f"settings.dart 缺 {k}（示例播放页未预填）")
+
     info.append("第七十轮：直连豆瓣下线 / 全文 hex 上下文索引 / 已验证线路兜底 检查完成")
     # ---- 第七十一轮：JS 验证 WebView 会话 / 全站索引落盘 / 源条不自动滑 ----
     pub71 = _read(F("pubspec.yaml", "YETVPlusFlutter/pubspec.yaml"))
@@ -3110,8 +3108,10 @@ def check_ui_and_download_fixes():
         add("E", "prefs.dart 缺 acgBindName（绑定剧名无法落盘）")
     if st71 and "boundVodName" not in st71:
         add("E", "app_state.dart 未恢复绑定剧名")
-    if se66 and "setAcgBindName" not in se66:
-        add("E", "settings.dart 未保存绑定剧名")
+    # 【第七十八轮】设置页手动绑定 UI 下线后，绑定剧名持久化由
+    # app_state 启动恢复 + prefs 落盘共同保证，不再要求 settings 写它。
+    if st71 and "AcgbibiSource.boundVodName" not in st71:
+        add("E", "app_state.dart 启动未恢复绑定剧名")
     if de71 and "衍生标识:" not in de71:
         add("E", "detail.dart 报错信息未包含衍生标识")
     info.append("第七十三轮：unicode 剧名反转义 / 剧场版标识隔离 / 多候选校验 检查完成")
@@ -3219,6 +3219,55 @@ def check_ui_and_download_fixes():
     if not intro_ok:
         add("E", "缺片头素材 assets/intro.mp4（应为用户上传的 HEVC/MP4，约 363863 字节）")
     info.append("第七十七轮：片头拼接 / 蓝光 beta / 精品线路优先 / mp4 不转译 检查完成")
+    # ---- 第七十八轮：设置页红字清理 + 第 2 幅图应用图标 ----
+    import struct
+    se78 = _read(F("lib/ui/settings.dart",
+                   "YETVPlusFlutter/lib/ui/settings.dart"))
+    if se78:
+        # 用户第 1 幅图里被红笔涂掉的字，一个都不能再出现。
+        for k in ("单文件 MP4 直链线路", "（不用抓包）",
+                  "（其他动漫也能出集数）", "搜索页有混淆 JS 安全验证",
+                  "逐项请求首页", "SelectableText(", "手动绑定播放页",
+                  "网页端搜到片", "绑定并生效", "AcgbibiSource.defaultSampleUrl",
+                  "已填入你提供的播放页"):
+            if k in se78:
+                add("E", f"settings.dart 仍含被涂红字：{k}")
+        for k in ("参与搜索", "'一键测试 ACG 源'", "'通过 JS 验证'",
+                  "_runAcgbibiProbe", "_openAcgVerify"):
+            if k not in se78:
+                add("E", f"settings.dart 缺 {k}（精简后功能入口丢失）")
+    # 图标资源：源图、1024 主图、各密度尺寸、自适应前景、背景色。
+    def png_size(path):
+        try:
+            with open(path, 'rb') as f:
+                head = f.read(24)
+            if head[:8] != b'\x89PNG\r\n\x1a\n': return None
+            return struct.unpack('>II', head[16:24])
+        except OSError:
+            return None
+    for rel, want in (("assets/app_icon_source.png", (1440, 1440)),
+                      ("assets/app_icon.png", (1024, 1024)),
+                      ("android/app/src/main/res/drawable/ic_launcher_foreground.png",
+                       (432, 432))):
+        fp = os.path.join(ROOT, rel)
+        if png_size(fp) != want:
+            add("E", f"图标源/前景缺失或尺寸不对：{rel}")
+    for folder, side in (("mipmap-mdpi", 48), ("mipmap-hdpi", 72),
+                         ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144),
+                         ("mipmap-xxxhdpi", 192)):
+        for name in ("ic_launcher.png", "ic_launcher_round.png"):
+            fp = os.path.join(ROOT, "android/app/src/main/res", folder, name)
+            if png_size(fp) != (side, side):
+                add("E", f"图标尺寸不对：{folder}/{name}")
+    cv = _read(F("android/app/src/main/res/values/colors.xml",
+                 "YETVPlusFlutter/android/app/src/main/res/values/colors.xml"))
+    if cv and "#FF150836" not in cv:
+        add("E", "colors.xml 图标背景未改成第 2 幅图的深紫 #FF150836")
+    gen = _read(F("tools/gen_launcher_icons.py",
+                  "YETVPlusFlutter/tools/gen_launcher_icons.py"))
+    if gen and "rounded_alpha" not in gen:
+        add("E", "缺图标生成脚本 gen_launcher_icons.py")
+    info.append("第七十八轮：设置页红字清理 / 第 2 幅图应用图标 检查完成")
 
 
 
