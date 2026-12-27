@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
@@ -244,13 +245,23 @@ class AcgbibiSource {
   }
 
   /// 与 common.js 的 playData 等价：AES-128-CBC / PKCS7 /
-  /// key = Utf8('ABABEF777999CCCD') / iv = Hex(第二参数)。
+  /// key = Utf8('ABABEF777999CCCD') / iv = Hex(第二参数) 的 16 字节。
+  /// encrypt 5.x 的 IV 没有 fromHex，只有 fromLength/fromUtf8/fromBase64
+  /// 与 IV(Uint8List)，故自己把 32 位 hex 解成字节。
+  static Uint8List _hexBytes(String hex) {
+    final out = Uint8List(hex.length ~/ 2);
+    for (int i = 0; i < out.length; i++) {
+      out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+    }
+    return out;
+  }
+
   static String _decrypt(String cipherB64, String ivHex) {
     if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(ivHex)) {
       throw StateError('播放器页 iv 格式错误');
     }
     final k = enc.Key.fromUtf8(_aesKey);
-    final iv = enc.IV.fromHex(ivHex);
+    final iv = enc.IV(_hexBytes(ivHex));
     final e = enc.Encrypter(enc.AES(k, mode: enc.AESMode.cbc, padding: 'PKCS7'));
     return e.decrypt64(cipherB64, iv: iv);
   }

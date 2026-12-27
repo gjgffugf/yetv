@@ -2875,7 +2875,8 @@ def check_ui_and_download_fixes():
                    "YETVPlusFlutter/lib/ui/settings.dart"))
     if ac66:
         for k in ("class AcgbibiSource", "static const String key = 'acgbibi'",
-                  "ABABEF777999CCCD", "AESMode.cbc", "IV.fromHex",
+                  "ABABEF777999CCCD", "AESMode.cbc", "Uint8List _hexBytes",
+                  "final iv = enc.IV(_hexBytes(ivHex))",
                   "art.v2player.top:8989", "player_aaaa", "playData",
                   "static bool isMarker", "static String marker(",
                   "Future<List<VideoItem>> search(",
@@ -2887,6 +2888,8 @@ def check_ui_and_download_fixes():
             add("E", "AES 误用默认 SIC/CTR 模式（common.js 是 CBC）")
     else:
         add("E", "缺 lib/core/acgbibi_source.dart（网页型源未接入）")
+    if ac66 and "enc.IV.fromHex" in ac66:
+        add("E", "acgbibi_source.dart 回归 IV.fromHex（encrypt 5.x 无此方法，CI undefined_method）")
     if ap66:
         for k in ("import 'acgbibi_source.dart';",
                   "AcgbibiSource.search(q)", "await prefs.acgbibiEnabled",
@@ -2928,7 +2931,7 @@ def check_ui_and_download_fixes():
         # 兑换结果绝不能写进持久化，否则重启后拿过期签名请求
         if "'url': originUrl.isNotEmpty ? originUrl : url" not in ds66:
             add("E", "下载任务持久化未写回 marker（签名过期风险）")
-    info.append("第六十六轮：ACG 精品源网页型接入 / AES-CBC 兑换 / marker 持久化 检查完成")
+    info.append("第六十六轮：ACG 精品源网页型接入 / AES-CBC 兑换 / IV 字节构造 / marker 持久化 检查完成")
 
 
 

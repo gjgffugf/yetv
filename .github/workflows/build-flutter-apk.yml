@@ -339,13 +339,17 @@ jobs:
             MISS=1
           fi
           # 【第六十六轮】ACG 精品源（网页型）接入
-          chk ${P}lib/core/acgbibi_source.dart "class AcgbibiSource" "ABABEF777999CCCD" "AESMode.cbc" "art.v2player.top:8989" "isMarker" "player_aaaa" "playData"
+          chk ${P}lib/core/acgbibi_source.dart "class AcgbibiSource" "ABABEF777999CCCD" "AESMode.cbc" "Uint8List _hexBytes" "enc.IV(_hexBytes(ivHex))" "art.v2player.top:8989" "isMarker" "player_aaaa" "playData"
           chk ${P}lib/core/api.dart "AcgbibiSource.search(q)" "await prefs.acgbibiEnabled" "AcgbibiSource.episodes(v)"
           chk ${P}lib/core/models.dart "'acgbibi': 'ACG 精品'"
           chk ${P}lib/core/prefs.dart "setAcgbibiEnabled"
           chk ${P}lib/ui/settings.dart "_card(c, 'ACG 精品源'"
           chk ${P}lib/ui/player.dart "AcgbibiSource.isMarker(playUrl)" "AcgbibiSource.resolve(playUrl)"
           chk ${P}lib/core/download_service.dart "originUrl.isNotEmpty ? originUrl : url" "AcgbibiSource.resolve(t.url)"
+          if grep -qF "enc.IV.fromHex" ${P}lib/core/acgbibi_source.dart; then
+            echo "::error::acgbibi_source.dart 回归 IV.fromHex（encrypt 5.x 无此方法，CI undefined_method）"
+            MISS=1
+          fi
           if grep -qF "AESMode.sic" ${P}lib/core/acgbibi_source.dart; then
             echo "::error::AES 误用默认 SIC/CTR 模式（common.js 是 CBC）"
             MISS=1
