@@ -2991,8 +2991,11 @@ def check_ui_and_download_fixes():
         pass
     st68 = _read(F("lib/state/app_state.dart",
                    "YETVPlusFlutter/lib/state/app_state.dart"))
-    if st68 and "AcgbibiSource.boundHex = await prefs.acgBindHex" not in st68:
-        add("E", "app_state.dart 启动未恢复绑定 hex")
+    if st68:
+        if "AcgbibiSource.boundHex = await prefs.acgBindHex" not in st68:
+            add("E", "app_state.dart 启动未恢复绑定 hex")
+        if "import '../core/acgbibi_source.dart';" not in st68:
+            add("E", "app_state.dart 用了 AcgbibiSource 但漏带 import（CI undefined_name）")
     info.append("第六十八轮：0集回填 / 手动绑定播放页 检查完成")
 
 
