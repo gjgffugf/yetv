@@ -3310,6 +3310,32 @@ def check_ui_and_download_fixes():
         if old in de80:
             add("E", "detail.dart 仍提前关 _loading，首次进入看不到加载动画")
     info.append("第八十轮：首次进入详情页集数加载动画 / ACG 解析中态 检查完成")
+    # ---- 第八十一轮：ACG 置顶后简介/评分不再丢 ----
+    md81 = _read(F("lib/core/models.dart",
+                   "YETVPlusFlutter/lib/core/models.dart"))
+    ap81 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    de81 = _read(F("lib/ui/detail.dart",
+                   "YETVPlusFlutter/lib/ui/detail.dart"))
+    if md81:
+        for k in ("String? desc,", "String? rate,", "String? year,",
+                  "desc: desc ?? this.desc,", "String get desc {", "String get year {"):
+            if k not in md81:
+                add("E", f"models.dart 缺 {k}（元数据合并未落地）")
+    if ap81:
+        for k in ("desc: v.desc.isEmpty ? g.desc : null",
+                  "rate: v.rate.isEmpty ? g.rate : null",
+                  "year: v.year.isEmpty ? g.year : null"):
+            if k not in ap81:
+                add("E", f"api.dart 缺 {k}（置顶 best 未补元数据）")
+    if de81:
+        for k in ("VideoItem get _metaItem", "String get _descText",
+                  "String get _rateText", "if (_rateText.isNotEmpty)",
+                  "_descText,"):
+            if k not in de81:
+                add("E", f"detail.dart 缺 {k}（简介兜底未落地）")
+        if "_info.item.desc.isNotEmpty\n                                          ? _info.item.desc" in de81:
+            add("E", "detail.dart 仍直接读 best.desc，会显示「暂无简介」")
+    info.append("第八十一轮：ACG 置顶后简介/评分/年份组内兜底 检查完成")
 
 
 

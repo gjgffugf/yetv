@@ -77,6 +77,31 @@ class _DetailPageState extends State<DetailPage> {
     return _lockedPoster.isNotEmpty ? _lockedPoster : computed;
   }
 
+  /// 【第八十一轮】详情页会在切源 / 拉详情时用当前变体重建 _info.item，
+  /// 而置顶的 ACG 精品变体本身不带简介。这里固定从整组变体里挑元数据
+  /// 最全的一份，保证简介/评分/年份不会因切源或详情回填而消失。
+  VideoItem get _metaItem {
+    VideoItem bestMeta = const VideoItem();
+    for (final VideoItem v in _variants) {
+      if (v.desc.isEmpty) continue;
+      if (bestMeta.desc.isEmpty || (v.rate.isNotEmpty && bestMeta.rate.isEmpty)) {
+        bestMeta = v;
+      }
+    }
+    if (bestMeta.desc.isNotEmpty) return bestMeta;
+    return _info.item.desc.isNotEmpty ? _info.item : const VideoItem();
+  }
+
+  String get _descText {
+    final String a = _info.item.desc;
+    return a.isNotEmpty ? a : (_metaItem.desc.isEmpty ? '暂无简介' : _metaItem.desc);
+  }
+
+  String get _rateText {
+    final String a = _info.item.rate;
+    return a.isNotEmpty ? a : _metaItem.rate;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -397,15 +422,13 @@ class _DetailPageState extends State<DetailPage> {
                                             fontSize: 16,
                                             fontWeight: FontWeight.bold)),
                                     const SizedBox(height: 8),
-                                    if (_info.item.rate.isNotEmpty)
-                                      Text('评分 ${_info.item.rate}',
+                                    if (_rateText.isNotEmpty)
+                                      Text('评分 $_rateText',
                                           style: TextStyle(
                                               color: c.hint, fontSize: 12)),
                                     const SizedBox(height: 6),
                                     Text(
-                                      _info.item.desc.isNotEmpty
-                                          ? _info.item.desc
-                                          : '暂无简介',
+                                      _descText,
                                       maxLines: 6,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(

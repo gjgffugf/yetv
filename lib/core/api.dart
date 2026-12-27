@@ -933,8 +933,20 @@ class Api {
           (v) => v.key == AcgbibiSource.key || v.source == AcgbibiSource.key);
       if (i <= 0) return g;
       final vs = List<VideoItem>.from(g.variants);
-      final v = vs.removeAt(i);
-      vs.insert(0, v);
+      VideoItem v = vs.removeAt(i);
+      // 【第八十一轮】ACG 变体没有简介/评分/年份，置顶成 best 后详情页
+      // 会显示「暂无简介」。把组内任一采集源带的那份元数据补给它，
+      // 只补元数据，不动 key/source/id/episodes，播放与集数照旧走精品线路。
+      if (v.desc.isEmpty || v.rate.isEmpty || v.year.isEmpty) {
+        v = v.copyWith(
+          desc: v.desc.isEmpty ? g.desc : null,
+          rate: v.rate.isEmpty ? g.rate : null,
+          year: v.year.isEmpty ? g.year : null,
+        );
+        vs.insert(0, v);
+      } else {
+        vs.insert(0, v);
+      }
       return SearchGroup(
         title: g.title,
         poster: g.poster.isEmpty ? v.poster : g.poster,

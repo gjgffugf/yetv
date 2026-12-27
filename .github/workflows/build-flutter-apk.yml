@@ -434,6 +434,10 @@ jobs:
           chk ${P}lib/main.dart "unawaited(dl.publishExisting())"
           # 【第八十轮】首次进入详情页集数加载动画 / ACG 解析中态
           chk ${P}lib/ui/detail.dart "bool _acgLoading = false;" "await _fetchDetail().timeout(" "'解析中…'" "CircleLoading("
+          # 【第八十一轮】ACG 置顶后简介/评分不再丢
+          chk ${P}lib/core/models.dart "String? desc," "String get desc {"
+          chk ${P}lib/core/api.dart "desc: v.desc.isEmpty ? g.desc : null"
+          chk ${P}lib/ui/detail.dart "VideoItem get _metaItem" "_descText," "_rateText"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

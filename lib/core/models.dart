@@ -82,6 +82,9 @@ class VideoItem {
     String? poster,
     String? title,
     List<String>? episodes,
+    String? desc,
+    String? rate,
+    String? year,
   }) =>
       VideoItem(
         key: key,
@@ -89,9 +92,9 @@ class VideoItem {
         id: id,
         title: title ?? this.title,
         poster: poster ?? this.poster,
-        year: year,
-        rate: rate,
-        desc: desc,
+        year: year ?? this.year,
+        rate: rate ?? this.rate,
+        desc: desc ?? this.desc,
         episodes: episodes ?? this.episodes,
         doubanId: doubanId,
       );
@@ -157,6 +160,23 @@ class SearchGroup {
   String get rate {
     for (final VideoItem v in variants) {
       if (v.rate.isNotEmpty) return v.rate;
+    }
+    return '';
+  }
+
+  /// 【第八十一轮】网页型源（ACG 精品）被置顶为 best，但它不带简介，
+  /// 直接读 best.desc 就变成「暂无简介」。组内任一采集源有简介就取它。
+  String get desc {
+    for (final VideoItem v in variants) {
+      if (v.desc.isNotEmpty) return v.desc;
+    }
+    return '';
+  }
+
+  /// 同理，年份也常常只在采集源上带。
+  String get year {
+    for (final VideoItem v in variants) {
+      if (v.year.isNotEmpty) return v.year;
     }
     return '';
   }
