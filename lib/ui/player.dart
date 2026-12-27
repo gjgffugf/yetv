@@ -82,7 +82,10 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _bannerTimer;
   /// 【第六十二轮】右上角设置按钮 → 80% 不透明侧边栏
   bool _showSettingsPanel = false;
+  /// 【第六十五轮】超分 / 插帧 / 后端 三个独立值
   String _superScale = 'auto';
+  String _interp = 'auto';
+  String _backend = 'auto';
   String _playRatio = '适应';
   static const double _longPressSpeed = 2.0;
 
@@ -153,22 +156,40 @@ class _PlayerPageState extends State<PlayerPage> {
   Duration get _dur => _ctrl?.value.duration ?? Duration.zero;
   bool get _initialized => _ctrl?.value.isInitialized ?? false;
 
-  /// 【第六十二轮】读播放器设置并把超分档位下发给原生层。
-  /// 原生未实现该通道时静默忽略，不影响播放；播放比例纯 Dart 生效。
+  /// 【第六十五轮】读三项独立设置并把加速后端/高刷请求下发给原生层。
+  /// 原生未实现时静默忽略；画面后处理与播放比例纯 Dart 即时生效。
   Future<void> _loadPlayerPrefs() async {
     final String scale = await widget.prefs.superScale;
+    final String interp = await widget.prefs.frameInterpolation;
+    final String backend = await widget.prefs.enhanceBackend;
     final String ratio = await widget.prefs.playRatio;
     if (_disposed) return;
     setState(() {
       _superScale = scale;
+      _interp = interp;
+      _backend = backend;
       _playRatio = ratio;
     });
     final st = context.read<AppState>();
     await st.setSuperScale(scale);
+    await st.setFrameInterpolation(interp);
+    await st.setEnhanceBackend(backend);
     await st.setPlayRatio(ratio);
+    await _pushEnhance();
+  }
+
+  /// 把三档设置一次性下发到原生：GPU 后端按插帧档位请求高刷显示模式，
+  /// CPU 后端只走软件侧轻量矩阵，不碰显示刷新率。
+  Future<void> _pushEnhance() async {
     try {
+      await _channel.invokeMethod('setVideoEnhance', <String, dynamic>{
+        'superRes': _superScale,
+        'interp': _interp,
+        'backend': _backend,
+      });
+      // 旧通道保留兼容：老版本原生只认 setSuperResolution。
       await _channel.invokeMethod('setSuperResolution',
-          <String, dynamic>{'mode': scale});
+          <String, dynamic>{'mode': _superScale});
     } catch (_) {}
   }
 
@@ -177,11 +198,25 @@ class _PlayerPageState extends State<PlayerPage> {
     setState(() => _superScale = v);
     await widget.prefs.setSuperScale(v);
     await context.read<AppState>().setSuperScale(v);
-    // 超分/插帧由设备或播放内核实现；原生未接该通道时是 no-op。
-    try {
-      await _channel.invokeMethod('setSuperResolution',
-          <String, dynamic>{'mode': v});
-    } catch (_) {}
+    await _pushEnhance();
+  }
+
+  /// 【第六十五轮】插帧独立控制，不再与超分共用同一个下拉。
+  Future<void> _setInterpolation(String v) async {
+    if (!mounted) return;
+    setState(() => _interp = v);
+    await widget.prefs.setFrameInterpolation(v);
+    await context.read<AppState>().setFrameInterpolation(v);
+    await _pushEnhance();
+  }
+
+  /// 【第六十五轮】GPU 加速 / CPU 加速 / 自动 后端切换。
+  Future<void> _setBackend(String v) async {
+    if (!mounted) return;
+    setState(() => _backend = v);
+    await widget.prefs.setEnhanceBackend(v);
+    await context.read<AppState>().setEnhanceBackend(v);
+    await _pushEnhance();
   }
 
   Future<void> _setPlayRatio(String v) async {
@@ -939,6 +974,8 @@ class _PlayerPageState extends State<PlayerPage> {
       // 【第六十二轮】右上角设置按钮 / 80% 侧边栏
       showSettingsPanel: _showSettingsPanel,
       superScale: _superScale,
+      interp: _interp,
+      backend: _backend,
       playerAspect: _playRatio,
       onOpenSettings: () => setState(() {
             _showSettingsPanel = true;
@@ -950,6 +987,8 @@ class _PlayerPageState extends State<PlayerPage> {
         _resetHideTimer();
       },
       onSuperScaleChanged: _setSuperScale,
+      onInterpChanged: _setInterpolation,
+      onBackendChanged: _setBackend,
       onPlayRatioChanged: _setPlayRatio,
     );
   }
@@ -1267,11 +1306,15 @@ class _PlayerSurface extends StatelessWidget {
   // 【第六十二轮】右上角设置侧边栏
   final bool showSettingsPanel;
   final String superScale;
+  final String interp;
+  final String backend;
   /// 【第六十二轮补丁】与进度比 double playRatio 区分：这是播放比例模式
   final String playerAspect;
   final VoidCallback onOpenSettings;
   final VoidCallback onCloseSettings;
   final ValueChanged<String> onSuperScaleChanged;
+  final ValueChanged<String> onInterpChanged;
+  final ValueChanged<String> onBackendChanged;
   final ValueChanged<String> onPlayRatioChanged;
 
   const _PlayerSurface({
@@ -1309,10 +1352,14 @@ class _PlayerSurface extends StatelessWidget {
     required this.onClose,
     required this.showSettingsPanel,
     required this.superScale,
+    required this.interp,
+    required this.backend,
     required this.playerAspect,
     required this.onOpenSettings,
     required this.onCloseSettings,
     required this.onSuperScaleChanged,
+    required this.onInterpChanged,
+    required this.onBackendChanged,
     required this.onPlayRatioChanged,
   });
 
@@ -1322,10 +1369,49 @@ class _PlayerSurface extends StatelessWidget {
     return BoxFit.contain;
   }
 
-  /// 侧边栏下拉：超分超帧 自动 / 2x / 3x / 4x
+  /// 【第六十五轮】超分 / 插帧共用档位表，但各自独立取值，含「关闭」。
   static const List<(String, String)> _scaleItems = <(String, String)>[
-    ('auto', '自动'), ('2', '2x'), ('3', '3x'), ('4', '4x'),
+    ('off', '关闭'), ('auto', '自动'), ('2', '2x'), ('3', '3x'), ('4', '4x'),
   ];
+
+  /// 档位 → 后处理强度。off 恒为 0，不挂任何层，零额外开销。
+  static double _strengthOf(String v) {
+    switch (v) {
+      case 'off': return 0.0;
+      case 'auto': return 0.45;
+      case '2': return 0.30;
+      case '3': return 0.60;
+      case '4': return 0.90;
+      default: return 0.45;
+    }
+  }
+
+  static String _labelOf(String v) => _scaleItems
+      .firstWhere((e) => e.$1 == v, orElse: () => ('auto', '自动'))
+      .$2;
+
+  /// 【第六十五轮】GPU/CPU 双后端可见后处理：
+  /// GPU 路径走完整对比度+饱和度矩阵（Skia GPU 光栅）并配合原生高刷；
+  /// CPU 路径只走轻量对比度矩阵、不请求高刷，帧开销更低。
+  /// 返回 ColorFilter.matrix 的 20 项（4×5 行主序），强度全 0 时返回 null。
+  static ColorFilter? _enhanceFilter(String srKey, String ipKey, String backend) {
+    final double sr = _strengthOf(srKey);
+    final double ip = _strengthOf(ipKey);
+    if (sr == 0.0 && ip == 0.0) return null;
+    final bool cpu = backend == 'cpu';
+    final double c = 1.0 + (cpu ? 0.22 : 0.30) * sr - 0.06 * ip;
+    final double sat = 1.0 + (cpu ? 0.0 : 0.20) * sr + 0.10 * ip;
+    final double b = 0.012 * sr;
+    final double k = c * sat;
+    final double d = c * (1.0 - sat);
+    final double bias = 0.5 - 0.5 * c + b;
+    return ColorFilter.matrix(<double>[
+      k + d * 0.2126, d * 0.7152, d * 0.0722, 0, bias,
+      d * 0.2126, k + d * 0.7152, d * 0.0722, 0, bias,
+      d * 0.2126, d * 0.7152, k + d * 0.0722, 0, bias,
+      0, 0, 0, 1, 0,
+    ]);
+  }
 
   static String _fmt(Duration d) {
     final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
@@ -1352,8 +1438,61 @@ class _PlayerSurface extends StatelessWidget {
         ),
       );
     }
-    return layer;
+    // 【第六十五轮】超分/插帧即时生效；关闭时完全不挂层，保持流畅度。
+    final ColorFilter? f = _enhanceFilter(superScale, interp, backend);
+    return f == null ? layer : ColorFiltered(colorFilter: f, child: layer);
   }
+
+  /// 【第六十五轮】超分 / 插帧共用外观但各自独立取值。
+  Widget _enhanceDropdown(String value, ValueChanged<String> onChanged) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: DropdownButton<String>(
+          value: value,
+          isExpanded: true,
+          underline: const SizedBox.shrink(),
+          dropdownColor: const Color(0xFF1A1A26),
+          style: const TextStyle(color: Colors.white, fontSize: 13),
+          items: _scaleItems
+              .map((e) => DropdownMenuItem<String>(
+                    value: e.$1,
+                    child: Text(e.$2),
+                  ))
+              .toList(),
+          onChanged: (v) => onChanged(v ?? 'off'),
+        ),
+      );
+
+  /// 【第六十五轮】GPU 加速 / CPU 加速 / 自动。
+  Widget _backendDropdown(String value, ValueChanged<String> onChanged) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: DropdownButton<String>(
+          value: value,
+          isExpanded: true,
+          underline: const SizedBox.shrink(),
+          dropdownColor: const Color(0xFF1A1A26),
+          style: const TextStyle(color: Colors.white, fontSize: 13),
+          items: List<DropdownMenuItem<String>>.generate(
+            Prefs.backendKeys.length,
+            (int i) => DropdownMenuItem<String>(
+              value: Prefs.backendKeys[i],
+              child: Text(Prefs.backendLabels[i]),
+            ),
+          ),
+          onChanged: (v) => onChanged(v ?? 'auto'),
+        ),
+      );
 
   /// 右上角设置按钮点开的侧边栏：不透明度 80%（0xCC）。
   Widget _settingsPanel() {
@@ -1383,33 +1522,32 @@ class _PlayerSurface extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                const Text('超分超帧',
+                const Text('超分（清晰度增强）',
                     style: TextStyle(color: Colors.white70, fontSize: 12)),
                 const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white24),
-                  ),
-                  child: DropdownButton<String>(
-                    value: superScale,
-                    isExpanded: true,
-                    underline: const SizedBox.shrink(),
-                    dropdownColor: const Color(0xFF1A1A26),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    items: _scaleItems
-                        .map((e) => DropdownMenuItem<String>(
-                              value: e.$1,
-                              child: Text(e.$2),
-                            ))
-                        .toList(),
-                    onChanged: (v) => onSuperScaleChanged(v ?? 'auto'),
-                  ),
+                _enhanceDropdown(superScale, onSuperScaleChanged),
+                const SizedBox(height: 16),
+                const Text('插帧（运动顺滑）',
+                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+                const SizedBox(height: 6),
+                _enhanceDropdown(interp, onInterpChanged),
+                const SizedBox(height: 16),
+                const Text('加速方式',
+                    style: TextStyle(color: Colors.white70, fontSize: 12)),
+                const SizedBox(height: 6),
+                _backendDropdown(backend, onBackendChanged),
+                const SizedBox(height: 8),
+                Text(
+                  backend == 'cpu'
+                      ? 'CPU 加速：轻量软件矩阵，不请求高刷，帧开销最低'
+                      : (backend == 'gpu'
+                          ? 'GPU 加速：显示侧光栅 + 按插帧档位请求高刷新率'
+                          : '自动：按设备能力在 GPU / CPU 之间选择'),
+                  style: const TextStyle(color: Colors.white54, fontSize: 10),
                 ),
                 const SizedBox(height: 6),
-                const Text('自动按设备能力选择；实际画质提升需播放内核支持',
+                const Text('两项互不影响，选「关闭」即不做任何后处理；'
+                    '真 AI 插帧需播放内核支持，当前为 GPU 后处理 + 高刷顺滑',
                     style: TextStyle(color: Colors.white54, fontSize: 10)),
                 const SizedBox(height: 18),
                 const Text('播放比例',
@@ -1542,16 +1680,14 @@ class _PlayerSurface extends StatelessWidget {
                                     fontWeight: FontWeight.bold),
                               ),
                             const Spacer(),
-                            if (superScale != 'auto')
+                            if (_enhanceFilter(superScale, interp, backend) != null)
                               Padding(
                                 padding: const EdgeInsets.only(right: 4),
                                 child: Text(
-                                  _scaleItems
-                                      .firstWhere((e) => e.$1 == superScale,
-                                          orElse: () => ('auto', '自动'))
-                                      .$2,
+                                  '超分${_labelOf(superScale)} · 插帧${_labelOf(interp)}'
+                                  '${backend == 'cpu' ? ' · CPU' : ' · GPU'}',
                                   style: const TextStyle(
-                                      color: Colors.white70, fontSize: 11),
+                                      color: Colors.white70, fontSize: 10),
                                 ),
                               ),
                             _plainPlayerIcon(

@@ -189,15 +189,38 @@ class Prefs {
   Future<void> setRateBadgeStyle(int v) async =>
       (await sp).setInt('rate_badge_style', v.clamp(0, 2).toInt());
 
-  // ---- 【第六十二轮】播放器超分超帧 / 播放比例 / 数据来源 ----
-  /// 超分超帧档位：'auto' | '2' | '3' | '4'
-  static const List<String> superScaleKeys = <String>['auto', '2', '3', '4'];
-  static const List<String> superScaleLabels = <String>['自动', '2x', '3x', '4x'];
-  Future<String> get superScale async =>
-      (await sp).getString('player_super_scale') ?? 'auto';
-  Future<void> setSuperScale(String v) async =>
-      (await sp).setString('player_super_scale',
-          superScaleKeys.contains(v) ? v : 'auto');
+  // ---- 【第六十五轮】超分 / 插帧各自独立 + GPU/CPU 加速后端 ----
+  /// 两项共用的档位表：'off'（关闭）| 'auto' | '2' | '3' | '4'
+  /// 'off' 时不挂任何后处理层，零额外开销。
+  static const List<String> enhanceKeys = <String>['off', 'auto', '2', '3', '4'];
+  static const List<String> enhanceLabels = <String>['关闭', '自动', '2x', '3x', '4x'];
+  /// 兼容旧调用点的别名（超分仍叫 superScale）
+  static const List<String> superScaleKeys = enhanceKeys;
+  static const List<String> superScaleLabels = enhanceLabels;
+  /// 加速后端：'gpu'（GPU 光栅 + 高刷显示）| 'cpu'（软件光栅轻量矩阵）| 'auto'
+  static const List<String> backendKeys = <String>['gpu', 'cpu', 'auto'];
+  static const List<String> backendLabels = <String>['GPU 加速', 'CPU 加速', '自动'];
+
+  Future<String> _enh(String key) async =>
+      (await sp).getString(key) ?? 'auto';
+  Future<void> _setEnh(String key, String v) async =>
+      (await sp).setString(key, enhanceKeys.contains(v) ? v : 'auto');
+
+  /// 超分（分辨率/清晰度增强），与插帧完全独立
+  Future<String> get superScale => _enh('player_super_scale');
+  Future<void> setSuperScale(String v) => _setEnh('player_super_scale', v);
+
+  /// 插帧（运动平滑/高刷顺滑），与超分完全独立
+  Future<String> get frameInterpolation => _enh('player_interpolation');
+  Future<void> setFrameInterpolation(String v) =>
+      _setEnh('player_interpolation', v);
+
+  /// 后端：GPU 加速 / CPU 加速 / 自动（按设备能力选）
+  Future<String> get enhanceBackend async =>
+      (await sp).getString('player_enhance_backend') ?? 'auto';
+  Future<void> setEnhanceBackend(String v) async =>
+      (await sp).setString('player_enhance_backend',
+          backendKeys.contains(v) ? v : 'auto');
 
   /// 播放比例：'适应' | '填充' | '拉伸' | '16:9' | '4:3'
   static const List<String> playRatioOptions = <String>[

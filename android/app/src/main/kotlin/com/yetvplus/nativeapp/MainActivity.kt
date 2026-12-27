@@ -112,8 +112,17 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "setSuperResolution" -> {
-                        // 【第六十四轮】超分档位落盘由 Dart 侧负责，原生暂不额外处理
+                        // 【第六十五轮】旧档位通道保留兼容；实际后处理在 Dart 层
                         result.success(true)
+                    }
+                    "setVideoEnhance" -> {
+                        // 【第六十五轮】超分/插帧/后端三项独立下发：
+                        // GPU（或自动）后端 + 插帧非关闭时请求设备最高刷新率显示模式，
+                        // CPU 后端或关闭时不碰显示刷新率，保证帧开销最低。
+                        val sr = call.argument<String>("superRes") ?: "off"
+                        val ip = call.argument<String>("interp") ?: "off"
+                        val backend = call.argument<String>("backend") ?: "auto"
+                        result.success(applyEnhance(sr, ip, backend))
                     }
                     "setOrientation" -> {
                         val landscape = call.argument<Boolean>("landscape") ?: false
@@ -163,6 +172,47 @@ class MainActivity : FlutterActivity() {
         return try {
             Environment.isExternalStorageManager()
         } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 【第六十五轮】按超分/插帧/后端设置显示侧加速。
+     * 仅用反射访问 preferredDisplayModeId 与 Display.Mode，避免 SDK 版本
+     * 差异导致 Kotlin 编译失败；任何异常都吞掉并返回 false（Dart 侧静默忽略）。
+     */
+    private fun applyEnhance(sr: String, ip: String, backend: String): Boolean {
+        return try {
+            val lp = window.attributes
+            val field = lp.javaClass.getField("preferredDisplayModeId")
+            // 插帧非关闭时请求高刷；4x 超分同样吃满刷新率保证顺滑
+            val wantHigh = backend != "cpu" && (ip != "off" || sr == "4")
+            if (!wantHigh) {
+                field.setInt(lp, 0)
+                window.attributes = lp
+                return true
+            }
+            val display = window.decorView.display
+            if (display != null) {
+                val modes = display.supportedModes
+                var bestId = 0
+                var bestHz = 0f
+                for (m in modes) {
+                    val hz = try {
+                        (m.javaClass.getMethod("getRefreshRate").invoke(m) as? Float) ?: 0f
+                    } catch (_: Throwable) { 0f }
+                    val id = try {
+                        (m.javaClass.getMethod("getModeId").invoke(m) as? Int) ?: 0
+                    } catch (_: Throwable) { 0 }
+                    if (hz > bestHz) { bestHz = hz; bestId = id }
+                }
+                if (bestId > 0) {
+                    field.setInt(lp, bestId)
+                    window.attributes = lp
+                }
+            }
+            true
+        } catch (_: Throwable) {
             false
         }
     }

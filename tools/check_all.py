@@ -1867,7 +1867,7 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r64'" not in up38b:
+    if up38b and "kBuildRound = 'r65'" not in up38b:
         add("E", "构建轮次标记不是 r55（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
@@ -1934,8 +1934,8 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r64'" not in up40:
-        add("E", "构建轮次不是 r64")
+    if up40 and "kBuildRound = 'r65'" not in up40:
+        add("E", "构建轮次不是 r65")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w40 = _read(wf40)
@@ -1985,8 +1985,8 @@ def check_ui_and_download_fixes():
         if "M3u8AdFilter.fetchCleanForDownload(" in code41:
             add("E", "下载侧仍抓「剥离后」清单（会少下正片分片）")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r64'" not in up41:
-        add("E", "构建轮次不是 r64")
+    if up41 and "kBuildRound = 'r65'" not in up41:
+        add("E", "构建轮次不是 r65")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w41 = _read(wf41)
@@ -2030,8 +2030,8 @@ def check_ui_and_download_fixes():
         if "'$i.seg'" in code42 or '"$i.seg"' in code42:
             add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
     up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up42 and "kBuildRound = 'r64'" not in up42:
-        add("E", "构建轮次不是 r64")
+    if up42 and "kBuildRound = 'r65'" not in up42:
+        add("E", "构建轮次不是 r65")
     for wf42 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w42 = _read(wf42)
@@ -2093,8 +2093,8 @@ def check_ui_and_download_fixes():
     if ds43 and "_maybeStopForeground()" not in ds43:
         add("E", "download_service.dart 缺 _maybeStopForeground（唤醒锁不释放会耗电）")
     up43 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up43 and "kBuildRound = 'r64'" not in up43:
-        add("E", "构建轮次不是 r64")
+    if up43 and "kBuildRound = 'r65'" not in up43:
+        add("E", "构建轮次不是 r65")
     for wf43 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w43 = _read(wf43)
@@ -2125,8 +2125,8 @@ def check_ui_and_download_fixes():
         if "setState(() => _current = r);" in code44:
             add("E", "onSelect 仍同步换页（硬切会先于过渡动画发生）")
     up44 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up44 and "kBuildRound = 'r64'" not in up44:
-        add("E", "构建轮次不是 r64")
+    if up44 and "kBuildRound = 'r65'" not in up44:
+        add("E", "构建轮次不是 r65")
     for wf44 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w44 = _read(wf44)
@@ -2168,8 +2168,8 @@ def check_ui_and_download_fixes():
             if k not in mi45:
                 add("E", f"mirrors.init.gradle 缺 {k}")
     up45 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up45 and "kBuildRound = 'r64'" not in up45:
-        add("E", "构建轮次不是 r64")
+    if up45 and "kBuildRound = 'r65'" not in up45:
+        add("E", "构建轮次不是 r65")
     for wf45 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w45 = _read(wf45)
@@ -2209,8 +2209,8 @@ def check_ui_and_download_fixes():
             if k not in dt46:
                 add("E", f"detail.dart 缺 {k}（详情页进度不会随写盘即时刷新）")
     up46 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up46 and "kBuildRound = 'r64'" not in up46:
-        add("E", "构建轮次不是 r64")
+    if up46 and "kBuildRound = 'r65'" not in up46:
+        add("E", "构建轮次不是 r65")
     for wf46 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w46 = _read(wf46)
@@ -2246,8 +2246,8 @@ def check_ui_and_download_fixes():
             if k not in ds47:
                 add("E", f"download_service.dart 缺 {k}（冻结清单/原子分片未落地）")
     up47 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up47 and "kBuildRound = 'r64'" not in up47:
-        add("E", "构建轮次不是 r64")
+    if up47 and "kBuildRound = 'r65'" not in up47:
+        add("E", "构建轮次不是 r65")
     for wf47 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w47 = _read(wf47)
@@ -2294,8 +2294,8 @@ def check_ui_and_download_fixes():
             if k not in fb48:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（本地 HLS 清单主路径未落地）")
     up48 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up48 and "kBuildRound = 'r64'" not in up48:
-        add("E", "构建轮次不是 r64")
+    if up48 and "kBuildRound = 'r65'" not in up48:
+        add("E", "构建轮次不是 r65")
     for wf48 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
         w48 = _read(wf48)
@@ -2333,8 +2333,8 @@ def check_ui_and_download_fixes():
             if k not in ds49:
                 add("E", f"download_service.dart 缺 {k}（r49 下载后剥离未落地）")
     up49 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up49 and "kBuildRound = 'r64'" not in up49:
-        add("E", "构建轮次不是 r64")
+    if up49 and "kBuildRound = 'r65'" not in up49:
+        add("E", "构建轮次不是 r65")
     for wf49 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2374,8 +2374,8 @@ def check_ui_and_download_fixes():
             if k not in fb50:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（r50 时长证伪/三层转译未落地）")
     up50 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up50 and "kBuildRound = 'r64'" not in up50:
-        add("E", "构建轮次不是 r64")
+    if up50 and "kBuildRound = 'r65'" not in up50:
+        add("E", "构建轮次不是 r65")
     for wf50 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2724,8 +2724,8 @@ def check_ui_and_download_fixes():
         # 不得重新引入裸 Opacity 图层（玻璃折射退化）
         if _re.search(r"(?<![.\w])Opacity\(", code62):
             add("E", "播放页引入裸 Opacity 图层")
-    if up62 and "kBuildRound = 'r64'" not in up62:
-        add("E", "构建轮次不是 r64")
+    if up62 and "kBuildRound = 'r65'" not in up62:
+        add("E", "构建轮次不是 r65")
     info.append("第六十二轮：右上角 80% 侧边栏 / 超分超帧下拉 / 播放比例 / 服务端-直连数据来源 检查完成")
     # ---- 第六十四轮：移除腾讯内核，仅保留 playRatio 命名冲突修复 ----
     pl64 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
@@ -2786,6 +2786,83 @@ def check_ui_and_download_fixes():
     if kt64 and '"setSuperResolution" ->' not in kt64:
         add("E", "MainActivity.kt 缺 setSuperResolution（超分档位下发通道丢失）")
     info.append("第六十四轮：腾讯内核移除干净 / playRatio 命名冲突修复保留 / r62 功能零回归 检查完成")
+    # ---- 第六十五轮：超分 / 插帧 各自独立 + GPU/CPU 后端 + 关闭 ----
+    pl65 = _read(F("lib/ui/player.dart", "YETVPlusFlutter/lib/ui/player.dart"))
+    pr65 = _read(F("lib/core/prefs.dart",
+                   "YETVPlusFlutter/lib/core/prefs.dart"))
+    st65 = _read(F("lib/state/app_state.dart",
+                   "YETVPlusFlutter/lib/state/app_state.dart"))
+    kt65 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt",
+                   "YETVPlusFlutter/android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt"))
+    se65 = _read(F("lib/ui/settings.dart",
+                   "YETVPlusFlutter/lib/ui/settings.dart"))
+    if pr65:
+        for k in ("static const List<String> enhanceKeys",
+                  "static const List<String> backendKeys",
+                  "'gpu', 'cpu', 'auto'",
+                  "Future<String> get frameInterpolation",
+                  "Future<void> setFrameInterpolation(String v)",
+                  "Future<String> get enhanceBackend",
+                  "Future<void> setEnhanceBackend(String v)"):
+            if k not in pr65:
+                add("E", f"prefs.dart 缺 {k}（超分/插帧独立选项未落地）")
+        if "'off', 'auto', '2', '3', '4'" not in pr65:
+            add("E", "prefs.dart 档位表缺「关闭」(off)")
+    if st65:
+        for k in ("String frameInterpolation = 'auto';",
+                  "String enhanceBackend = 'auto';",
+                  "Future<void> setFrameInterpolation(String v)",
+                  "Future<void> setEnhanceBackend(String v)"):
+            if k not in st65:
+                add("E", f"app_state.dart 缺 {k}（独立状态未落地）")
+    if pl65:
+        for k in ("String _interp = 'auto';", "String _backend = 'auto';",
+                  "Future<void> _setInterpolation(String v)",
+                  "Future<void> _setBackend(String v)",
+                  "Future<void> _pushEnhance()", "setVideoEnhance",
+                  "static ColorFilter? _enhanceFilter(",
+                  "static double _strengthOf(String v)",
+                  "Widget _enhanceDropdown(", "Widget _backendDropdown(",
+                  "ColorFiltered(colorFilter: f, child: layer)",
+                  "const Text('超分（清晰度增强）'",
+                  "const Text('插帧（运动顺滑）'",
+                  "const Text('加速方式'",
+                  "onInterpChanged: _setInterpolation",
+                  "onBackendChanged: _setBackend",
+                  "interp: _interp,", "backend: _backend,"):
+            if k not in pl65:
+                add("E", f"player.dart 缺 {k}（r65 独立选项/真实后处理未落地）")
+        # 必须真的独立：不得再把两项共用一个下拉
+        if "onSuperScaleChanged: _setInterpolation" in pl65:
+            add("E", "超分与插帧仍共用同一个回调，未拆开")
+        # 关闭必须零开销：强度全 0 返回 null，不挂层
+        if "if (sr == 0.0 && ip == 0.0) return null;" not in pl65:
+            add("E", "关闭档未做零后处理短路（仍会挂 ColorFilter 层，影响流畅度）")
+        # 旧的单一下拉文案不得回归
+        if "const Text('超分超帧'" in pl65:
+            add("E", "侧边栏回归合并的「超分超帧」单一下拉")
+        # r64 成果不得回归
+        for k in ("required this.playerAspect,", "_fitOf(playerAspect)",
+                  "M3u8AdFilter.prepare(playUrl)", "_setSuperScale(String v)",
+                  "setSuperResolution"):
+            if k not in pl65:
+                add("E", f"player.dart 回归丢失 {k}")
+        if "final String playRatio;" in pl65[pl65.index("class _PlayerSurface"):pl65.index("class _LockedProgress")]:
+            add("E", "播放页回归 String playRatio 字段（与 double 进度比同名）")
+    if kt65:
+        for k in ('"setVideoEnhance" ->', "private fun applyEnhance(",
+                  "preferredDisplayModeId", "supportedModes",
+                  'backend != "cpu"', '"setSuperResolution" ->'):
+            if k not in kt65:
+                add("E", f"MainActivity.kt 缺 {k}（GPU/CPU 后端未落地）")
+    # 腾讯内核仍须保持移除
+    for label, text in (("player.dart", pl65), ("prefs.dart", pr65),
+                        ("app_state.dart", st65), ("settings.dart", se65),
+                        ("MainActivity.kt", kt65)):
+        if text and ("LiteAVSDK" in text or "TXVodPlayer" in text or
+                     "AndroidView(" in text or "tencent_playback" in text):
+            add("E", f"{label} 回归腾讯内核残留")
+    info.append("第六十五轮：超分/插帧独立 + 关闭档零开销 + GPU/CPU 双后端 检查完成")
 
 
 

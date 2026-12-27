@@ -23,8 +23,10 @@ class AppState extends ChangeNotifier {
   String doubanProxyBase = Prefs.defaultDoubanProxy;
   /// 【第六十二轮】数据来源：'server' 服务端 / 'direct' 直连
   String dataSource = 'server';
-  /// 播放器超分超帧 / 播放比例（播放页右上角侧边栏设置）
+  /// 【第六十五轮】超分 / 插帧 / 后端各自独立；播放比例
   String superScale = 'auto';
+  String frameInterpolation = 'auto';
+  String enhanceBackend = 'auto';
   String playRatio = '适应';
   /// 全屏播放时为 true：全局下载圆环此时隐藏
   bool fullscreenActive = false;
@@ -74,6 +76,8 @@ class AppState extends ChangeNotifier {
     doubanProxyBase = await prefs.doubanProxyBase;
     dataSource = await prefs.dataSource;
     superScale = await prefs.superScale;
+    frameInterpolation = await prefs.frameInterpolation;
+    enhanceBackend = await prefs.enhanceBackend;
     playRatio = await prefs.playRatio;
     bgPath = await prefs.bgPath;
     bgDim = await prefs.bgDim;
@@ -105,8 +109,20 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setSuperScale(String v) async {
-    superScale = Prefs.superScaleKeys.contains(v) ? v : 'auto';
+    superScale = Prefs.enhanceKeys.contains(v) ? v : 'auto';
     await prefs.setSuperScale(superScale);
+    notifyListeners();
+  }
+
+  Future<void> setFrameInterpolation(String v) async {
+    frameInterpolation = Prefs.enhanceKeys.contains(v) ? v : 'auto';
+    await prefs.setFrameInterpolation(frameInterpolation);
+    notifyListeners();
+  }
+
+  Future<void> setEnhanceBackend(String v) async {
+    enhanceBackend = Prefs.backendKeys.contains(v) ? v : 'auto';
+    await prefs.setEnhanceBackend(enhanceBackend);
     notifyListeners();
   }
 
