@@ -1253,6 +1253,22 @@ class DownloadService extends ChangeNotifier {
     for (final DownloadTask t in List<DownloadTask>.from(tasks)) {
       if (t.status == DownloadStatus.completed) {
         await _publishDirectMp4(t);
+        // 【第八十三轮】上一版片头 time_base 不对，会产出「画面加速、
+        // 后面黑屏只剩声音」的坏成片。启动补发时顺手体检一次：
+        // 只有音视频时长差 > 2s 才会被判定并剪掉坏片头，正常片零开销。
+        if (t.introAttached) {
+          final String p = t.outputPath.isNotEmpty ? t.outputPath : t.filePath;
+          if (p.toLowerCase().endsWith('.mp4')) {
+            try {
+              if (await FFmpegBridge.repairBadIntro(p)) {
+                t.outputPath = p;
+                t.filePath = p;
+                t.message = '已完成 · 已修复片头时间戳';
+                await _persist();
+              }
+            } catch (_) {}
+          }
+        }
       }
     }
   }

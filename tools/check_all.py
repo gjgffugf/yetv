@@ -3193,10 +3193,10 @@ def check_ui_and_download_fixes():
     de77 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
     for label, txt, keys in (
         ("intro_clip.dart", ic77,
-         ("class IntroClip", "assets/intro.mp4", "matchedPath()",
-          "libx264", "video_track_timescale 90000")),
+         ("class IntroClip", "assets/intro.mp4", "class IntroProfile",
+          "libx264", "video_track_timescale")),
         ("ffmpeg_bridge.dart", fb77,
-         ("static Future<bool> prependIntro", "IntroClip.matchedPath()",
+         ("static Future<bool> prependIntro", "IntroClip.matchedPath(",
           "-f concat -safe 0", "intro_bak", "joined.length() >= origLen")),
         ("download_service.dart", ds77,
          ("bool introAttached", "Future<void> _attachIntro",
@@ -3374,6 +3374,42 @@ def check_ui_and_download_fixes():
         if "final double top = pos.dy + box.size.height + 8;" in ho82:
             add("E", "home.dart 仍用旧锚点，气泡会压住 Dock 栏")
     info.append("第八十二轮：直链 3 次重试 15s / 历史自适应 / 气泡上移 / 后处理并行 检查完成")
+    # ---- 第八十三轮：片头 time_base 对齐 + 时长校验 + 历史坏片修复 ----
+    ic83 = _read(F("lib/core/intro_clip.dart",
+                   "YETVPlusFlutter/lib/core/intro_clip.dart"))
+    fb83 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    ds83 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ic83:
+        for k in ("class IntroProfile", "String get key =>", "String get fpsArg",
+                  "videoTimescale", "sampleRate", "channels", "videoProfile",
+                  "matchedPath(IntroProfile p)",
+                  "-r ${p.fpsArg}", "${p.profileArgs}",
+                  "-ar ${p.sampleRate} -ac ${p.channels}"):
+            if k not in ic83:
+                add("E", f"intro_clip.dart 缺 {k}（片头参数未对齐主视频）")
+    if fb83:
+        for k in ("class _MediaProbe", "static Future<_MediaProbe> _probe",
+                  "static Future<int> _streamMs", "duration ${sec(",
+                  "final _MediaProbe main = await _probe(videoPath);",
+                  "IntroClip.matchedPath(main.profile)",
+                  "final int outVMs = await _streamMs(tmpOut, true);",
+                  "final int outAMs = await _streamMs(tmpOut, false);",
+                  "final bool avSane", "final bool lenSane",
+                  "if (!avSane || !lenSane) {",
+                  "static Future<bool> repairBadIntro",
+                  "-ss ${(introMs / 1000.0)"):
+            if k not in fb83:
+                add("E", f"ffmpeg_bridge.dart 缺 {k}（第八十三轮未落地）")
+        if "-video_track_timescale 90000" in fb83:
+            add("E", "ffmpeg_bridge.dart 仍硬编码片头 timescale")
+        if "IntroClip.matchedPath()" in fb83:
+            add("E", "ffmpeg_bridge.dart 仍调用无参数 matchedPath()")
+    if ds83:
+        if "FFmpegBridge.repairBadIntro(p)" not in ds83:
+            add("E", "download_service.dart 缺历史坏片自动体检修复")
+    info.append("第八十三轮：片头 time_base 对齐 / 音视频时长校验 / 历史坏片修复 检查完成")
 
 
 

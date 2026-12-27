@@ -442,6 +442,10 @@ jobs:
           chk ${P}lib/core/download_service.dart "_directMaxRetries = 3" "_directTimeout = Duration(seconds: 15)" "unawaited(_postProcess(t, announce))" "awaitPostProcess: true"
           chk ${P}lib/ui/search.dart "child: Wrap(" "runSpacing: 6,"
           chk ${P}lib/ui/home.dart "final double dockTop" "constraints: BoxConstraints(maxHeight: widget.maxHeight)"
+          # 【第八十三轮】片头 time_base 对齐 / 音视频时长校验 / 历史坏片修复
+          chk ${P}lib/core/intro_clip.dart "class IntroProfile" "matchedPath(IntroProfile p)" "\${p.profileArgs}"
+          chk ${P}lib/core/ffmpeg_bridge.dart "class _MediaProbe" "IntroClip.matchedPath(main.profile)" "final bool avSane" "repairBadIntro"
+          chk ${P}lib/core/download_service.dart "FFmpegBridge.repairBadIntro(p)"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

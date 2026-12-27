@@ -179,24 +179,54 @@ class FFmpegBridge {
     return out;
   }
 
-  /// 【第七十七轮】下载完成后把片头拼到**最前面**。
+  /// 【第八十三轮】片头拼接的诊断文本，便于定位「为什么没加片头」。
+  static String lastDiag = '';
+
+  /// 【第八十三轮】下载完成后把片头拼到**最前面**。
   ///
-  /// 「不破坏其他时间的内容」的落地方式：
-  ///  - concat demuxer + `-c copy`，主视频的所有 packet 原样写入，
-  ///    只有时间戳整体顺延片头时长，不重编码、不变速、不截断；
-  ///  - 片头预先转成 H.264/AAC（见 IntroClip），两路参数兼容才 copy；
-  ///  - 产物必须不小于原文件，且成功写入后才做「备份→替换→删备份」，
-  ///    任何一步失败都恢复原文件，下载结果不受影响。
-  /// 返回是否真的加上了片头。
+  /// 上一版的事故：片头固定把视频 timescale 写成 90000，主视频（尤其
+  /// ACG 精品线路的签名 MP4 直链）常常是 1k tbn / VFR。concat demuxer
+  /// `-c copy` 时输出 muxer 采用片头的 time_base，却把主视频 packet 的
+  /// pts 数值原样写入 → 视频被加速 N 倍；音频轨 time_base 来自 AAC 采样率
+  /// 恰好没变 → 声音正常，画面放完就黑屏。这就是用户看到的「画面加快、
+  /// 声音没加快、后面只剩声音」。
+  ///
+  /// 修复三道防线：
+  ///  1) 探测主视频的 tbn / fps / pix_fmt / profile / 采样率 / 声道，
+  ///     把片头转成**完全相同的参数**（IntroClip.matchedPath(profile)）；
+  ///  2) concat 清单显式写 `duration`，不依赖容器 duration 推算偏移；
+  ///  3) 拼接后实测输出的视频流/音频流时长，要求音视频一致且总时长
+  ///     ≈ 片头 + 主视频；不达标直接丢弃临时文件，原片一字不动。
+  /// 探测失败也一律跳过加片头，宁可不加绝不产坏片。
   static Future<bool> prependIntro(String videoPath) async {
     final File f = File(videoPath);
     if (!videoPath.toLowerCase().endsWith('.mp4') || !await f.exists()) {
+      lastDiag = '非 mp4 或文件不存在';
       return false;
     }
-    final String? intro = await IntroClip.matchedPath();
-    if (intro == null) return false;
     final int origLen = await f.length();
     if (origLen <= 0) return false;
+
+    final _MediaProbe main = await _probe(videoPath);
+    if (!main.hasVideo || main.durationMs <= 0) {
+      lastDiag = '主视频参数探测失败（tbn=${main.tbn} fps=${main.fps}），跳过加片头';
+      return false;
+    }
+    final String? intro = await IntroClip.matchedPath(main.profile);
+    if (intro == null) {
+      lastDiag = IntroClip.lastDiag;
+      return false;
+    }
+    final _MediaProbe ip = await _probe(intro);
+    if (!ip.hasVideo || ip.durationMs <= 0) {
+      lastDiag = '片头参数探测失败，跳过加片头';
+      return false;
+    }
+    final int mainVMs = await _streamMs(videoPath, true);
+    if (mainVMs <= 0) {
+      lastDiag = '主视频流时长探测失败，跳过加片头';
+      return false;
+    }
 
     // 输出与拼接清单都放在成片同目录，避免 cache→Download 跨文件系统
     // rename 失败；应用已能写该目录（转译产物就在这里）。
@@ -205,9 +235,12 @@ class FFmpegBridge {
     final File list = File('${f.parent.path}/.yetv_intro_concat.txt');
 
     String esc(String p) => p.replaceAll("'", "'\\''");
+    String sec(int ms) => (ms / 1000.0).toStringAsFixed(3);
     try {
+      // 显式 duration 让 concat demuxer 用确定值累加时间戳偏移。
       await list.writeAsString(
-          "file '${esc(intro)}'\nfile '${esc(videoPath)}'\n");
+          "file '${esc(intro)}'\nduration ${sec(ip.durationMs)}\n"
+          "file '${esc(videoPath)}'\nduration ${sec(mainVMs)}\n");
       // 两路输入都是 MP4（AAC 已是 ASC），不需要 aac_adtstoasc；
       // 误加会让部分 ffmpeg 版本直接报错退出。
       final String cmd = '-y -f concat -safe 0 -i "${list.path}" '
@@ -215,21 +248,39 @@ class FFmpegBridge {
       final session = await FFmpegKit.execute(cmd);
       final rc = await session.getReturnCode();
       final File joined = File(tmpOut);
-      final bool ok = (rc?.getValue() as num?)?.toInt() == 0 &&
+      final bool made = (rc?.getValue() as num?)?.toInt() == 0 &&
           await joined.exists() &&
           await joined.length() >= origLen;
-      if (!ok) {
+      if (!made) {
+        lastDiag = 'concat 未产出有效文件，原片不变';
         try {
           await joined.delete();
         } catch (_) {}
         return false;
       }
+
+      // ---- 第三道防线：实测输出音视频时长 ----
+      final int outVMs = await _streamMs(tmpOut, true);
+      final int outAMs = await _streamMs(tmpOut, false);
+      final int expect = ip.durationMs + mainVMs;
+      final bool avSane = outAMs <= 0 || (outVMs - outAMs).abs() <= 1500;
+      final bool lenSane = outVMs > 0 && (outVMs - expect).abs() <= 2000;
+      if (!avSane || !lenSane) {
+        lastDiag = '成片时长异常（视频 ${outVMs}ms / 音频 ${outAMs}ms / '
+            '预期 ${expect}ms），已丢弃拼接结果，原片不变';
+        try {
+          await joined.delete();
+        } catch (_) {}
+        return false;
+      }
+
       // 备份原片 → 新片就位 → 删备份；中途出错恢复原片。
       try {
         await f.copy(bak);
         await f.delete();
         await joined.rename(videoPath);
         await File(bak).delete();
+        lastDiag = '片头已添加并通过时长校验（${main.profile.key}）';
         return true;
       } catch (_) {
         final b = File(bak);
@@ -252,6 +303,136 @@ class FFmpegBridge {
       } catch (_) {}
     }
   }
+
+  /// 【第八十三轮】修复上一版已经加坏片头的历史成片：
+  /// 音视频时长差 > 2s 说明视频流被加速，用 `-ss 片头时长` 剪掉前段
+  /// 恢复正片。校验通过才替换，失败自动恢复备份。
+  static Future<bool> repairBadIntro(String videoPath) async {
+    final File f = File(videoPath);
+    if (!videoPath.toLowerCase().endsWith('.mp4') || !await f.exists()) {
+      return false;
+    }
+    final _MediaProbe p = await _probe(videoPath);
+    final int vMs = await _streamMs(videoPath, true);
+    final int aMs = await _streamMs(videoPath, false);
+    if (vMs <= 0 || aMs <= 0 || aMs - vMs <= 2000) return false;
+    final _MediaProbe ip = await _probe((await IntroClip.rawPath()) ?? '');
+    final int introMs = ip.durationMs;
+    if (introMs <= 0 || introMs >= aMs) return false;
+    final String tmp = '$videoPath.repaired.mp4';
+    final String bak = '$videoPath.repair_bak';
+    try {
+      final cmd = '-y -ss ${(introMs / 1000.0).toStringAsFixed(3)} '
+          '-i "$videoPath" -c copy -avoid_negative_ts make_zero '
+          '-movflags +faststart "$tmp"';
+      final session = await FFmpegKit.execute(cmd);
+      final rc = await session.getReturnCode();
+      final File out = File(tmp);
+      if ((rc?.getValue() as num?)?.toInt() != 0 || !await out.exists()) {
+        return false;
+      }
+      final int nv = await _streamMs(tmp, true);
+      final int na = await _streamMs(tmp, false);
+      if (nv <= 0 || na <= 0 || (nv - na).abs() > 2500) {
+        await out.delete();
+        return false;
+      }
+      await f.copy(bak);
+      await f.delete();
+      await out.rename(videoPath);
+      await File(bak).delete();
+      lastDiag = '历史坏片头已移除，正片恢复（视频 ${nv}ms / 音频 ${na}ms）';
+      return true;
+    } catch (_) {
+      final b = File(bak);
+      if (!await f.exists() && await b.exists()) {
+        try {
+          await b.rename(videoPath);
+        } catch (_) {}
+      }
+      return false;
+    } finally {
+      try {
+        final File j = File(tmp);
+        if (await j.exists()) await j.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// 用 ffmpeg 的 `-i` 日志探测容器与流参数（不重编码、不写文件）。
+  static Future<_MediaProbe> _probe(String path) async {
+    final r = _MediaProbe();
+    if (path.isEmpty || !await File(path).exists()) return r;
+    final lines = <String>[];
+    final done = Completer<void>();
+    try {
+      await FFmpegKit.executeAsync(
+        '-hide_banner -i "${_q(path)}"',
+        (s) {
+          if (!done.isCompleted) done.complete();
+        },
+        (log) => lines.add('${log.getMessage()}'),
+        (stat) {},
+      );
+      await done.future.timeout(const Duration(seconds: 20), onTimeout: () {});
+    } catch (_) {}
+    for (final l in lines) {
+      if (r.durationMs == 0) r.durationMs = _parseDuration(l);
+      if (l.contains('Video:') && r.tbn == 0) {
+        final t = RegExp(r'(\d+(?:\.\d+)?)(k)?\s*tbn').firstMatch(l);
+        if (t != null) {
+          final num n = num.tryParse(t.group(1) ?? '0') ?? 0;
+          r.tbn = (n * (t.group(2) != null ? 1000 : 1)).round();
+        }
+        final fp = RegExp(r'(\d+(?:\.\d+)?)\s*(?:fps|tbr)').firstMatch(l);
+        if (fp != null) r.fps = double.tryParse(fp.group(1) ?? '0') ?? 0;
+        final px = RegExp(r'\b(yuv\w+p\d*|nv12|nv21|rgb24)\b').firstMatch(l);
+        if (px != null) r.pixFmt = px.group(1) ?? '';
+        final pr = RegExp(r'Video:\s*h264\s*\(([^)]+)\)').firstMatch(l);
+        if (pr != null) {
+          final s = (pr.group(1) ?? '').toLowerCase();
+          r.videoProfile = s.contains('baseline')
+              ? 'baseline'
+              : (s.contains('high') ? 'high' : (s.contains('main') ? 'main' : 'baseline'));
+        }
+      }
+      if (l.contains('Audio:') && r.sampleRate == 0) {
+        final sr = RegExp(r'(\d+)\s*Hz').firstMatch(l);
+        if (sr != null) r.sampleRate = int.tryParse(sr.group(1) ?? '0') ?? 0;
+        r.channels = l.contains('5.1') || l.contains('5.1(side)')
+            ? 6
+            : (l.contains('mono') ? 1 : 2);
+      }
+    }
+    return r;
+  }
+
+  /// 单独 demux 视频/音频流到 null muxer，用最后的 `time=` 取该流真实时长。
+  /// `-c copy` 不解码，几十 MB 文件也是秒级；这是判断「画面被加速」的关键量。
+  static Future<int> _streamMs(String path, bool video) async {
+    final lines = <String>[];
+    final done = Completer<void>();
+    try {
+      await FFmpegKit.executeAsync(
+        '-hide_banner -i "${_q(path)}" -map 0:${video ? 'v' : 'a'}:0 '
+            '-c copy -f null -',
+        (s) {
+          if (!done.isCompleted) done.complete();
+        },
+        (log) => lines.add('${log.getMessage()}'),
+        (stat) {},
+      );
+      await done.future.timeout(const Duration(seconds: 30), onTimeout: () {});
+    } catch (_) {}
+    int last = 0;
+    for (final l in lines) {
+      final t = _parseTime(l);
+      if (t > last) last = t;
+    }
+    return last;
+  }
+
+  static String _q(String p) => p.replaceAll('"', '\\"');
 
   static Future<void> _removeTs(String input) async {
     if (!input.toLowerCase().endsWith('.ts')) return;
@@ -372,4 +553,27 @@ class _ConvertOutcome {
   final bool ok;
   final int producedMs;
   const _ConvertOutcome(this.ok, this.producedMs);
+}
+
+/// 【第八十三轮】ffmpeg `-i` 日志解析出的主视频参数快照。
+/// 片头必须按这些参数转码，concat demuxer `-c copy` 才不会改变 pts 语义。
+class _MediaProbe {
+  int tbn = 0;
+  double fps = 0;
+  int sampleRate = 0;
+  int channels = 0;
+  String pixFmt = '';
+  String videoProfile = '';
+  int durationMs = 0;
+
+  bool get hasVideo => tbn > 0 && fps > 0;
+
+  IntroProfile get profile => IntroProfile(
+        videoTimescale: tbn > 0 ? tbn : 90000,
+        fps: fps > 0 ? fps : 30,
+        sampleRate: sampleRate > 0 ? sampleRate : 44100,
+        channels: channels > 0 ? channels : 2,
+        pixFmt: pixFmt.isNotEmpty ? pixFmt : 'yuv420p',
+        videoProfile: videoProfile.isNotEmpty ? videoProfile : 'baseline',
+      );
 }
