@@ -3070,6 +3070,24 @@ def check_ui_and_download_fixes():
             if k not in pf71:
                 add("E", f"prefs.dart 缺 {k}（验证产物无法落盘）")
     info.append("第七十一轮：JS 验证 WebView / 全站索引落盘 / 源条不自动滑动 检查完成")
+    # ---- 第七十二轮：验证页加载搜索页 / 补抓关键词 / 详情页报错入口 ----
+    if vp71:
+        for k in ("loadRequest(Uri.parse(_searchUrl))", "_fetchWord",
+                  "_persistIndex", "补抓", "完成并返回"):
+            if k not in vp71:
+                add("E", f"acg_verify.dart 缺 {k}（搜索页验证/补抓未落地）")
+        if "loadRequest(Uri.parse('${AcgbibiSource.base}/'))" in vp71:
+            add("E", "验证页仍停在首页（看不到「继续访问」按钮）")
+    if de71:
+        for k in ("Future<void> _copyAcgReport", "复制报错信息", "ACG 精品仍是 0 集",
+                  "AcgbibiSource.lastEpisodesTrace", "Clipboard.setData"):
+            if k not in de71:
+                add("E", f"detail.dart 缺 {k}（详情页报错入口未落地）")
+    if ac66:
+        for k in ("会话状态：索引", "索引样例："):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（诊断不含索引覆盖情况）")
+    info.append("第七十二轮：验证页直达搜索页 / 关键词补抓 / 详情页报错复制 检查完成")
 
 
 

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import '../core/acgbibi_source.dart';
 import '../core/api.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
@@ -164,6 +166,35 @@ class _DetailPageState extends State<DetailPage> {
     await Future.delayed(const Duration(milliseconds: 180));
     if (_variants[i].episodes.isEmpty) await _fetchDetail();
     if (mounted) setState(() => _switching = false);
+  }
+
+  /// 【第七十二轮】详情页直接复制 ACG 源报错信息，不用回设置页抓诊断。
+  /// 把标题、变体、索引/验证状态与适配器三段诊断打包，发开发者即可对准。
+  Future<void> _copyAcgReport() async {
+    final VideoItem v = _variants.isEmpty
+        ? const VideoItem()
+        : _variants[_variant];
+    final String report = <String>[
+      'YETVPlus ACG 源报错',
+      '标题: $_title',
+      '当前源: ${v.key} / id: ${v.id} / 集数: ${v.episodes.length}',
+      '全站索引: ${AcgbibiSource.exportIndex().length} 条',
+      'cookie: ${AcgbibiSource.cookie.isEmpty ? '无' : '有'} / '
+          'needsVerify: ${AcgbibiSource.needsVerify} / '
+          'webFetch: ${AcgbibiSource.webFetch == null ? '否' : '是'}',
+      '--- lastDiagnosis ---',
+      AcgbibiSource.lastDiagnosis,
+      '--- lastEpisodesTrace ---',
+      AcgbibiSource.lastEpisodesTrace,
+      '--- lastDiscoverTrace ---',
+      AcgbibiSource.lastDiscoverTrace,
+    ].join('\n');
+    await Clipboard.setData(ClipboardData(text: report));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已复制 ACG 源报错信息，发给开发者即可')),
+      );
+    }
   }
 
   /// 单个集数格：轻量绘制，不再各自挂一个 LiquidGlassCard / GPU 滤镜层。
@@ -401,6 +432,25 @@ class _DetailPageState extends State<DetailPage> {
                                 );
                               },
                             ),
+                          ),
+                        // 【第七十二轮】ACG 源 0 集时，详情页直接给报错入口
+                        if (_variants.any((v) => v.key == AcgbibiSource.key))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(children: [
+                              Expanded(
+                                child: Text(
+                                  'ACG 精品仍是 0 集？点右侧复制诊断信息发开发者',
+                                  style: TextStyle(
+                                      color: c.textSecondary, fontSize: 10),
+                                ),
+                              ),
+                              GlassTextButton(
+                                onPressed: _copyAcgReport,
+                                child: const Text('复制报错信息',
+                                    style: TextStyle(fontSize: 11)),
+                              ),
+                            ]),
                           ),
                         const SizedBox(height: 10),
 

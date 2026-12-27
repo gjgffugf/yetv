@@ -815,6 +815,18 @@ class AcgbibiSource {
         sb.writeln('  播放页 player_aaaa 位置=$i 片段：${h.substring(start, end)}');
       } catch (_) {}
     }
+    // 【第七十二轮】把验证会话产物直接写进一键测试诊断，
+    // 「其他动漫搜不出」时一眼看出是没通过验证、cookie 失效还是索引没覆盖。
+    final keys = exportIndex().keys.toList();
+    sb.writeln('会话状态：索引 ${keys.length} 条 / '
+        'cookie ${cookie.isEmpty ? '无' : '有'} / '
+        'needsVerify=$needsVerify / '
+        'webFetch=${webFetch == null ? '否' : '是'}');
+    if (keys.isNotEmpty) {
+      sb.writeln('索引样例：${keys.take(20).join('、')}');
+    } else {
+      sb.writeln('索引为空：请到「通过 JS 验证」点继续访问并抓取全站索引');
+    }
     _diag(sb.toString().trim());
     return lastDiagnosis;
   }
