@@ -552,6 +552,18 @@ class Prefs {
     await p.remove('rate_cache');
   }
 
+  /// 【第七十一轮】WebView 验证会话抓到的全站「标题 → hex」索引 JSON。
+  Future<String> get acgTitleHex async =>
+      (await sp).getString('acg_title_hex') ?? '';
+  Future<void> setAcgTitleHex(String v) async =>
+      (await sp).setString('acg_title_hex', v);
+
+  /// 【第七十一轮】ACG 源 JS 验证后的会话 cookie（跨启动复用）。
+  Future<String> get acgCookie async =>
+      (await sp).getString('acg_cookie') ?? '';
+  Future<void> setAcgCookie(String v) async =>
+      (await sp).setString('acg_cookie', v);
+
   Future<void> logout() async {
     await setCookie('');
     await setRole('');

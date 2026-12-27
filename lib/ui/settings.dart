@@ -9,6 +9,7 @@ import '../core/update.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'admin.dart';
+import 'acg_verify.dart';
 import 'theme.dart';
 import 'glass/glass_widgets.dart';
 
@@ -93,6 +94,20 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) setState(() => _acgbibiDiag = '探活异常：$e');
     } finally {
       if (mounted) setState(() => _acgbibiProbing = false);
+    }
+  }
+
+  /// 【第七十一轮】打开可见 WebView，让用户手动通过 JS 安全验证，
+  /// 验证页会在同一会话里抓全站「标题→hex」索引并落盘。
+  Future<void> _openAcgVerify() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => AcgVerifyPage(prefs: widget.prefs),
+      ),
+    );
+    if (ok == true && mounted) {
+      setState(() => _acgBindResult = 'JS 验证已完成，全站标题索引已更新');
+      await _runAcgbibiProbe();
     }
   }
 
@@ -455,6 +470,21 @@ class _SettingsPageState extends State<SettingsPage> {
                                 ? '正在逐项测试…'
                                 : '一键测试 ACG 源（不用抓包）'),
                           ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: GlassOutlinedButton(
+                            onPressed: _openAcgVerify,
+                            child: const Text('通过 JS 验证（其他动漫也能出集数）'),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '搜索页有混淆 JS 安全验证，会显示网页让你点「继续访问」；'
+                          '通过后抓取全站标题索引并保存，不再只认写死的那一部',
+                          style: TextStyle(
+                              color: c.textSecondary, fontSize: 10),
                         ),
                         const SizedBox(height: 6),
                         Text(

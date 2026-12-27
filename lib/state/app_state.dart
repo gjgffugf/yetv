@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import '../core/acgbibi_source.dart';
 import '../core/haptics.dart';
@@ -76,6 +78,18 @@ class AppState extends ChangeNotifier {
     hapticsEnabled = await prefs.hapticsEnabled;
     AppHaptics.enabled = hapticsEnabled;
     AcgbibiSource.boundHex = await prefs.acgBindHex;
+    // 【第七十一轮】冷启动恢复 JS 验证会话产物，索引命中后无需再联网验证。
+    AcgbibiSource.setCookie(await prefs.acgCookie);
+    final idx = await prefs.acgTitleHex;
+    if (idx.isNotEmpty) {
+      try {
+        final m = jsonDecode(idx);
+        if (m is Map) {
+          AcgbibiSource.loadIndex(m.map(
+              (k, v) => MapEntry<String, String>('$k', '$v')));
+        }
+      } catch (_) {}
+    }
     downloadThreads = await prefs.downloadThreads;
     bundleConcurrency = await prefs.bundleConcurrency;
     rateBadgeStyle = await prefs.rateBadgeStyle;

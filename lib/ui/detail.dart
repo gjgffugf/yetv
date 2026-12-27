@@ -21,6 +21,9 @@ class DetailPage extends StatefulWidget {
 
 class _DetailPageState extends State<DetailPage> {
   List<VideoItem> _variants = [];
+  /// 【第七十一轮】源切换条显式持有滚动位置：旧版 ListView 无 key /
+  /// controller，切源 setState 重建后横向 offset 丢失，自动弹回最左。
+  final ScrollController _sourceScroll = ScrollController();
   int _variant = 0;
   DetailInfo _info = const DetailInfo();
   bool _loading = true;
@@ -72,6 +75,12 @@ class _DetailPageState extends State<DetailPage> {
   void initState() {
     super.initState();
     _init();
+  }
+
+  @override
+  void dispose() {
+    _sourceScroll.dispose();
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -361,6 +370,8 @@ class _DetailPageState extends State<DetailPage> {
                           SizedBox(
                             height: 40,
                             child: ListView.separated(
+                              key: const PageStorageKey<String>('detail_source_row'),
+                              controller: _sourceScroll,
                               scrollDirection: Axis.horizontal,
                               itemCount: _variants.length,
                               separatorBuilder: (_, __) => const SizedBox(width: 6),

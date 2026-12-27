@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -6,6 +7,7 @@ import 'package:dio/io.dart';
 import 'package:encrypt/encrypt.dart' as enc;
 
 import 'models.dart';
+import 'acg_web_session.dart';
 
 /// 【第六十六轮】ACG 精品源（acgbibi / omofun 网页镜像）网页型适配器。
 ///
@@ -46,6 +48,28 @@ class AcgbibiSource {
       'Referer': '$base/',
     },
   ));
+
+  /// 【第七十一轮】JS 安全验证会话。
+  /// 用户在设置页的可见 WebView 里点过「继续访问」后，webFetch 指向
+  /// WebView 内的 fetch(credentials:'include')；所有 search / 索引 /
+  /// episodes 请求因此自动走同一验证会话，不再只认写死的仙逆。
+  static Future<String> Function(String url)? webFetch;
+  static String cookie = '';
+  static bool needsVerify = false;
+
+  static bool isVerifyPage(String html) =>
+      AcgWebSession.isVerifyPage(html);
+
+  static void setCookie(String v) {
+    cookie = v.trim();
+    needsVerify = false;
+  }
+
+  /// 清空自动索引，让验证通过后的新会话重新建全站「标题→hex」映射。
+  static void resetDiscovery() {
+    // 已落盘的全站索引是验证会话的产物，不能清；只清映射缓存。
+    _enById.clear();
+  }
 
   /// 【第六十六轮补丁】最近一次搜索/探活的可见诊断，供设置页展示。
   /// 旧版把请求与解析异常全部静默吞掉，用户「开关开着但搜不到」时
@@ -119,6 +143,67 @@ class AcgbibiSource {
           ?.group(1) ??
           '';
 
+  /// 【第七十一轮】从任意站内 HTML 抽出「标题线索 → hex」映射。
+  /// 强信号：任何含 hex 的 <a> 块，其可见文本里的中文/英文 token 归属该
+  /// hex（覆盖式）。弱信号：hex 前后 ±80 字符内**最近**的中文 token，
+  /// putIfAbsent 不覆盖强信号。这样密集列表不会把隔壁作品的标题串到
+  /// 当前 hex 上。结果可持久化，验证 WebView 销毁后仍然可用。
+  static final RegExp _hexIn = RegExp(r'[0-9a-fA-F]{20,40}');
+  static final RegExp _titleToken =
+      RegExp(r'[\u4e00-\u9fa5]{2,}|[A-Za-z][A-Za-z0-9]{2,}');
+
+  static Map<String, String> indexFromHtml(String html) {
+    final body = html.replaceAll('\\/', '/');
+    final out = <String, String>{};
+    // ① 强信号：含 hex 的 <a> 块（href / data-url / 任意属性都认）
+    for (final m in RegExp(r'<a\b[^>]*>[\s\S]{0,200}?</a>',
+            caseSensitive: false).allMatches(body)) {
+      final tag = m.group(0)!;
+      final hm = _hexIn.firstMatch(tag);
+      if (hm == null) continue;
+      final hex = hm.group(0)!;
+      final text =
+          tag.replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(hex, ' ');
+      for (final t in _titleToken.allMatches(text)) {
+        final tk = _normTitle(t.group(0) ?? '');
+        if (tk.length >= 2 && tk.length <= 30) out[tk] = hex;
+      }
+    }
+    // ② <a href="/anime/{hex}"> 锚文本（整段作为一条线索）
+    for (final m in _animeHref.allMatches(body)) {
+      final hex = m.group(2)!;
+      final tk = _normTitle(
+          (m.group(3) ?? '').replaceAll(RegExp(r'<[^>]*>'), ''));
+      if (tk.length >= 2 && tk.length <= 30) out[tk] = hex;
+    }
+    // ③ 弱信号兜底：JS / data-* 里的裸 hex，只取最近的两个中文 token
+    final seen = <String>{};
+    for (final m in _hexIn.allMatches(body)) {
+      final hex = m.group(0)!;
+      if (!seen.add(hex)) continue;
+      final from = (m.start - 80).clamp(0, body.length);
+      final to = (m.end + 80).clamp(0, body.length);
+      final raw = body.substring(from, to).replaceAll(RegExp(r'<[^>]*>'), ' ');
+      final near = <MapEntry<int, String>>[];
+      for (final t in _titleToken.allMatches(raw)) {
+        final tk = _normTitle(t.group(0) ?? '');
+        if (tk.length < 2 || tk.length > 30 || _hexIn.hasMatch(tk)) continue;
+        final dist = (t.start - (m.start - from)).abs();
+        near.add(MapEntry<int, String>(dist, tk));
+      }
+      near.sort((a, b) => a.key.compareTo(b.key));
+      for (final e in near.take(2)) {
+        out.putIfAbsent(e.value, () => hex);
+      }
+    }
+    return out;
+  }
+
+  /// 由 WebView 验证会话批量抓取后灌入，并可由设置页落盘。
+  static void loadIndex(Map<String, String> m) => _titleHex.addAll(m);
+  static Map<String, String> exportIndex() =>
+      Map<String, String>.from(_titleHex);
+
   static Future<String?> discoverHex(String title) async {
     final key = _normTitle(title);
     if (key.isEmpty) return null;
@@ -139,64 +224,26 @@ class AcgbibiSource {
     for (final u in pages) {
       try {
         final r = await _getWithUri(u);
-        final body = r.body.replaceAll('\\/', '/');
+        final idx = indexFromHtml(r.body);
+        _titleHex.addAll(idx);
         var hits = 0;
-        // 【第七十轮】真机诊断：首页 96052 字符却「anime链接 0 条」，
-        // 说明站内链接不是 <a href="/anime/{hex}"> 形态（可能 JS 拼装、
-        // data-* 属性、无前导斜杠或单引号变体）。改为全文扫 20~40 位 hex，
-        // 用每个 hex 前后各 160 字符的可见文本当「标题线索」打分。
-        // 这样不再依赖任何链接格式，只要页面里出现过 hex 就能建索引。
-        final seen = <String>{};
-        for (final m in RegExp(r'[0-9a-fA-F]{20,40}').allMatches(body)) {
-          final hex = m.group(0)!;
-          if (!seen.add(hex)) continue;
+        // 【第七十一轮】打分必须覆盖 _titleHex 全表（含 WebView 落盘的
+        // 全站索引），否则验证会话抓到的其他动漫标题只被存下、不被命中。
+        for (final e in _titleHex.entries) {
+          final tk = e.key;
           hits++;
-          final from = (m.start - 160).clamp(0, body.length);
-          final to = (m.end + 160).clamp(0, body.length);
-          final raw = body
-              .substring(from, to)
-              .replaceAll(RegExp(r'<[^>]*>'), ' ');
-          final ctx = _normTitle(raw);
-          if (ctx.isEmpty) continue;
-          var score = ctx.contains(key) ? 100 : (key.contains(ctx) ? 80 : 0);
-          // 【第七十轮】上下文是整段杂合文本，直接 contains/lcs 会被
-          // 相邻字符稀释（「仙逆剧场版 弑仙之战」在页面里只写「仙逆」）。
-          // 切成连续中文/字母数字片段逐个比对，标题的简称也能命中。
-          if (score < 80) {
-            for (final t
-                in RegExp(r'[\u4e00-\u9fa5A-Za-z0-9]{2,}').allMatches(raw)) {
-              final tk = _normTitle(t.group(0) ?? '');
-              if (tk.isEmpty) continue;
-              final sc = tk == key
-                  ? 100
-                  : (tk.contains(key) || key.contains(tk)
-                      ? 80
-                      : _lcs(tk, key));
-              if (sc > score) score = sc;
-            }
-          }
-          if (score > bestScore && score >= 2) {
-            bestScore = score;
-            bestHex = hex;
-          }
-        }
-        // <a> 锚文本仍作为更强信号叠加（命中即 100/80）
-        for (final m in _animeHref.allMatches(body)) {
-          final hex = m.group(2)!;
-          final text = _normTitle(
-              (m.group(3) ?? '').replaceAll(RegExp(r'<[^>]*>'), ''));
-          if (text.isEmpty) continue;
-          final score = text == key
+          final score = tk == key
               ? 100
-              : (text.contains(key) || key.contains(text) ? 80 : _lcs(text, key));
+              : (tk.contains(key) || key.contains(tk)
+                  ? 80
+                  : _lcs(tk, key));
           if (score > bestScore && score >= 2) {
             bestScore = score;
-            bestHex = hex;
+            bestHex = e.value;
           }
-          if (text.contains(key) || key.contains(text)) _titleHex[text] = hex;
         }
-        trace.writeln('  ${Uri.parse(u).path} → ${body.length}字符 / '
-            'hex候选${hits}个 / 当前最佳${bestScore}分');
+        trace.writeln('  ${Uri.parse(u).path} → ${r.body.length}字符 / '
+            'hex候选/索引${hits}条 / 当前最佳${bestScore}分');
         if (bestScore >= 100) break;
       } catch (e) {
         trace.writeln('  ${Uri.parse(u).path} → $e');
@@ -214,12 +261,30 @@ class AcgbibiSource {
 
   /// HTTP 响应体 + 重定向后的真实 URI（伪静态常把数字 id 重定向到 hex）。
   static Future<_HttpResult> _getWithUri(String url) async {
+    // 优先 WebView 验证会话（带 cookie / UA / Referer，绕过混淆 JS）。
+    final f = webFetch;
+    if (f != null) {
+      final body = await f(url);
+      if (isVerifyPage(body)) {
+        needsVerify = true;
+        throw StateError('JS 安全验证未通过，请在设置页点「通过 JS 验证」');
+      }
+      return _HttpResult(body, Uri.parse(url));
+    }
     _ensureDio();
-    final r = await _dio.get<String>(url);
+    final r = await _dio.get<String>(url,
+        options: cookie.isEmpty
+            ? null
+            : Options(headers: <String, dynamic>{'Cookie': cookie}));
     if (r.statusCode != 200) {
       throw StateError('HTTP ${r.statusCode} · ${Uri.parse(url).host}');
     }
-    return _HttpResult(r.data ?? '', r.realUri);
+    final body = r.data ?? '';
+    if (isVerifyPage(body)) {
+      needsVerify = true;
+      throw StateError('JS 安全验证页（请用 WebView 通过验证）');
+    }
+    return _HttpResult(body, r.realUri);
   }
 
   static bool _dioReady = false;
@@ -260,6 +325,9 @@ class AcgbibiSource {
     }
     final List<VideoItem> fromJson = await _searchSuggest(word);
     if (fromJson.isNotEmpty) {
+      // 【第七十一轮】每搜一个词就顺手把该搜索页的 hex 索引灌进来，
+      // 让「其他动漫」也能拿到自己的播放页，而不是只靠写死的那部。
+      unawaited(_indexSearchPage(word));
       _diag('suggest 命中 ${fromJson.length} 条');
       return fromJson;
     }
@@ -274,6 +342,16 @@ class AcgbibiSource {
       _diag('$suggestDiag\n$lastDiagnosis');
     }
     return fromHtml;
+  }
+
+  /// 后台扩充全站索引；失败静默（验证页/手动绑定仍可兜底）。
+  static Future<void> _indexSearchPage(String q) async {
+    try {
+      final u = '$base/search/${Uri.encodeComponent(q)}-------------.html';
+      final r = await _getWithUri(u);
+      final m = indexFromHtml(r.body);
+      if (m.isNotEmpty) loadIndex(m);
+    } catch (_) {}
   }
 
   static Future<List<VideoItem>> _searchSuggest(String q) async {

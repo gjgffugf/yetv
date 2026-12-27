@@ -3020,6 +3020,53 @@ def check_ui_and_download_fixes():
             if k not in se66:
                 add("E", f"settings.dart 缺 {k}（示例播放页未预填）")
     info.append("第七十轮：直连豆瓣下线 / 全文 hex 上下文索引 / 已验证线路兜底 检查完成")
+    # ---- 第七十一轮：JS 验证 WebView 会话 / 全站索引落盘 / 源条不自动滑 ----
+    pub71 = _read(F("pubspec.yaml", "YETVPlusFlutter/pubspec.yaml"))
+    if pub71 and "webview_flutter" not in pub71:
+        add("E", "pubspec.yaml 缺 webview_flutter 依赖")
+    ws71 = _read(F("lib/core/acg_web_session.dart",
+                   "YETVPlusFlutter/lib/core/acg_web_session.dart"))
+    if ws71:
+        for k in ("addJavaScriptChannel", "fetch($u", "readCookie",
+                  "static bool isVerifyPage", "Future<bool> check("):
+            if k not in ws71:
+                add("E", f"acg_web_session.dart 缺 {k}（WebView 会话不完整）")
+    else:
+        add("E", "缺 acg_web_session.dart")
+    vp71 = _read(F("lib/ui/acg_verify.dart",
+                   "YETVPlusFlutter/lib/ui/acg_verify.dart"))
+    if vp71:
+        for k in ("WebViewWidget", "AcgVerifyPage", "indexFromHtml",
+                  "setAcgTitleHex", "setAcgCookie", "_save()"):
+            if k not in vp71:
+                add("E", f"acg_verify.dart 缺 {k}（验证页不完整）")
+    else:
+        add("E", "缺 acg_verify.dart")
+    if ac66:
+        for k in ("webFetch", "indexFromHtml", "loadIndex(", "exportIndex(",
+                  "setCookie(", "AcgWebSession.isVerifyPage"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（验证会话接入不完整）")
+    if se66:
+        for k in ("通过 JS 验证", "_openAcgVerify", "AcgVerifyPage"):
+            if k not in se66:
+                add("E", f"settings.dart 缺 {k}（验证入口未落地）")
+    de71 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if de71:
+        for k in ("PageStorageKey<String>('detail_source_row')",
+                  "_sourceScroll", "controller: _sourceScroll"):
+            if k not in de71:
+                add("E", f"detail.dart 缺 {k}（切源横向条会弹回最左）")
+    st71 = _read(F("lib/state/app_state.dart",
+                   "YETVPlusFlutter/lib/state/app_state.dart"))
+    if st71 and "AcgbibiSource.loadIndex(m.map(" not in st71:
+        add("E", "app_state.dart 未冷启动恢复全站标题索引")
+    pf71 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    if pf71:
+        for k in ("acgTitleHex", "acgCookie"):
+            if k not in pf71:
+                add("E", f"prefs.dart 缺 {k}（验证产物无法落盘）")
+    info.append("第七十一轮：JS 验证 WebView / 全站索引落盘 / 源条不自动滑动 检查完成")
 
 
 
