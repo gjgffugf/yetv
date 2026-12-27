@@ -390,6 +390,12 @@ jobs:
           chk ${P}lib/ui/acg_verify.dart "loadRequest(Uri.parse(_searchUrl))" "_fetchWord" "_persistIndex" "完成并返回"
           chk ${P}lib/ui/detail.dart "_copyAcgReport" "复制报错信息" "Clipboard.setData"
           chk ${P}lib/core/acgbibi_source.dart "会话状态：索引" "索引样例："
+          # 【第七十三轮】unicode 剧名反转义 / 剧场版标识隔离 / 多候选校验
+          chk ${P}lib/core/acgbibi_source.dart "_jsonUnescape" "_variantTag" "static bool titleMatches" "discoverHexes" "boundVodName"
+          chk ${P}lib/core/prefs.dart "acgBindName"
+          chk ${P}lib/state/app_state.dart "boundVodName"
+          chk ${P}lib/ui/settings.dart "setAcgBindName"
+          chk ${P}lib/ui/detail.dart "衍生标识:"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

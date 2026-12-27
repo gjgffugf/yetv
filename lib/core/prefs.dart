@@ -255,6 +255,12 @@ class Prefs {
   Future<void> setAcgBindHex(String v) async =>
       (await sp).setString('acg_bind_hex', v);
 
+  /// 【第七十三轮】绑定播放页的真实剧名，用于衍生标识一致性校验。
+  Future<String> get acgBindName async =>
+      (await sp).getString('acg_bind_name') ?? '';
+  Future<void> setAcgBindName(String v) async =>
+      (await sp).setString('acg_bind_name', v);
+
   /// 【第六十六轮补丁】关闭振动：false 时全局触感反馈短路。
   Future<bool> get hapticsEnabled async =>
       (await sp).getBool('haptics_enabled') ?? true;

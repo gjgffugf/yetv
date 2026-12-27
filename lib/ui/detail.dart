@@ -179,6 +179,8 @@ class _DetailPageState extends State<DetailPage> {
       '标题: $_title',
       '当前源: ${v.key} / id: ${v.id} / 集数: ${v.episodes.length}',
       '全站索引: ${AcgbibiSource.exportIndex().length} 条',
+      '衍生标识: ${AcgbibiSource.variantTagOf(_title)}',
+      '绑定剧名: ${AcgbibiSource.boundVodName.isEmpty ? '无' : AcgbibiSource.boundVodName}',
       'cookie: ${AcgbibiSource.cookie.isEmpty ? '无' : '有'} / '
           'needsVerify: ${AcgbibiSource.needsVerify} / '
           'webFetch: ${AcgbibiSource.webFetch == null ? '否' : '是'}',

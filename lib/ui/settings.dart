@@ -74,9 +74,12 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final hex = await AcgbibiSource.bindFromUrl(raw);
       await widget.prefs.setAcgBindHex(hex);
+      await widget.prefs.setAcgBindName(AcgbibiSource.boundVodName);
       if (mounted) {
         setState(() => _acgBindResult =
-            '绑定成功 $hex ${AcgbibiSource.boundTitle}；回详情页切「ACG 精品」即可');
+            '绑定成功 $hex ${AcgbibiSource.boundTitle}'
+            '${AcgbibiSource.boundVodName.isEmpty ? '' : '（${AcgbibiSource.boundVodName}）'}；'
+            '回详情页切「ACG 精品」即可');
       }
     } catch (e) {
       if (mounted) setState(() => _acgBindResult = '绑定失败：$e');
@@ -541,7 +544,9 @@ class _SettingsPageState extends State<SettingsPage> {
                           GlassOutlinedButton(
                             onPressed: () async {
                               await widget.prefs.setAcgBindHex('');
+                              await widget.prefs.setAcgBindName('');
                               AcgbibiSource.boundHex = '';
+                              AcgbibiSource.boundVodName = '';
                               _acgBindCtrl.clear();
                               if (mounted) {
                                 setState(() => _acgBindResult = '已清除绑定');

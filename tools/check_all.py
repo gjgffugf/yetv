@@ -3088,6 +3088,24 @@ def check_ui_and_download_fixes():
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（诊断不含索引覆盖情况）")
     info.append("第七十二轮：验证页直达搜索页 / 关键词补抓 / 详情页报错复制 检查完成")
+    # ---- 第七十三轮：unicode 剧名反转义 / 衍生标识 / 多候选校验 ----
+    if ac66:
+        if "static String _playerName(String html) => _jsonUnescape(" not in ac66:
+            add("E", "acgbibi_source.dart 的 _playerName 未做 unicode 反转义")
+        for k in ("_jsonUnescape", "_variantTag", "static String variantTagOf",
+                  "static bool titleMatches", "discoverHexes", "boundVodName",
+                  "衍生标识=", "vTag == _variantTag('仙逆')"):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（第七十三轮修复未落地）")
+    if pf71 and "acgBindName" not in pf71:
+        add("E", "prefs.dart 缺 acgBindName（绑定剧名无法落盘）")
+    if st71 and "boundVodName" not in st71:
+        add("E", "app_state.dart 未恢复绑定剧名")
+    if se66 and "setAcgBindName" not in se66:
+        add("E", "settings.dart 未保存绑定剧名")
+    if de71 and "衍生标识:" not in de71:
+        add("E", "detail.dart 报错信息未包含衍生标识")
+    info.append("第七十三轮：unicode 剧名反转义 / 剧场版标识隔离 / 多候选校验 检查完成")
 
 
 

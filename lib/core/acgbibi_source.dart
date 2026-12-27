@@ -84,6 +84,8 @@ class AcgbibiSource {
   /// 不如让用户粘一条真实 URL，直接从里面取 hex 并复用同一页面抽集数。
   static String boundHex = '';
   static String boundTitle = '';
+  /// 【第七十三轮】绑定页的真实剧名，避免绑定仙逆后所有作品都串成 172 集。
+  static String boundVodName = '';
 
   /// 从用户粘贴的 URL 抽 hex；成功返回 hex，并立即抓该页抽一次集数。
   static Future<String> bindFromUrl(String raw) async {
@@ -99,6 +101,7 @@ class AcgbibiSource {
     final pageHex = _playerHex(r.body) ?? _hexFromPath(r.realUri.toString()) ?? hex;
     final links = _playLinks(r.body, pageHex);
     boundHex = pageHex;
+    boundVodName = _playerName(r.body);
     boundTitle = links.isEmpty ? '' : '（${links.length} 集）';
     return pageHex;
   }
@@ -137,11 +140,68 @@ class AcgbibiSource {
       r'''<a[^>]+href\s*=\s*["']([^"']*/anime/([0-9a-fA-F]{16,40})(?:/[^"']*)?)["'][^>]*>([\s\S]{0,160}?)</a>''',
       caseSensitive: false);
 
-  static String _playerName(String html) =>
+  /// 【第七十三轮】player_aaaa.vod_data 里的剧名是 JSON 字符串，
+  /// 真机上常以 \u5b8c\u7f8e... 形式出现。旧版直接拿去和中文标题比对，
+  /// 归一化后变成 u5b8cu7f8e... 必然匹配失败，把已命中的播放页丢弃。
+  static String _jsonUnescape(String raw) {
+    if (raw.isEmpty) return '';
+    try {
+      final v = jsonDecode('"$raw"');
+      if (v is String) return v;
+    } catch (_) {}
+    return raw
+        .replaceAllMapped(RegExp(r'\\u([0-9a-fA-F]{4})'),
+            (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)))
+        .replaceAll('\\/', '/')
+        .replaceAll('\\"', '"');
+  }
+
+  static String _playerName(String html) => _jsonUnescape(
       RegExp(r'''"vod_name"\s*:\s*"([^"]+)"''', caseSensitive: false)
-          .firstMatch(html)
-          ?.group(1) ??
-          '';
+              .firstMatch(html)
+              ?.group(1) ??
+          '');
+
+  /// 【第七十三轮】衍生标识：剧场版 / 第N季 / 年番 / 特别篇 / Part N。
+  /// 「仙逆剧场版 弑仙之战」与「仙逆」是不同作品，不能因包含关系互相
+  /// 命中，否则剧场版会拿到原版的 172 集（用户实测的集数还是原版的 bug）。
+  /// 供详情页报错信息复用，避免外部重复实现标识规则。
+  static String variantTagOf(String s) => _variantTag(s);
+
+  static String _variantTag(String s) {
+    final t = _normTitle(s);
+    final tags = <String>{};
+    if (RegExp(r'剧场版|剧场|movie|film|电影院').hasMatch(t)) {
+      tags.add('movie');
+    }
+    if (RegExp(r'特别篇|特别编|ova|sp\b|番外').hasMatch(t)) tags.add('sp');
+    if (t.contains('年番')) tags.add('yearly');
+    const cn = <String, int>{
+      '一': 1, '二': 2, '三': 3, '四': 4, '五': 5,
+      '六': 6, '七': 7, '八': 8, '九': 9, '十': 10,
+    };
+    for (final m in RegExp(r'第?([0-9一二三四五六七八九十]+)(季|部|篇)')
+        .allMatches(t)) {
+      final raw = m.group(1)!;
+      final n = int.tryParse(raw) ?? cn[raw];
+      if (n != null) tags.add('${m.group(2)}$n');
+    }
+    for (final m in RegExp(r'part([0-9]+)|season([0-9]+)').allMatches(t)) {
+      tags.add('s${m.group(1) ?? m.group(2)}');
+    }
+    final list = tags.toList()..sort();
+    return list.join(',');
+  }
+
+  /// 剧名 / 索引标题是否同一部作品：衍生标识必须一致，再看名称包含或
+  /// 最长公共子串。用于播放页二次校验，杜绝「剧场版 ↔ 原版」串集数。
+  static bool titleMatches(String a, String b) {
+    final x = _normTitle(a);
+    final y = _normTitle(b);
+    if (_variantTag(a) != _variantTag(b)) return false;
+    if (x.isEmpty || y.isEmpty) return true;
+    return x.contains(y) || y.contains(x) || _lcs(x, y) >= 2;
+  }
 
   /// 【第七十一轮】从任意站内 HTML 抽出「标题线索 → hex」映射。
   /// 强信号：任何含 hex 的 <a> 块，其可见文本里的中文/英文 token 归属该
@@ -204,11 +264,12 @@ class AcgbibiSource {
   static Map<String, String> exportIndex() =>
       Map<String, String>.from(_titleHex);
 
-  static Future<String?> discoverHex(String title) async {
+  /// 【第七十三轮】返回按分数降序的 hex 候选（最多 6 个）。
+  /// 单候选 + 严格剧名校验失败时，episodes 会依次试下一个，不再整集放弃。
+  static Future<List<String>> discoverHexes(String title) async {
     final key = _normTitle(title);
-    if (key.isEmpty) return null;
-    final cached = _titleHex[key];
-    if (cached != null) return cached;
+    if (key.isEmpty) return <String>[];
+    final tag = _variantTag(title);
     final enc = Uri.encodeComponent(title);
     final pages = <String>[
       '$base/',
@@ -219,8 +280,7 @@ class AcgbibiSource {
       '$base/search.html?wd=$enc',
     ];
     final trace = StringBuffer();
-    String? bestHex;
-    var bestScore = 0;
+    final scores = <String, int>{};
     for (final u in pages) {
       try {
         final r = await _getWithUri(u);
@@ -232,26 +292,40 @@ class AcgbibiSource {
         for (final e in _titleHex.entries) {
           final tk = e.key;
           hits++;
-          final score = tk == key
+          var score = tk == key
               ? 100
               : (tk.contains(key) || key.contains(tk)
                   ? 80
                   : _lcs(tk, key));
-          if (score > bestScore && score >= 2) {
-            bestScore = score;
-            bestHex = e.value;
+          // 【第七十三轮】衍生标识不一致的候选大幅降权：
+          //「仙逆剧场版 弑仙之战」不能因包含「仙逆」就拿 80 分抢到原版
+          // hex，剧场版必须命中带同样标识的索引条目。
+          if (_variantTag(tk) != tag && score > 20) score = 20;
+          if (score >= 2 && score > (scores[e.value] ?? -1)) {
+            scores[e.value] = score;
           }
         }
         trace.writeln('  ${Uri.parse(u).path} → ${r.body.length}字符 / '
-            'hex候选/索引${hits}条 / 当前最佳${bestScore}分');
-        if (bestScore >= 100) break;
+            'hex候选/索引${hits}条 / 当前最高'
+            '${scores.values.isEmpty ? 0 : scores.values.reduce((a, b) => a > b ? a : b)}分');
       } catch (e) {
         trace.writeln('  ${Uri.parse(u).path} → $e');
       }
     }
-    if (bestHex != null) _titleHex[key] = bestHex;
+    final ranked = scores.keys.toList()
+      ..sort((a, b) => (scores[b] ?? 0).compareTo(scores[a] ?? 0));
+    final out = ranked.take(6).toList();
+    if (out.isNotEmpty) _titleHex[key] = out.first;
+    trace.writeln('  衍生标识=$tag / 候选 ${out.length} 个：'
+        '${out.map((h) => '${h.substring(0, h.length > 8 ? 8 : h.length)}'
+            '(${scores[h]})').join('、')}');
     lastDiscoverTrace = trace.toString();
-    return bestHex;
+    return out;
+  }
+
+  static Future<String?> discoverHex(String title) async {
+    final list = await discoverHexes(title);
+    return list.isEmpty ? null : list.first;
   }
 
   /// 【数字 id → 拼音 en】suggest 同时返回两者；详情页伪静态可能用 en。
@@ -526,8 +600,17 @@ class AcgbibiSource {
       return <String>[];
     }
     final en = _enById[id] ?? '';
+    final trace = StringBuffer();
     // 手动绑定优先：直接用用户确认过的播放页，绕开数字 id → 伪静态路由。
-    if (boundHex.isNotEmpty) {
+    // 【第七十三轮】绑定页剧名与目标标题（含剧场版/季标识）不一致时跳过，
+    // 避免绑定仙逆后所有作品都被塞成原版 172 集。
+    final boundOk = boundHex.isNotEmpty &&
+        (boundVodName.isEmpty || titleMatches(boundVodName, v.title));
+    if (boundHex.isNotEmpty && !boundOk) {
+      trace.writeln('  手动绑定跳过：绑定剧名=$boundVodName '
+          '(${_variantTag(boundVodName)}) ≠ ${v.title} (${_variantTag(v.title)})');
+    }
+    if (boundOk) {
       try {
         final r = await _getWithUri('$base/anime/$boundHex/play/1/1.html');
         final links = _playLinks(r.body, boundHex);
@@ -565,7 +648,6 @@ class AcgbibiSource {
         '$base/anime/$en/',
       ],
     ];
-    final trace = StringBuffer();
     var failed = 0;
     String lastFail = '';
     for (final u in candidates) {
@@ -611,18 +693,20 @@ class AcgbibiSource {
     }
     // 【第六十九轮】伪静态路由全 404 时，用站内 HTML 的「标题 → hex」索引
     // 拿到已验证可打开的播放页，再从该页自身抽集数（播放页自带 172 集）。
-    final hex = await discoverHex(v.title.isNotEmpty ? v.title : id);
+    final title = v.title.isNotEmpty ? v.title : id;
+    final hexes = await discoverHexes(title);
     trace.writeln('自动索引：\n$lastDiscoverTrace');
-    if (hex != null) {
+    // 【第七十三轮】逐个候选请求播放页并做「剧名 + 衍生标识」二次校验；
+    // 单个候选校验失败不再整集放弃，剧场版不会退回原版线路。
+    for (final hex in hexes) {
       try {
         final r = await _getWithUri('$base/anime/$hex/play/1/1.html');
-        final pn = _normTitle(_playerName(r.body));
-        final vk = _normTitle(v.title);
-        final matched = pn.isEmpty || vk.isEmpty ||
-            pn.contains(vk) || vk.contains(pn) || _lcs(pn, vk) >= 2;
+        final pn = _playerName(r.body);
+        final matched = pn.isEmpty || title.isEmpty || titleMatches(pn, title);
         final links = _playLinks(r.body, _playerHex(r.body) ?? hex);
         trace.writeln('  索引 hex=$hex → ${r.body.length}字符 / '
-            '${links.length}条链接 / 剧名=${_playerName(r.body)} / 匹配=$matched');
+            '${links.length}条链接 / 剧名=$pn / 标识=${_variantTag(pn)}'
+            '（期望${_variantTag(title)}） / 匹配=$matched');
         if (matched && links.isNotEmpty) {
           final byHex = <String, Map<int, int>>{};
           for (final l in links) {
@@ -639,9 +723,12 @@ class AcgbibiSource {
       }
     }
     // 【第七十轮】用户已实测 200 的播放页作为保底线路。
-    // 只在标题与「仙逆」相关时启用，避免把这一部的 172 集串到别的片。
+    // 【第七十三轮】只在标题与「仙逆」等价且无衍生标识时启用：
+    // 剧场版 / 第N季不能再借这条拿到原版的 172 集。
     final vk = _normTitle(v.title);
-    if (vk.contains('仙逆') || '仙逆'.contains(vk)) {
+    final vTag = _variantTag(v.title);
+    if (vTag == _variantTag('仙逆') &&
+        (vk.contains('仙逆') || '仙逆'.contains(vk))) {
       final h = defaultSampleHex;
       try {
         final r = await _getWithUri('$base/anime/$h/play/1/1.html');
