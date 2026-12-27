@@ -411,6 +411,13 @@ jobs:
           chk ${P}lib/core/acgbibi_source.dart "【第七十六轮】全文路径" "本页全文"
           chk ${P}lib/core/acgbibi_source.dart "_episodesOfExactHex" "dmid 复核" "中文标题优先"
           chk ${P}lib/ui/widgets.dart "widget.url.contains('bgm.tv')"
+          # 【第七十七轮】片头拼接 / 蓝光 beta / 精品线路优先 / mp4 不转译
+          chk ${P}lib/core/intro_clip.dart "class IntroClip" "assets/intro.mp4" "libx264"
+          chk ${P}lib/core/ffmpeg_bridge.dart "static Future<bool> prependIntro" "intro_bak" "-f concat -safe 0"
+          chk ${P}lib/core/download_service.dart "bool introAttached" "_attachIntro" "final bool mp4Direct" "final needConvert = !mp4Direct &&" "await _attachIntro(t)"
+          chk ${P}lib/core/api.dart "vs.insert(0, v)"
+          chk ${P}lib/ui/detail.dart "'蓝光 beta'," "_prefetchAcgEpisodes"
+          test -s ${P}assets/intro.mp4 || { echo "::error::缺片头素材 assets/intro.mp4"; MISS=1; }
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -89,12 +91,15 @@ class _DetailPageState extends State<DetailPage> {
     final st = context.read<AppState>();
     final g = st.navGroup;
     if (g != null && g.variants.isNotEmpty) {
-      _variants = g.variants;
+      // 复制一份：预解析回填集数时不要改到 AppState.navGroup 的变体列表。
+      _variants = List<VideoItem>.from(g.variants);
       _variant = st.navVariantIndex.clamp(0, g.variants.length - 1);
       _info = DetailInfo(item: g.best, episodes: g.best.episodes);
       _lockPoster();
       setState(() => _loading = false);
       if (_episodes.isEmpty) await _fetchDetail();
+      // 【第七十七轮】进详情页就解析精品线路集数，不用等用户切到该源。
+      unawaited(_prefetchAcgEpisodes());
       return;
     }
     // 首页海报直达：用标题异步解析各源，不阻塞框架
@@ -127,6 +132,27 @@ class _DetailPageState extends State<DetailPage> {
       _error = '解析失败：$e';
     }
     if (mounted) setState(() => _loading = false);
+    unawaited(_prefetchAcgEpisodes());
+  }
+
+  /// 【第七十七轮】进入详情页即后台解析 ACG 精品线路集数并回填按钮，
+  /// 不阻塞首屏；切源时 `episodes` 已非空，无需再等一次网络往返。
+  Future<void> _prefetchAcgEpisodes() async {
+    for (int i = 0; i < _variants.length; i++) {
+      final VideoItem v = _variants[i];
+      if (v.key != AcgbibiSource.key && v.source != AcgbibiSource.key) continue;
+      if (v.episodes.isNotEmpty) continue;
+      try {
+        final DetailInfo d = await widget.api.detail(v);
+        if (!mounted || d.episodes.isEmpty || i >= _variants.length) continue;
+        setState(() {
+          _variants[i] = _variants[i].copyWith(episodes: d.episodes);
+          if (i == _variant) {
+            _info = DetailInfo(item: _info.item, episodes: d.episodes);
+          }
+        });
+      } catch (_) {}
+    }
   }
 
   void _lockPoster() {
@@ -404,35 +430,70 @@ class _DetailPageState extends State<DetailPage> {
                         // 源切换条
                         if (_variants.length > 1)
                           SizedBox(
-                            height: 40,
+                            height: 46,
                             child: ListView.separated(
                               key: const PageStorageKey<String>('detail_source_row'),
                               controller: _sourceScroll,
                               scrollDirection: Axis.horizontal,
+                              clipBehavior: Clip.none,
                               itemCount: _variants.length,
                               separatorBuilder: (_, __) => const SizedBox(width: 6),
                               itemBuilder: (_, i) {
                                 final v = _variants[i];
                                 final active = i == _variant;
+                                // 【第七十七轮】精品线路是准蓝光，按钮右上角
+                                // 常驻「蓝光 beta」小角标，不参与点击判定。
+                                final bool acg = v.key == AcgbibiSource.key ||
+                                    v.source == AcgbibiSource.key;
                                 return GlassCard(
                                   radius: 16,
                                   blur: 0,
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 8),
+                                      horizontal: 12, vertical: 7),
                                   color: active
                                       ? st.brand.withOpacity(0.26)
                                       : null,
                                   onTap: () => _switchSource(i),
-                                  child: IntrinsicWidth(
-                                    child: Text(
-                                      '${sourceDisplayName(v.key, v.source, st.sourceNames)} · ${v.episodes.length}集',
-                                      style: TextStyle(
-                                        color: active
-                                            ? Colors.white
-                                            : c.textSecondary,
-                                        fontSize: 11,
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Padding(
+                                        padding: EdgeInsets.only(top: acg ? 9 : 0),
+                                        child: IntrinsicWidth(
+                                          child: Text(
+                                            '${sourceDisplayName(v.key, v.source, st.sourceNames)} · ${v.episodes.length}集',
+                                            style: TextStyle(
+                                              color: active
+                                                  ? Colors.white
+                                                  : c.textSecondary,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      if (acg)
+                                        Positioned(
+                                          right: 0,
+                                          top: -1,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 4, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: st.brand.withOpacity(0.22),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              '蓝光 beta',
+                                              style: TextStyle(
+                                                color: st.brand,
+                                                fontSize: 8,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 );
                               },

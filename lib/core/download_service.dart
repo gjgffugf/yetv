@@ -167,6 +167,8 @@ class DownloadTask {
   /// 【第五十六轮】内容级去广告的诊断原因（未去除广告时展示），
   /// 避免「有时灵有时不灵」时只能靠猜。
   String adReason;
+  /// 【第七十七轮】片头已拼接标记：重启/续传不重复加片头。
+  bool introAttached;
 
   DownloadTask({
     required this.id,
@@ -202,6 +204,7 @@ class DownloadTask {
     this.adRemoved = 0,
     this.reconvertReady = false,
     this.adReason = '',
+    this.introAttached = false,
   })  : createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
         bundleChildren = bundleChildren ?? <BundleChild>[],
         originUrl = AcgbibiSource.isMarker(url) ? url : '';
@@ -247,6 +250,7 @@ class DownloadTask {
         'adRemoved': adRemoved,
         'reconvertReady': reconvertReady,
         'adReason': adReason,
+        'introAttached': introAttached,
       };
 
   factory DownloadTask.fromJson(Map<String, dynamic> m) => DownloadTask(
@@ -288,6 +292,7 @@ class DownloadTask {
         adRemoved: m['adRemoved'] ?? 0,
         reconvertReady: m['reconvertReady'] ?? false,
         adReason: m['adReason'] ?? '',
+        introAttached: m['introAttached'] ?? false,
       );
 
   static String encode(List<DownloadTask> list) =>
@@ -1095,9 +1100,16 @@ class DownloadService extends ChangeNotifier {
       if (t.status == DownloadStatus.running) {
         t.percent = 100;
         t.speedBps = 0;
+        // 【第七十七轮】mp4 结构（ACG 精品解析出的签名 MP4 直链、以及
+        // 其他直链单文件）本身已是成品容器，绝不进转译；只有 m3u8/TS
+        // 合并产物才需要 ffmpeg 转封装。
+        final bool mp4Direct =
+            t.filePath.toLowerCase().endsWith('.mp4') ||
+                t.url.toLowerCase().contains('mime_type=video_mp4');
         // m3u8 合并出来的是 .ts：自动启动内置 ffmpeg 转封装成 mp4
-        final needConvert = t.filePath.toLowerCase().endsWith('.ts') ||
-            t.url.contains('.m3u8') || isPlaylist;
+        final needConvert = !mp4Direct &&
+            (t.filePath.toLowerCase().endsWith('.ts') ||
+                t.url.contains('.m3u8') || isPlaylist);
         if (needConvert && t.filePath.isNotEmpty) {
           t.status = DownloadStatus.converting;
           t.convertPercent = 0;
@@ -1110,6 +1122,11 @@ class DownloadService extends ChangeNotifier {
           t.status = DownloadStatus.completed;
           t.message = '已完成';
         }
+      }
+      // 【第七十七轮】下载 +（按需）转译全部完成后，把片头拼到最前面。
+      // 只在真正的 mp4 成片上做，失败静默跳过，不影响已完成的下载。
+      if (t.status == DownloadStatus.completed && !t.introAttached) {
+        await _attachIntro(t);
       }
       // 【第三十八轮】下载 +（按需）转译全部完成后，发前台消息弹窗。
       // 只有真正 completed 才发，暂停 / 失败 / 取消都不打扰用户。
@@ -1136,6 +1153,34 @@ class DownloadService extends ChangeNotifier {
       _tokens.remove(t.id);
       t.speedBps = 0;
       await _persist();
+      _notify();
+    }
+  }
+
+  /// 【第七十七轮】给已下载好的成片在最前面加片头。
+  /// 找得到最终 mp4 才处理；拼接由 FFmpegBridge.prependIntro 保证
+  /// 「原片不重编码、时间戳顺延、失败自动恢复」，这里只管状态与落盘。
+  Future<void> _attachIntro(DownloadTask t) async {
+    if (t.isBundle) return; // ZIP 打包任务里的单集已在各自完成时处理
+    final String p = t.outputPath.isNotEmpty ? t.outputPath : t.filePath;
+    if (p.isEmpty || !p.toLowerCase().endsWith('.mp4')) return;
+    try {
+      t.message = '正在添加片头…';
+      _notify();
+      final bool ok = await FFmpegBridge.prependIntro(p);
+      t.introAttached = true; // 无论成功与否都不再重复尝试
+      if (ok) {
+        t.outputPath = p;
+        t.filePath = p;
+        t.message = '已完成 · 已添加片头';
+      } else {
+        t.message = '已完成';
+      }
+      await _persist();
+    } catch (_) {
+      t.introAttached = true;
+      t.message = '已完成';
+    } finally {
       _notify();
     }
   }

@@ -3176,6 +3176,49 @@ def check_ui_and_download_fixes():
     if wd76 and "widget.url.contains('bgm.tv')" not in wd76:
         add("E", "widgets.dart 未对 Bangumi 图床区分请求头")
     info.append("第七十六轮：Bangumi 混合封面 / 豆瓣图片源设置下线 / ACG 全文绑定 检查完成")
+    # ---- 第七十七轮：片头拼接 / 蓝光 beta / 精品线路优先 / mp4 不转译 ----
+    ic77 = _read(F("lib/core/intro_clip.dart",
+                   "YETVPlusFlutter/lib/core/intro_clip.dart"))
+    fb77 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    ds77 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    ap77 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    de77 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    for label, txt, keys in (
+        ("intro_clip.dart", ic77,
+         ("class IntroClip", "assets/intro.mp4", "matchedPath()",
+          "libx264", "video_track_timescale 90000")),
+        ("ffmpeg_bridge.dart", fb77,
+         ("static Future<bool> prependIntro", "IntroClip.matchedPath()",
+          "-f concat -safe 0", "intro_bak", "joined.length() >= origLen")),
+        ("download_service.dart", ds77,
+         ("bool introAttached", "Future<void> _attachIntro",
+          "final bool mp4Direct", "final needConvert = !mp4Direct &&",
+          "await _attachIntro(t)", "FFmpegBridge.prependIntro(",
+          "'introAttached': introAttached")),
+        ("api.dart", ap77, ("vs.insert(0, v)", "AcgbibiSource.key")),
+        ("detail.dart", de77,
+         ("'蓝光 beta',", "_prefetchAcgEpisodes",
+          "unawaited(_prefetchAcgEpisodes())", "clipBehavior: Clip.none",
+          "List<VideoItem>.from(g.variants)")),
+    ):
+        if not txt:
+            add("E", f"缺 {label}（第七十七轮未落地）")
+        else:
+            for k in keys:
+                if k not in txt:
+                    add("E", f"{label} 缺 {k}（第七十七轮未落地）")
+    if de77 and de77.count("unawaited(_prefetchAcgEpisodes())") != 2:
+        add("E", "detail.dart 两个入口未都预解析精品线路集数")
+    intro_ok = False
+    for cand in ("assets/intro.mp4", "YETVPlusFlutter/assets/intro.mp4"):
+        fp = os.path.join(ROOT, cand)
+        if os.path.isfile(fp) and os.path.getsize(fp) >= 300000:
+            intro_ok = True
+    if not intro_ok:
+        add("E", "缺片头素材 assets/intro.mp4（应为用户上传的 HEVC/MP4，约 363863 字节）")
+    info.append("第七十七轮：片头拼接 / 蓝光 beta / 精品线路优先 / mp4 不转译 检查完成")
 
 
 

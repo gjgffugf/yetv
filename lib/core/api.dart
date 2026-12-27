@@ -925,7 +925,22 @@ class Api {
         );
       }
     }
-    return groups.values.toList();
+    // 【第七十七轮】该线路（ACG 精品）有的动漫优先用它：把网页型源变体
+    // 挪到组里第 1 位。SearchGroup.best == variants.first，详情页默认源、
+    // 海报与集数都随它走，不需要用户再手动切一次。
+    return groups.values.map((g) {
+      final i = g.variants.indexWhere(
+          (v) => v.key == AcgbibiSource.key || v.source == AcgbibiSource.key);
+      if (i <= 0) return g;
+      final vs = List<VideoItem>.from(g.variants);
+      final v = vs.removeAt(i);
+      vs.insert(0, v);
+      return SearchGroup(
+        title: g.title,
+        poster: g.poster.isEmpty ? v.poster : g.poster,
+        variants: vs,
+      );
+    }).toList();
   }
 
   Future<DetailInfo> detail(VideoItem v) async {

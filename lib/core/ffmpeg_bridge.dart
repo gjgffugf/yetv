@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 // 不需要额外 import statistics / session / log / return_code 等子文件，
 // 避免不同 5.x 小版本的导出文件名差异导致编译失败。
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'intro_clip.dart';
 
 /// 内置 FFmpeg 桥接层。
 ///
@@ -176,6 +177,80 @@ class FFmpegBridge {
     await _removeTs(input);
     onProgress(100, '转译完成');
     return out;
+  }
+
+  /// 【第七十七轮】下载完成后把片头拼到**最前面**。
+  ///
+  /// 「不破坏其他时间的内容」的落地方式：
+  ///  - concat demuxer + `-c copy`，主视频的所有 packet 原样写入，
+  ///    只有时间戳整体顺延片头时长，不重编码、不变速、不截断；
+  ///  - 片头预先转成 H.264/AAC（见 IntroClip），两路参数兼容才 copy；
+  ///  - 产物必须不小于原文件，且成功写入后才做「备份→替换→删备份」，
+  ///    任何一步失败都恢复原文件，下载结果不受影响。
+  /// 返回是否真的加上了片头。
+  static Future<bool> prependIntro(String videoPath) async {
+    final File f = File(videoPath);
+    if (!videoPath.toLowerCase().endsWith('.mp4') || !await f.exists()) {
+      return false;
+    }
+    final String? intro = await IntroClip.matchedPath();
+    if (intro == null) return false;
+    final int origLen = await f.length();
+    if (origLen <= 0) return false;
+
+    // 输出与拼接清单都放在成片同目录，避免 cache→Download 跨文件系统
+    // rename 失败；应用已能写该目录（转译产物就在这里）。
+    final String tmpOut = '$videoPath.with_intro.mp4';
+    final String bak = '$videoPath.intro_bak';
+    final File list = File('${f.parent.path}/.yetv_intro_concat.txt');
+
+    String esc(String p) => p.replaceAll("'", "'\\''");
+    try {
+      await list.writeAsString(
+          "file '${esc(intro)}'\nfile '${esc(videoPath)}'\n");
+      // 两路输入都是 MP4（AAC 已是 ASC），不需要 aac_adtstoasc；
+      // 误加会让部分 ffmpeg 版本直接报错退出。
+      final String cmd = '-y -f concat -safe 0 -i "${list.path}" '
+          '-c copy -movflags +faststart "$tmpOut"';
+      final session = await FFmpegKit.execute(cmd);
+      final rc = await session.getReturnCode();
+      final File joined = File(tmpOut);
+      final bool ok = (rc?.getValue() as num?)?.toInt() == 0 &&
+          await joined.exists() &&
+          await joined.length() >= origLen;
+      if (!ok) {
+        try {
+          await joined.delete();
+        } catch (_) {}
+        return false;
+      }
+      // 备份原片 → 新片就位 → 删备份；中途出错恢复原片。
+      try {
+        await f.copy(bak);
+        await f.delete();
+        await joined.rename(videoPath);
+        await File(bak).delete();
+        return true;
+      } catch (_) {
+        final b = File(bak);
+        if (!await f.exists() && await b.exists()) {
+          try {
+            await b.rename(videoPath);
+          } catch (_) {}
+        }
+        return false;
+      }
+    } catch (_) {
+      return false;
+    } finally {
+      try {
+        if (await list.exists()) await list.delete();
+      } catch (_) {}
+      try {
+        final File j = File(tmpOut);
+        if (await j.exists()) await j.delete();
+      } catch (_) {}
+    }
   }
 
   static Future<void> _removeTs(String input) async {
