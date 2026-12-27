@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
+import '../core/haptics.dart';
 
 import 'luna_theme.dart';
 import 'liquid_glass_surface.dart';
@@ -283,7 +283,7 @@ class _LunaFloatingNavigationDockState extends State<LunaFloatingNavigationDock>
     _lens.springTo(position, _followSpring, snap: _reduceMotion);
     final int index = _indexAt(position);
     if (index != _pressedIndex) {
-      HapticFeedback.selectionClick();
+      AppHaptics.selectionClick();
       _pressedIndex = index;
     }
   }
@@ -313,7 +313,7 @@ class _LunaFloatingNavigationDockState extends State<LunaFloatingNavigationDock>
     }
 
     if (commit && finalIndex != widget.selectedIndex) {
-      HapticFeedback.selectionClick();
+      AppHaptics.selectionClick();
       widget.onSelected(finalIndex);
     }
   }
@@ -332,7 +332,7 @@ class _LunaFloatingNavigationDockState extends State<LunaFloatingNavigationDock>
         .clamp(pressed - 1, pressed + 1)
         .clamp(0, _lastIndex);
     if (projected != pressed) {
-      HapticFeedback.selectionClick();
+      AppHaptics.selectionClick();
       _pressedIndex = projected;
     }
   }
@@ -486,7 +486,7 @@ class _LunaFloatingNavigationDockState extends State<LunaFloatingNavigationDock>
                                             accent: widget.accentColor,
                                             onActivate: () {
                                               if (i != widget.selectedIndex) {
-                                                HapticFeedback.selectionClick();
+                                                AppHaptics.selectionClick();
                                                 widget.onSelected(i);
                                               }
                                             },

@@ -51,6 +51,21 @@ class AcgbibiSource {
     lastDiagnosis = s;
   }
 
+  /// 【数字 id → 拼音 en】suggest 同时返回两者；详情页伪静态可能用 en。
+  static final Map<String, String> _enById = <String, String>{};
+  /// 【剧集候选逐项诊断】probe 会打印，一次就能对准真实详情页路径。
+  static String lastEpisodesTrace = '';
+
+  /// HTTP 响应体 + 重定向后的真实 URI（伪静态常把数字 id 重定向到 hex）。
+  static Future<_HttpResult> _getWithUri(String url) async {
+    _ensureDio();
+    final r = await _dio.get<String>(url);
+    if (r.statusCode != 200) {
+      throw StateError('HTTP ${r.statusCode} · ${Uri.parse(url).host}');
+    }
+    return _HttpResult(r.data ?? '', r.realUri);
+  }
+
   static bool _dioReady = false;
   static void _ensureDio() {
     if (_dioReady) return;
@@ -67,14 +82,8 @@ class AcgbibiSource {
   static String marker(String id, int sid, int n) =>
       '$_markerPrefix$id/$sid/$n';
 
-  static Future<String> _get(String url) async {
-    _ensureDio();
-    final r = await _dio.get<String>(url);
-    if (r.statusCode != 200) {
-      throw StateError('HTTP ${r.statusCode} · ${Uri.parse(url).host}');
-    }
-    return r.data ?? '';
-  }
+  static Future<String> _get(String url) async =>
+      (await _getWithUri(url)).body;
 
   static String _absPic(String raw) {
     String s = raw.trim();
@@ -153,6 +162,7 @@ class AcgbibiSource {
         if (linkId.isEmpty || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(linkId)) {
           continue;
         }
+        if (en.isNotEmpty) _enById[linkId] = en;
         out.add(VideoItem(
           key: key,
           source: key,
@@ -281,46 +291,63 @@ class AcgbibiSource {
     if (id.isEmpty || !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
       return <String>[];
     }
-    // hex 形态也保留直接请求播放页的能力（兼容旧 marker 与网页端链接）。
+    final en = _enById[id] ?? '';
+    final hexDirect = RegExp(r'^[0-9a-fA-F]{16,40}$').hasMatch(id) ? id : '';
+    // 【实测修正】suggest 给的是数字 id（18531）或拼音 en，
+    // 旧版拿它拼 /anime/{id}.html 全部落空 → 详情页 0 集。
+    // 站点是 MacCMS 伪静态，标准 play/detail 路由通常重定向到
+    // /anime/{hex}/play/...，Dio 的 realUri 会带回 hex。
     final candidates = <String>[
-      if (RegExp(r'^[0-9a-f]{16,40}$').hasMatch(id))
-        '$base/anime/$id/play/1/1.html',
+      if (hexDirect.isNotEmpty) '$base/anime/$hexDirect/play/1/1.html',
+      '$base/index.php/vod/play/id/$id/sid/1/nid/1.html',
+      '$base/index.php/vod/detail/id/$id.html',
       '$base/anime/$id.html',
       '$base/anime/$id/',
-      '$base/index.php/vod/detail/id/$id.html',
+      if (en.isNotEmpty) ...<String>[
+        '$base/index.php/vod/play/id/$en/sid/1/nid/1.html',
+        '$base/anime/$en.html',
+        '$base/anime/$en/',
+      ],
     ];
+    final trace = StringBuffer();
     for (final u in candidates) {
       try {
-        final html = await _get(u);
-        // 播放页链接形如 /anime/83c1c20587c0759ed65ac76f/play/1/154.html
-        final re = RegExp(
-            r'/anime/([0-9a-f]{16,40})/play/(\d+)/(\d+)\.html',
-            caseSensitive: false);
+        final r = await _getWithUri(u);
+        final html = r.body;
+        final uriHex = _hexFromPath(r.realUri.toString());
+        final pageHex = _playerHex(html) ?? uriHex ??
+            (hexDirect.isNotEmpty ? hexDirect : null);
+        final links = _playLinks(html, pageHex);
+        trace.writeln('  ${Uri.parse(u).path} → ${html.length}字符 / '
+            'real=${r.realUri.path} / 链接${links.length}条 / hex=${pageHex ?? '-'}');
+        if (links.isEmpty) continue;
         final byHex = <String, Map<int, int>>{};
-        for (final m in re.allMatches(html)) {
-          final hex = m.group(1)!;
-          final sid = int.tryParse(m.group(2) ?? '') ?? 1;
-          final n = int.tryParse(m.group(3) ?? '');
-          if (n == null || n <= 0 || n >= 10000) continue;
-          final rec = byHex.putIfAbsent(hex, () => <int, int>{});
-          if (!rec.containsKey(n) || sid == 1) rec[n] = sid;
+        for (final l in links) {
+          final rec = byHex.putIfAbsent(l.hex, () => <int, int>{});
+          if (!rec.containsKey(l.n) || l.sid == 1) rec[l.n] = l.sid;
         }
-        if (byHex.isEmpty) continue;
-        // 取出现次数最多的 hex 作品 id（详情页可能嵌了推荐位链接）。
-        String? bestHex;
-        var bestCount = 0;
-        for (final e in byHex.entries) {
-          if (e.value.length > bestCount) {
-            bestCount = e.value.length;
-            bestHex = e.key;
+        String? bestHex = (pageHex != null && byHex.containsKey(pageHex))
+            ? pageHex
+            : null;
+        if (bestHex == null) {
+          var bestCount = 0;
+          for (final e in byHex.entries) {
+            if (e.value.length > bestCount) {
+              bestCount = e.value.length;
+              bestHex = e.key;
+            }
           }
         }
         if (bestHex == null) continue;
         final rec = byHex[bestHex]!;
         final ns = rec.keys.toList()..sort();
+        lastEpisodesTrace = trace.toString();
         return <String>[for (final n in ns) marker(bestHex, rec[n] ?? 1, n)];
-      } catch (_) {}
+      } catch (e) {
+        trace.writeln('  ${Uri.parse(u).path} → $e');
+      }
     }
+    lastEpisodesTrace = trace.toString();
     return <String>[];
   }
 
@@ -442,6 +469,9 @@ class AcgbibiSource {
     } else {
       final eps = await episodes(r.first);
       sb.writeln('首条「${r.first.title}」(id=${r.first.id}) → ${eps.length} 集');
+      if (eps.isEmpty && lastEpisodesTrace.isNotEmpty) {
+        sb.writeln('剧集候选：\n$lastEpisodesTrace');
+      }
       if (eps.isNotEmpty) {
         try {
           final mp4 = await resolve(eps.first);
@@ -484,6 +514,47 @@ class AcgbibiSource {
     return out;
   }
 
+  /// 从路径里抽 /anime/{hex} 或纯 hex 段。
+  static String? _hexFromPath(String path) => RegExp(
+          r'(?:/anime/|^)([0-9a-fA-F]{16,40})(?:/|$)',
+          caseSensitive: false)
+      .firstMatch(path)
+      ?.group(1);
+
+  /// player_aaaa 里的 "id":"<hex>"（播放页一定带）。
+  static String? _playerHex(String html) => RegExp(
+          r'''"id"\s*:\s*"([0-9a-fA-F]{16,40})"''',
+          caseSensitive: false)
+      .firstMatch(html)
+      ?.group(1);
+
+  /// 抽剧集链接：兼容完整 /anime/{hex}/play/{sid}/{n}.html、
+  /// JS 反转义后的形态、以及详情页里的相对 play/{sid}/{n}.html。
+  static List<_PlayLink> _playLinks(String html, String? fallbackHex) {
+    final s = html.replaceAll('\\/', '/');
+    final links = <_PlayLink>[];
+    final full = RegExp(
+        r'/anime/([0-9a-fA-F]{16,40})/play/(\d+)/(\d+)\.html',
+        caseSensitive: false);
+    for (final m in full.allMatches(s)) {
+      final n = int.tryParse(m.group(3) ?? '');
+      if (n == null || n <= 0 || n >= 10000) continue;
+      links.add(_PlayLink(m.group(1)!,
+          int.tryParse(m.group(2) ?? '') ?? 1, n));
+    }
+    if (links.isEmpty && fallbackHex != null && fallbackHex.isNotEmpty) {
+      final rel = RegExp(
+          r'''(?:href|data-url|data-href)\s*=\s*["']?(?:anime/)?play/(\d+)/(\d+)\.html''',
+          caseSensitive: false);
+      for (final m in rel.allMatches(s)) {
+        final n = int.tryParse(m.group(2) ?? '');
+        if (n == null || n <= 0 || n >= 10000) continue;
+        links.add(_PlayLink(fallbackHex, int.tryParse(m.group(1) ?? '') ?? 1, n));
+      }
+    }
+    return links;
+  }
+
   static String _decrypt(String cipherB64, String ivHex) {
     if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(ivHex)) {
       throw StateError('播放器页 iv 格式错误');
@@ -493,4 +564,17 @@ class AcgbibiSource {
     final e = enc.Encrypter(enc.AES(k, mode: enc.AESMode.cbc, padding: 'PKCS7'));
     return e.decrypt64(cipherB64, iv: iv);
   }
+}
+
+class _HttpResult {
+  final String body;
+  final Uri realUri;
+  const _HttpResult(this.body, this.realUri);
+}
+
+class _PlayLink {
+  final String hex;
+  final int sid;
+  final int n;
+  const _PlayLink(this.hex, this.sid, this.n);
 }

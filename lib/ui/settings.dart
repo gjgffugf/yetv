@@ -470,6 +470,31 @@ class _SettingsPageState extends State<SettingsPage> {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('关闭振动',
+                                      style: TextStyle(
+                                          color: Colors.white, fontSize: 14)),
+                                  const SizedBox(height: 3),
+                                  Text('点按、切页、开关与玻璃按钮不再触发触感反馈',
+                                      style: TextStyle(
+                                          color: c.textSecondary,
+                                          fontSize: 11)),
+                                ],
+                              ),
+                            ),
+                            GlassSwitch(
+                              value: !st.hapticsEnabled,
+                              onChanged: (v) => st.setHapticsEnabled(!v),
+                              activeColor: st.brand,
+                            ),
+                          ],
+                        ),
                       ]),
 
                       const SizedBox(height: kGap),

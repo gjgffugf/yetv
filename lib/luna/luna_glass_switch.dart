@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart';
+import '../core/haptics.dart';
 
 import 'luna_theme.dart';
 import 'luna_glass_motion.dart';
@@ -89,7 +89,7 @@ class _LunaGlassSwitchState extends State<LunaGlassSwitch>
 
   void _handleTap() {
     if (!widget.enabled || widget.onChanged == null) return;
-    HapticFeedback.selectionClick();
+    AppHaptics.selectionClick();
     widget.onChanged!(!widget.value);
   }
 

@@ -249,6 +249,12 @@ class Prefs {
   Future<void> setAcgbibiEnabled(bool v) async =>
       (await sp).setBool('acgbibi_enabled', v);
 
+  /// 【第六十六轮补丁】关闭振动：false 时全局触感反馈短路。
+  Future<bool> get hapticsEnabled async =>
+      (await sp).getBool('haptics_enabled') ?? true;
+  Future<void> setHapticsEnabled(bool v) async =>
+      (await sp).setBool('haptics_enabled', v);
+
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
   Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
 

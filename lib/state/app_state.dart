@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/haptics.dart';
 import '../core/prefs.dart';
 import '../core/models.dart';
 
@@ -14,6 +15,8 @@ class AppState extends ChangeNotifier {
   String role = '';
   int refreshRate = 60;
   bool mergeSearch = true;
+  /// 【第六十六轮补丁】触感反馈，false = 关闭振动
+  bool hapticsEnabled = true;
   int downloadThreads = 1;
   int bundleConcurrency = 2;
   /// 后台读到新公告时置入，MainShell 弹窗后清空。
@@ -69,6 +72,8 @@ class AppState extends ChangeNotifier {
     role = await prefs.role;
     refreshRate = await prefs.refreshRate;
     mergeSearch = await prefs.mergeSearch;
+    hapticsEnabled = await prefs.hapticsEnabled;
+    AppHaptics.enabled = hapticsEnabled;
     downloadThreads = await prefs.downloadThreads;
     bundleConcurrency = await prefs.bundleConcurrency;
     rateBadgeStyle = await prefs.rateBadgeStyle;
@@ -173,6 +178,13 @@ class AppState extends ChangeNotifier {
   Future<void> setMergeSearch(bool v) async {
     mergeSearch = v;
     await prefs.setMergeSearch(v);
+    notifyListeners();
+  }
+
+  Future<void> setHapticsEnabled(bool v) async {
+    hapticsEnabled = v;
+    AppHaptics.enabled = v;
+    await prefs.setHapticsEnabled(v);
     notifyListeners();
   }
 

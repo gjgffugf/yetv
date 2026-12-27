@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
+import '../core/haptics.dart';
 
 import 'luna_theme.dart';
 import 'liquid_glass_surface.dart';
@@ -745,7 +745,7 @@ class _FluidMenuRow extends StatelessWidget {
         splashColor: color.withValues(alpha: .12),
         highlightColor: color.withValues(alpha: .07),
         onTap: () {
-          HapticFeedback.selectionClick();
+          AppHaptics.selectionClick();
           onTap!();
         },
         child: content,

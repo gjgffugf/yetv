@@ -19,7 +19,7 @@
 //   * 按压用 spring 驱动高光强度，不 push 任何 TransformLayer / OpacityLayer。
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../core/haptics.dart';
 
 import '../../luna/luna_glass_switch.dart';
 import '../../luna/luna_theme.dart';
@@ -274,7 +274,7 @@ class _GlassShellState extends State<_GlassShell>
   void _down() {
     if (widget.onTap == null) return;
     _press.value = 1.0;
-    HapticFeedback.selectionClick();
+    AppHaptics.selectionClick();
   }
 
   void _release() {

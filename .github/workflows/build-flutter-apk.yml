@@ -360,7 +360,13 @@ jobs:
           chk ${P}lib/ui/settings.dart "_runAcgbibiProbe" "一键测试 ACG 源"
           chk ${P}lib/ui/search.dart "sourceName: g.variants"
           chk ${P}lib/core/acgbibi_source.dart "suggest 响应片段" "页面链接样例" "宽松 href hex id 兜底" "已知片兑换成功"
-          chk ${P}lib/core/acgbibi_source.dart "[0-9a-f]{16,40})/play" "static String _balancedJson(" "数字 id / 拼音 en"
+          chk ${P}lib/core/acgbibi_source.dart "[0-9a-fA-F]{16,40})/play" "static String _balancedJson(" "数字 id / 拼音 en"
+          # 【第六十七轮】剧集候选多路径 + 关闭振动选项
+          chk ${P}lib/core/acgbibi_source.dart "static Future<_HttpResult> _getWithUri(" "lastEpisodesTrace" "index.php/vod/play/id/"
+          chk ${P}lib/core/haptics.dart "class AppHaptics" "if (!enabled) return;"
+          chk ${P}lib/ui/settings.dart "'关闭振动'"
+          chk ${P}lib/luna/luna_glass_switch.dart "AppHaptics.selectionClick"
+          chk ${P}lib/ui/glass/glass_widgets.dart "AppHaptics.selectionClick"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

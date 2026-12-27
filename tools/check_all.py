@@ -2938,8 +2938,9 @@ def check_ui_and_download_fixes():
                   "Future<String> probe()", "✗ 兑换失败",
                   "suggest 响应片段", "页面链接样例",
                   "宽松 href hex id 兜底", "已知片兑换成功",
-                  "[0-9a-f]{16,40})/play", "static String _balancedJson(",
-                  "数字 id / 拼音 en"):
+                  "[0-9a-fA-F]{16,40})/play", "static String _balancedJson(",
+                  "数字 id / 拼音 en", "static Future<_HttpResult> _getWithUri(",
+                  "lastEpisodesTrace", "index.php/vod/play/id/"):
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（探活/诊断未落地）")
     if ap66 and "AcgbibiSource.lastDiagnosis = '搜索分流异常" not in ap66:
@@ -2951,6 +2952,23 @@ def check_ui_and_download_fixes():
     if sr66 and "sourceName: g.variants" not in sr66:
         add("E", "search.dart 未给合并组标出 ACG 精品来源名")
     info.append("第六十六轮补丁：ACG 源可见诊断 / 一键探活 / 合并组来源名 检查完成")
+    # ---- 第六十七轮：关闭振动选项 ----
+    hp = _read(F("lib/core/haptics.dart", "YETVPlusFlutter/lib/core/haptics.dart"))
+    if hp and ("class AppHaptics" not in hp or "static bool enabled" not in hp):
+        add("E", "haptics.dart 缺全局触感反馈开关")
+    if hp and "if (!enabled) return;" not in hp:
+        add("E", "haptics.dart 关闭时未短路")
+    for rel in ("lib/luna/luna_glass_switch.dart",
+                "lib/luna/luna_floating_navigation_dock.dart",
+                "lib/ui/glass/glass_widgets.dart"):
+        body = _read(F(rel, "YETVPlusFlutter/" + rel))
+        if body and "HapticFeedback.selectionClick" in body:
+            add("E", f"{rel} 仍直接调用 HapticFeedback，关闭振动会失效")
+        if body and "AppHaptics.selectionClick" not in body:
+            add("E", f"{rel} 未接入 AppHaptics")
+    if se66 and "'关闭振动'" not in se66:
+        add("E", "settings.dart 缺关闭振动选项")
+    info.append("第六十七轮：剧集候选多路径 + 关闭振动选项 检查完成")
 
 
 

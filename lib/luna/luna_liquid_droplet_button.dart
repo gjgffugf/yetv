@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/services.dart';
+import '../core/haptics.dart';
 
 import 'luna_theme.dart';
 import 'liquid_glass_surface.dart';
@@ -431,7 +431,7 @@ class _LunaLiquidDropletButtonState<T> extends State<LunaLiquidDropletButton<T>>
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () {
-                              HapticFeedback.selectionClick();
+                              AppHaptics.selectionClick();
                               _close();
                             },
                             child: Center(
@@ -629,7 +629,7 @@ class _DropletMenuRow extends StatelessWidget {
         splashColor: color.withValues(alpha: 0.12),
         highlightColor: color.withValues(alpha: 0.07),
         onTap: () {
-          HapticFeedback.selectionClick();
+          AppHaptics.selectionClick();
           onTap!();
         },
         child: content,

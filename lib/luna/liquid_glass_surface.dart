@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
+import '../core/haptics.dart';
 
 import 'luna_theme.dart';
 
@@ -890,7 +890,7 @@ class _LiquidGlassCircleButtonState extends State<LiquidGlassCircleButton>
   }
 
   void _handleTap() {
-    HapticFeedback.selectionClick();
+    AppHaptics.selectionClick();
     if (_tickersEnabled && _isAppActive) {
       _impulseController.forward(from: 0.0);
     }
@@ -1212,7 +1212,7 @@ class _LiquidGlassCardState extends State<LiquidGlassCard>
         onTap: widget.onTap == null
             ? null
             : () {
-                HapticFeedback.selectionClick();
+                AppHaptics.selectionClick();
                 widget.onTap!();
               },
         child: content,
