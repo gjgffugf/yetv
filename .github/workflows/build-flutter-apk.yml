@@ -179,20 +179,27 @@ jobs:
             echo "::error::download_service.dart 残留未使用 _api 字段（unused_field）"
             MISS=1
           fi
-          # 【第六十三轮】命名冲突修复 + 腾讯视立方内核
-          chk ${P}lib/core/prefs.dart "playbackKernelKeys" "Future<String> get playbackKernel" "tencentLicenceUrl"
-          chk ${P}lib/state/app_state.dart "String playbackKernel = 'exo';" "setPlaybackKernel(String v)"
-          chk ${P}lib/core/tencent_playback.dart "class TencentPlayback" "com.yetvplus.tencent/player" "startTimeout"
-          chk ${P}lib/ui/settings.dart "_card(c, '播放内核'" "腾讯视立方 License"
-          chk ${P}lib/ui/player.dart "required this.playerAspect," "_fallbackToExo()" "_tencentVideoLayer()" "AndroidView(" "_applySeek(Duration d)" "tencentMode: _tencentMode"
-          chk ${P}android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt "TENCENT_CHANNEL =" "startTencent" "applyLicence" "pushState"
-          chk ${P}android/app/build.gradle.kts "com.tencent.liteav:LiteAVSDK_Player"
+          # 【第六十四轮】腾讯内核已移除，命名冲突修复与 r62 功能保留
+          chk ${P}lib/ui/player.dart "required this.playerAspect," "_setSuperScale(String v)" "_checkNetworkThenStart()" "M3u8AdFilter.prepare(playUrl)" "_applySeek(Duration d)"
+          chk ${P}android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt '"setSuperResolution" ->'
           if grep -qF "final String playRatio;" ${P}lib/ui/player.dart; then
             echo "::error::播放页回归 String playRatio 字段（与 double 进度比同名）"
             MISS=1
           fi
           if grep -qF "import 'prefs.dart';" ${P}lib/core/download_service.dart; then
             echo "::error::download_service.dart 回归未使用 import"
+            MISS=1
+          fi
+          if [ -f ${P}lib/core/tencent_playback.dart ]; then
+            echo "::error::腾讯内核封装 tencent_playback.dart 仍存在"
+            MISS=1
+          fi
+          if grep -rqE "TENCENT_|Tencent|tencent|LiteAVSDK|playbackKernel|TXVodPlayer|AndroidView\(" ${P}lib ${P}android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt ${P}android/app/build.gradle.kts; then
+            echo "::error::仍残留腾讯内核标识（r64 未清理干净）"
+            MISS=1
+          fi
+          if grep -qF "kBuildRound = 'r63'" ${P}lib/core/update.dart; then
+            echo "::error::构建轮次仍是 r63"
             MISS=1
           fi
           # 【第六十二轮】右上角 80% 侧边栏 / 超分超帧 / 播放比例 / 数据来源
@@ -321,7 +328,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第六十三轮（playRatio 命名冲突修复 / 腾讯视立方内核 + 失败回退 Exo / 侧边栏 / 超分超帧 / 播放比例 / 数据来源 / 转译零联网）"
+          echo "✓ 源码自证通过：第六十四轮（腾讯内核移除干净 / playRatio 命名冲突修复保留 / 侧边栏 / 超分超帧 / 播放比例 / 数据来源 / 转译零联网）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

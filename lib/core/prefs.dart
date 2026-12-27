@@ -220,24 +220,6 @@ class Prefs {
     'https://m.douban.cmliusssn.net',
   ];
 
-  // ---- 【第六十三轮】播放内核：Exo(video_player) / 腾讯视立方 TXVodPlayer ----
-  static const List<String> playbackKernelKeys = <String>['exo', 'tencent'];
-  static const List<String> playbackKernelLabels = <String>['Exo', '腾讯'];
-  Future<String> get playbackKernel async =>
-      (await sp).getString('playback_kernel') ?? 'exo';
-  Future<void> setPlaybackKernel(String v) async => (await sp).setString(
-      'playback_kernel', playbackKernelKeys.contains(v) ? v : 'exo');
-
-  /// 腾讯视立方播放器 License（可选；未配置时内核起播会失败并自动回退 Exo）
-  Future<String> get tencentLicenceUrl async =>
-      (await sp).getString('tencent_licence_url') ?? '';
-  Future<void> setTencentLicenceUrl(String v) async =>
-      (await sp).setString('tencent_licence_url', v.trim());
-  Future<String> get tencentLicenceKey async =>
-      (await sp).getString('tencent_licence_key') ?? '';
-  Future<void> setTencentLicenceKey(String v) async =>
-      (await sp).setString('tencent_licence_key', v.trim());
-
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
   Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
 

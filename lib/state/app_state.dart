@@ -26,10 +26,6 @@ class AppState extends ChangeNotifier {
   /// 播放器超分超帧 / 播放比例（播放页右上角侧边栏设置）
   String superScale = 'auto';
   String playRatio = '适应';
-  /// 【第六十三轮】播放内核 / 腾讯 License（可选）
-  String playbackKernel = 'exo';
-  String tencentLicenceUrl = '';
-  String tencentLicenceKey = '';
   /// 全屏播放时为 true：全局下载圆环此时隐藏
   bool fullscreenActive = false;
   String bgPath = '';
@@ -79,9 +75,6 @@ class AppState extends ChangeNotifier {
     dataSource = await prefs.dataSource;
     superScale = await prefs.superScale;
     playRatio = await prefs.playRatio;
-    playbackKernel = await prefs.playbackKernel;
-    tencentLicenceUrl = await prefs.tencentLicenceUrl;
-    tencentLicenceKey = await prefs.tencentLicenceKey;
     bgPath = await prefs.bgPath;
     bgDim = await prefs.bgDim;
     siteName = await prefs.siteName;
@@ -120,20 +113,6 @@ class AppState extends ChangeNotifier {
   Future<void> setPlayRatio(String v) async {
     playRatio = Prefs.playRatioOptions.contains(v) ? v : '适应';
     await prefs.setPlayRatio(playRatio);
-    notifyListeners();
-  }
-
-  Future<void> setPlaybackKernel(String v) async {
-    playbackKernel = Prefs.playbackKernelKeys.contains(v) ? v : 'exo';
-    await prefs.setPlaybackKernel(playbackKernel);
-    notifyListeners();
-  }
-
-  Future<void> setTencentLicence(String url, String key) async {
-    tencentLicenceUrl = url.trim();
-    tencentLicenceKey = key.trim();
-    await prefs.setTencentLicenceUrl(tencentLicenceUrl);
-    await prefs.setTencentLicenceKey(tencentLicenceKey);
     notifyListeners();
   }
 

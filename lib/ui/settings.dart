@@ -29,11 +29,6 @@ class _SettingsPageState extends State<SettingsPage> {
   final _picker = ImagePicker();
   late final TextEditingController _proxyCtrl = TextEditingController(
       text: context.read<AppState>().doubanProxyBase);
-  /// 【第六十三轮】腾讯视立方 License（可选）
-  late final TextEditingController _licUrlCtrl = TextEditingController(
-      text: context.read<AppState>().tencentLicenceUrl);
-  late final TextEditingController _licKeyCtrl = TextEditingController(
-      text: context.read<AppState>().tencentLicenceKey);
   bool _probing = false;
   List<DoubanProbe> _probes = <DoubanProbe>[];
   int _rateCacheCount = 0;
@@ -51,8 +46,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
-    _licUrlCtrl.dispose();
-    _licKeyCtrl.dispose();
     _proxyCtrl.dispose();
     super.dispose();
   }
@@ -494,82 +487,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
                       const SizedBox(height: kGap),
 
-                      // 【第六十三轮】播放内核：Exo / 腾讯视立方
-                      _card(c, '播放内核', [
-                        Text('切换解码播放内核，失败自动回退 Exo',
-                            style: TextStyle(
-                                color: c.textSecondary, fontSize: 12)),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: List<Widget>.generate(2, (int i) {
-                            final String key = Prefs.playbackKernelKeys[i];
-                            final bool on = st.playbackKernel == key;
-                            return GlassCard(
-                              radius: 16,
-                              blur: 0,
-                              centerContent: true,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 8),
-                              color: on ? st.brand.withOpacity(0.26) : null,
-                              onTap: () => st.setPlaybackKernel(key),
-                              child: Text(
-                                '${on ? '✓ ' : ''}${Prefs.playbackKernelLabels[i]}',
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: on ? st.brand : c.textPrimary,
-                                    fontWeight: on
-                                        ? FontWeight.bold
-                                        : FontWeight.normal),
-                              ),
-                            );
-                          }),
-                        ),
-                        if (st.playbackKernel == 'tencent') ...[
-                          const SizedBox(height: 10),
-                          Text('腾讯视立方 License（未配置会黑屏并回退 Exo）',
-                              style: TextStyle(
-                                  color: c.textSecondary, fontSize: 11)),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _licUrlCtrl,
-                            onSubmitted: (_) => st.setTencentLicence(
-                                _licUrlCtrl.text, _licKeyCtrl.text),
-                            style: TextStyle(
-                                color: c.textPrimary, fontSize: 12),
-                            decoration: _licDeco('License URL'),
-                          ),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _licKeyCtrl,
-                            onSubmitted: (_) => st.setTencentLicence(
-                                _licUrlCtrl.text, _licKeyCtrl.text),
-                            style: TextStyle(
-                                color: c.textPrimary, fontSize: 12),
-                            decoration: _licDeco('License Key'),
-                          ),
-                          const SizedBox(height: 6),
-                          GlassTextButton(
-                            onPressed: () => st.setTencentLicence(
-                                _licUrlCtrl.text, _licKeyCtrl.text),
-                            child: Text('保存 License',
-                                style: TextStyle(
-                                    color: st.brand, fontSize: 12)),
-                          ),
-                        ],
-                        const SizedBox(height: 6),
-                        Text(
-                          st.playbackKernel == 'tencent'
-                              ? '腾讯视频同款播放内核（LiteAVSDK_Player / TXVodPlayer），支持 HLS 与倍速；起播失败或超时自动用 Exo 按当前进度续播'
-                              : 'ExoPlayer（AndroidX Media3），当前 video_player 默认内核，兼容性最好',
-                          style: TextStyle(
-                              color: c.textSecondary, fontSize: 11),
-                        ),
-                      ]),
-
-                      const SizedBox(height: kGap),
-
                       // 【第六十二轮】数据来源：服务端 / 直连
                       _card(c, '数据来源', [
                         Text('影视海报、榜单数据从哪里取',
@@ -783,18 +700,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   /// 统一卡片：Luna 原版 LiquidGlassCard，纯折射无实色底。
-  InputDecoration _licDeco(String hint) => InputDecoration(
-        isDense: true,
-        hintText: hint,
-        hintStyle: const TextStyle(color: Colors.white38, fontSize: 11),
-        filled: true,
-        fillColor: Colors.white.withOpacity(0.08),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
-      );
-
   Widget _card(AppColors c, String title, List<Widget> children) => ElasticIn(
         child: GlassCard(
           radius: 18,
