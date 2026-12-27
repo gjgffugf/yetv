@@ -3295,6 +3295,21 @@ def check_ui_and_download_fixes():
             if k in de79:
                 add("E", f"detail.dart 仍含 {k}（复制错误详情按钮应已删除）")
     info.append("第七十九轮：mp4 成片回到公共 Download / 删除复制报错按钮 检查完成")
+    # ---- 第八十轮：首次进入详情页保持集数加载动画 / 解析中态 ----
+    de80 = _read(F("lib/ui/detail.dart",
+                   "YETVPlusFlutter/lib/ui/detail.dart"))
+    if de80:
+        for k in ("bool _acgLoading = false;", "await _fetchDetail().timeout(",
+                  "const Duration(seconds: 8)", "'解析中…'", "hasPending",
+                  "CircleLoading(", "text: '正在解析剧集…'"):
+            if k not in de80:
+                add("E", f"detail.dart 缺 {k}（第八十轮加载动画未落地）")
+        # 旧 bug：_init 里先关 _loading 再 await _fetchDetail()
+        old = ("_lockPoster();\n      setState(() => _loading = false);\n"
+               "      if (_episodes.isEmpty) await _fetchDetail();")
+        if old in de80:
+            add("E", "detail.dart 仍提前关 _loading，首次进入看不到加载动画")
+    info.append("第八十轮：首次进入详情页集数加载动画 / ACG 解析中态 检查完成")
 
 
 

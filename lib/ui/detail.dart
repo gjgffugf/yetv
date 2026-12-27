@@ -31,6 +31,9 @@ class _DetailPageState extends State<DetailPage> {
   DetailInfo _info = const DetailInfo();
   bool _loading = true;
   bool _switching = false;
+  /// 【第八十轮】精品线路集数后台解析中：按钮显示「解析中…」而非
+  /// 误导性的「0集」，与选集区加载动画同一个生命周期。
+  bool _acgLoading = false;
   String _error = '';
   String _lockedPoster = ''; // 切源不换海报
   int _segStart = 0;
@@ -95,8 +98,19 @@ class _DetailPageState extends State<DetailPage> {
       _variant = st.navVariantIndex.clamp(0, g.variants.length - 1);
       _info = DetailInfo(item: g.best, episodes: g.best.episodes);
       _lockPoster();
-      setState(() => _loading = false);
-      if (_episodes.isEmpty) await _fetchDetail();
+      // 【第八十轮】首次进入保留「正在解析剧集…」加载动画直到集数就绪。
+      // 旧版在 await _fetchDetail() 之前就把 _loading 关掉，详情页第一眼
+      // 直接给出 0集按钮 + 空选集区，看起来像坏了。海报/标题/简介由
+      // _info 立即渲染，不阻塞首屏，也不增加任何渲染层。
+      if (_episodes.isNotEmpty) {
+        if (mounted) setState(() => _loading = false);
+      } else {
+        try {
+          await _fetchDetail().timeout(const Duration(seconds: 8),
+              onTimeout: () {});
+        } catch (_) {}
+        if (mounted) setState(() => _loading = false);
+      }
       // 【第七十七轮】进详情页就解析精品线路集数，不用等用户切到该源。
       unawaited(_prefetchAcgEpisodes());
       return;
@@ -137,20 +151,32 @@ class _DetailPageState extends State<DetailPage> {
   /// 【第七十七轮】进入详情页即后台解析 ACG 精品线路集数并回填按钮，
   /// 不阻塞首屏；切源时 `episodes` 已非空，无需再等一次网络往返。
   Future<void> _prefetchAcgEpisodes() async {
-    for (int i = 0; i < _variants.length; i++) {
-      final VideoItem v = _variants[i];
-      if (v.key != AcgbibiSource.key && v.source != AcgbibiSource.key) continue;
-      if (v.episodes.isNotEmpty) continue;
-      try {
-        final DetailInfo d = await widget.api.detail(v);
-        if (!mounted || d.episodes.isEmpty || i >= _variants.length) continue;
-        setState(() {
-          _variants[i] = _variants[i].copyWith(episodes: d.episodes);
-          if (i == _variant) {
-            _info = DetailInfo(item: _info.item, episodes: d.episodes);
-          }
-        });
-      } catch (_) {}
+    final bool hasPending = _variants.any((v) =>
+        (v.key == AcgbibiSource.key || v.source == AcgbibiSource.key) &&
+        v.episodes.isEmpty);
+    if (!hasPending) return;
+    if (mounted) setState(() => _acgLoading = true);
+    try {
+      for (int i = 0; i < _variants.length; i++) {
+        final VideoItem v = _variants[i];
+        if (v.key != AcgbibiSource.key && v.source != AcgbibiSource.key) continue;
+        if (v.episodes.isNotEmpty) continue;
+        try {
+          final DetailInfo d = await widget.api
+              .detail(v)
+              .timeout(const Duration(seconds: 8),
+                  onTimeout: () => const DetailInfo());
+          if (!mounted || d.episodes.isEmpty || i >= _variants.length) continue;
+          setState(() {
+            _variants[i] = _variants[i].copyWith(episodes: d.episodes);
+            if (i == _variant) {
+              _info = DetailInfo(item: _info.item, episodes: d.episodes);
+            }
+          });
+        } catch (_) {}
+      }
+    } finally {
+      if (mounted) setState(() => _acgLoading = false);
     }
   }
 
@@ -410,6 +436,11 @@ class _DetailPageState extends State<DetailPage> {
                                 // 常驻「蓝光 beta」小角标，不参与点击判定。
                                 final bool acg = v.key == AcgbibiSource.key ||
                                     v.source == AcgbibiSource.key;
+                                // 【第八十轮】后台解析期间不显示误导性的「0集」。
+                                final String count =
+                                    (acg && _acgLoading && v.episodes.isEmpty)
+                                        ? '解析中…'
+                                        : '${v.episodes.length}集';
                                 return GlassCard(
                                   radius: 16,
                                   blur: 0,
@@ -426,7 +457,7 @@ class _DetailPageState extends State<DetailPage> {
                                         padding: EdgeInsets.only(top: acg ? 9 : 0),
                                         child: IntrinsicWidth(
                                           child: Text(
-                                            '${sourceDisplayName(v.key, v.source, st.sourceNames)} · ${v.episodes.length}集',
+                                            '${sourceDisplayName(v.key, v.source, st.sourceNames)} · $count',
                                             style: TextStyle(
                                               color: active
                                                   ? Colors.white
