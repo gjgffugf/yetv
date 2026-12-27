@@ -63,6 +63,10 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
+    // 【第六十三轮】腾讯视立方播放器（TXVodPlayer）。固定版本避免
+    // latest.release 在 CI 漂移；SDK 类由 MainActivity 反射调用，
+    // 版本差异不会导致 Kotlin 编译失败，起播失败会自动回退 Exo。
+    implementation("com.tencent.liteav:LiteAVSDK_Player:8.5.290009")
 }
 
 flutter {

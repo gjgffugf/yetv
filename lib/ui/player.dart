@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/prefs.dart';
 import '../core/download_service.dart';
 import '../core/m3u8_ad_filter.dart';
+import '../core/tencent_playback.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
@@ -84,6 +85,10 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _showSettingsPanel = false;
   String _superScale = 'auto';
   String _playRatio = '适应';
+  /// 【第六十三轮】腾讯视立方内核（Exo 仍走 _ctrl）
+  bool _tencentMode = false;
+  TencentPlayback? _tencent;
+  bool _tencentResumeDone = false;
   static const double _longPressSpeed = 2.0;
 
   // ---- 【第二十九轮】长按 0.25s + 左右滑动精确调进度 ----
@@ -145,26 +150,92 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     unawaited(_loadProgress());
+    _tencent = TencentPlayback();
+    _tencent!.value.addListener(_onTencentState);
     unawaited(_loadPlayerPrefs());
   }
+
+  // 【第六十三轮】控制条统一取值：Exo 走 _ctrl，腾讯走 _tencent.value。
+  Duration get _pos => _tencentMode
+      ? (_tencent?.value.value.position ?? Duration.zero)
+      : (_ctrl?.value.position ?? Duration.zero);
+  Duration get _dur => _tencentMode
+      ? (_tencent?.value.value.duration ?? Duration.zero)
+      : (_ctrl?.value.duration ?? Duration.zero);
+  bool get _playing => _tencentMode
+      ? (_tencent?.value.value.isPlaying ?? false)
+      : (_ctrl?.value.isPlaying ?? false);
+  bool get _initialized => _tencentMode
+      ? (_tencent?.value.value.initialized ?? false)
+      : (_ctrl?.value.isInitialized ?? false);
 
   /// 【第六十二轮】读播放器设置并把超分档位下发给原生层。
   /// 原生未实现该通道时静默忽略，不影响播放；播放比例纯 Dart 生效。
   Future<void> _loadPlayerPrefs() async {
     final String scale = await widget.prefs.superScale;
     final String ratio = await widget.prefs.playRatio;
+    final String kernel = await widget.prefs.playbackKernel;
     if (_disposed) return;
     setState(() {
       _superScale = scale;
       _playRatio = ratio;
+      _tencentMode = kernel == 'tencent';
     });
     final st = context.read<AppState>();
     await st.setSuperScale(scale);
     await st.setPlayRatio(ratio);
+    await st.setPlaybackKernel(kernel);
     try {
       await _channel.invokeMethod('setSuperResolution',
           <String, dynamic>{'mode': scale});
     } catch (_) {}
+    if (_tencentMode) {
+      await _tencent!.configureLicence(
+          await widget.prefs.tencentLicenceUrl,
+          await widget.prefs.tencentLicenceKey);
+    }
+  }
+
+  /// 原生 250ms 一次回传状态：驱动控制条、进度和缓冲提示。
+  void _onTencentState() {
+    if (_disposed || !_tencentMode) return;
+    final TencentValue v = _tencent!.value.value;
+    if (v.initialized && !_tencentResumeDone) {
+      _tencentResumeDone = true;
+      _resumeTencent();
+    }
+    if (!mounted) return;
+    setState(() {
+      _buffering = v.initialized && !v.isPlaying && v.error.isEmpty;
+      _step = v.error.isNotEmpty ? v.error : (_buffering ? '正在缓冲…' : '');
+    });
+  }
+
+  Future<void> _resumeTencent() async {
+    if (widget.offline) return;
+    final p = await widget.prefs.getProgress(widget.videoKey, _index,
+        title: widget.title);
+    final d = _tencent?.value.value.duration ?? Duration.zero;
+    if (p > 0.02 && p < 0.95 && d.inMilliseconds > 0) {
+      await _tencent!.seek(Duration(
+          milliseconds: (d.inMilliseconds * p).round()));
+    }
+  }
+
+  /// 【第六十三轮】腾讯内核起播失败 / 无 License / 超时 → 自动回退 Exo，
+  /// 先把当前进度落盘，Exo 分支的续播逻辑会按它接着播。
+  Future<void> _fallbackToExo() async {
+    if (!_tencentMode || _disposed) return;
+    _tencentMode = false;
+    _tencentResumeDone = false;
+    try { _saveProgress(); } catch (_) {}
+    await _tencent?.stop();
+    if (_disposed || _leaving) return;
+    if (mounted) {
+      setState(() => _step = '腾讯内核不可用，已回退 Exo');
+      _flashBanner('已回退 Exo', ms: 1600);
+    }
+    await _start();
   }
 
   Future<void> _setSuperScale(String v) async {
@@ -258,6 +329,25 @@ class _PlayerPageState extends State<PlayerPage> {
     // 去广告是网络请求，期间用户极可能已经返回：这里必须停手，
     // 否则下面会在已销毁的页面上创建 controller 并 play()。
     if (_disposed || _leaving) return;
+
+    // 【第六十三轮】腾讯视立方内核：仅在线 HLS/直链启用，离线本地文件仍走
+    // Exo（file controller 更稳）。SDK 不可用 / 无 License 时 available()=false
+    // 直接走 Exo，不打扰用户。
+    final bool useTencent = _tencentMode && !widget.offline &&
+        _tencent != null && await _tencent!.available();
+    if (useTencent) {
+      await old?.dispose();
+      _ctrl = null;
+      _tencentResumeDone = false;
+      if (mounted) setState(() => _step = '腾讯内核正在起播…');
+      await _tencent!.start(playUrl, fallback: _fallbackToExo);
+      await _tencent!.setSuperScale(_superScale);
+      if (mounted) {
+        setState(() => _buffering = true);
+        _resetHideTimer();
+      }
+      return;
+    }
 
     // 离线播放用 file controller；在线才走 networkUrl + UA/Referer
     final c = widget.offline
@@ -370,10 +460,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 【第四十六轮】把「当前集当前位置」立刻落盘并同步到选集按钮。
   /// 定时器、切集前、退出页前都走这一条，避免最后一段 5 秒窗口永远丢。
   void _saveProgress() {
-    final c = _ctrl;
-    if (c == null || !c.value.isInitialized || c.value.duration.inMilliseconds <= 0) return;
-    final p = (c.value.position.inMilliseconds / c.value.duration.inMilliseconds)
-        .clamp(0.0, 1.0);
+    if (!_initialized || _dur.inMilliseconds <= 0) return;
+    final p = (_pos.inMilliseconds / _dur.inMilliseconds).clamp(0.0, 1.0);
     unawaited(widget.prefs.setProgress(widget.videoKey, _index, p,
         title: widget.title));
     // 让播放页自己的选集按钮实时跟上（旧版只写磁盘、界面不刷新）。
@@ -385,6 +473,23 @@ class _PlayerPageState extends State<PlayerPage> {
           title: widget.title));
     }
     _writeWatchRecord();
+  }
+
+  /// 【第六十三轮】倍速 / seek 按内核分流。
+  Future<void> _applySpeed(double v) async {
+    if (_tencentMode) {
+      await _tencent?.setSpeed(v);
+    } else {
+      await _ctrl?.setPlaybackSpeed(v);
+    }
+  }
+
+  Future<void> _applySeek(Duration d) async {
+    if (_tencentMode) {
+      await _tencent?.seek(d);
+    } else {
+      await _ctrl?.seekTo(d);
+    }
   }
 
   String _speedText(double v) =>
@@ -400,19 +505,19 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Future<void> _setSpeed(double v) async {
     _playbackSpeed = v;
-    await _ctrl?.setPlaybackSpeed(v);
+    await _applySpeed(v);
     if (mounted) setState(() => _showSpeedMenu = false);
     _flashBanner('${_speedText(v)}倍播放');
   }
 
   Future<void> _onLongPressStart() async {
-    await _ctrl?.setPlaybackSpeed(_longPressSpeed);
+    await _applySpeed(_longPressSpeed);
     _bannerTimer?.cancel();
     if (mounted) setState(() => _speedBanner = '${_speedText(_longPressSpeed)}倍播放');
   }
 
   Future<void> _onLongPressEnd() async {
-    await _ctrl?.setPlaybackSpeed(_playbackSpeed);
+    await _applySpeed(_playbackSpeed);
     if (mounted) setState(() => _speedBanner = '');
   }
 
@@ -420,7 +525,7 @@ class _PlayerPageState extends State<PlayerPage> {
   void _onSeekDown(PointerDownEvent e) {
     _suppressTapUntil = 0;
     _seekBanner = '';
-    if (_locked || _ctrl == null || !_ctrl!.value.isInitialized) return;
+    if (_locked || !_initialized) return;
     _seekDownPos = e.position;
     _seekArmed = false;
     _seekDragging = false;
@@ -444,18 +549,17 @@ class _PlayerPageState extends State<PlayerPage> {
       }
       return;
     }
-    final c = _ctrl;
-    if (c == null || !c.value.isInitialized || width <= 0) return;
+    if (!_initialized || width <= 0) return;
     if (!_seekDragging) {
       _seekDragging = true;
       _bannerTimer?.cancel();
       _speedBanner = '';
-      c.setPlaybackSpeed(_playbackSpeed); // 退出临时 2.0x，别边拖边快放
+      _applySpeed(_playbackSpeed); // 退出临时 2.0x，别边拖边快放
     }
     _seekBaseMs = _seekBaseMs < 0
-        ? c.value.position.inMilliseconds
+        ? _pos.inMilliseconds
         : _seekBaseMs;
-    final Duration dur = c.value.duration;
+    final Duration dur = _dur;
     // 滑过整屏 ≈ 全片 1/4；短片保底 0.2s/px，保证「精确」而不是一滑到底
     final double secPerPx =
         math.max(0.2, dur.inSeconds / (width * 4.0));
@@ -472,8 +576,8 @@ class _PlayerPageState extends State<PlayerPage> {
   /// 松手：真正 seek 到目标；提示立即消失（用户要求「松手不提示」）。
   void _onSeekUp(PointerUpEvent e) {
     _longPressTimer?.cancel();
-    if (_seekDragging && _ctrl != null && _ctrl!.value.isInitialized) {
-      _ctrl!.seekTo(_seekTarget);
+    if (_seekDragging && _initialized) {
+      _applySeek(_seekTarget);
     }
     _finishSeekGesture();
   }
@@ -491,7 +595,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_seekArmed && !_seekDragging) {
       _onLongPressEnd(); // 纯长按：恢复倍速、清顶部 banner
     } else if (_seekDragging) {
-      _ctrl?.setPlaybackSpeed(_playbackSpeed);
+      _applySpeed(_playbackSpeed);
     }
     _seekBanner = '';
     _seekArmed = false;
@@ -526,12 +630,11 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   void _onDoubleTapPlayPause() {
-    final c = _ctrl;
-    if (c == null) return;
-    if (c.value.isPlaying) {
-      c.pause();
+    if (!_initialized) return;
+    if (_playing) {
+      if (_tencentMode) { _tencent?.pause(); } else { _ctrl?.pause(); }
     } else {
-      c.play();
+      if (_tencentMode) { _tencent?.play(); } else { _ctrl?.play(); }
       _resetHideTimer();
     }
     setState(() {});
@@ -624,8 +727,12 @@ class _PlayerPageState extends State<PlayerPage> {
   void _onRouteStatus(AnimationStatus s) {
     if (s == AnimationStatus.reverse || s == AnimationStatus.dismissed) {
       _leaving = true;
-      final c = _ctrl;
-      if (c != null && c.value.isInitialized) unawaited(c.pause());
+      if (_tencentMode) {
+        unawaited(_tencent?.pause() ?? Future<void>.value());
+      } else {
+        final c = _ctrl;
+        if (c != null && c.value.isInitialized) unawaited(c.pause());
+      }
     } else if (s == AnimationStatus.forward) {
       // 手势返回被取消（iOS 侧滑回弹）：允许后续 _start 继续
       _leaving = false;
@@ -641,8 +748,12 @@ class _PlayerPageState extends State<PlayerPage> {
       context.read<AppState>().setFullscreen(false);
     } catch (_) {}
     // 先暂停再释放，避免 dispose 与 ExoPlayer 释放竞态时留一段尾音。
-    final c0 = _ctrl;
-    if (c0 != null && c0.value.isInitialized) unawaited(c0.pause());
+    if (_tencentMode) {
+      unawaited(_tencent?.pause() ?? Future<void>.value());
+    } else {
+      final c0 = _ctrl;
+      if (c0 != null && c0.value.isInitialized) unawaited(c0.pause());
+    }
     // 【第四十六轮】退出播放页前把最后一段进度落盘：5 秒定时器在
     // dispose 里被 cancel，若用户正好在两次 tick 之间返回，这一段永远丢，
     // 回详情页看集数按钮就是「进度不生效」。fire-and-forget 即可，
@@ -655,6 +766,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _netSub?.cancel();
     _ctrl?.removeListener(_onTick);
     _ctrl?.dispose();
+    _tencent?.value.removeListener(_onTencentState);
+    _tencent?.dispose();
     _progress.dispose();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -909,18 +1022,26 @@ class _PlayerPageState extends State<PlayerPage> {
             _controls = true;
           }),
       onPlayPause: () {
-        if (ctrl == null) return;
-        if (ctrl.value.isPlaying) {
-          ctrl.pause();
+        if (!_initialized) return;
+        if (_playing) {
+          if (_tencentMode) {
+            _tencent?.pause();
+          } else {
+            _ctrl?.pause();
+          }
         } else {
-          ctrl.play();
+          if (_tencentMode) {
+            _tencent?.play();
+          } else {
+            _ctrl?.play();
+          }
           _resetHideTimer();
         }
         setState(() {});
       },
       onSeek: (r) async {
-        if (ctrl == null || duration.inMilliseconds <= 0) return;
-        await ctrl.seekTo(
+        if (duration.inMilliseconds <= 0) return;
+        await _applySeek(
             Duration(milliseconds: (duration.inMilliseconds * r).round()));
         _resetHideTimer();
       },
@@ -928,7 +1049,7 @@ class _PlayerPageState extends State<PlayerPage> {
       // 【第六十二轮】右上角设置按钮 / 80% 侧边栏
       showSettingsPanel: _showSettingsPanel,
       superScale: _superScale,
-      playRatio: _playRatio,
+      playerAspect: _playRatio,
       onOpenSettings: () => setState(() {
             _showSettingsPanel = true;
             _showSpeedMenu = false;
@@ -940,6 +1061,9 @@ class _PlayerPageState extends State<PlayerPage> {
       },
       onSuperScaleChanged: _setSuperScale,
       onPlayRatioChanged: _setPlayRatio,
+      // 【第六十三轮】内核模式 / 播放态
+      tencentMode: _tencentMode,
+      isPlaying: _playing,
     );
   }
 
@@ -948,12 +1072,19 @@ class _PlayerPageState extends State<PlayerPage> {
     final st = context.watch<AppState>();
     final c = AppColors(st.darkMode);
     final ctrl = _ctrl;
-    final value = ctrl?.value;
-    final duration = value?.duration ?? Duration.zero;
-    final position = value?.position ?? Duration.zero;
-    final buffered = (value != null && value.buffered.isNotEmpty)
-        ? value.buffered.last.end
-        : Duration.zero;
+    // 【第六十三轮】腾讯内核下控制条读原生回传的状态，口径与 Exo 一致。
+    final TencentValue? tv = _tencentMode ? _tencent?.value.value : null;
+    final duration = tv != null
+        ? tv.duration
+        : (ctrl?.value.duration ?? Duration.zero);
+    final position = tv != null
+        ? tv.position
+        : (ctrl?.value.position ?? Duration.zero);
+    final buffered = tv != null
+        ? tv.buffered
+        : ((ctrl != null && ctrl.value.buffered.isNotEmpty)
+            ? ctrl.value.buffered.last.end
+            : Duration.zero);
     double playRatio = 0, bufRatio = 0;
     if (duration.inMilliseconds > 0) {
       playRatio =
@@ -1256,11 +1387,14 @@ class _PlayerSurface extends StatelessWidget {
   // 【第六十二轮】右上角设置侧边栏
   final bool showSettingsPanel;
   final String superScale;
-  final String playRatio;
+  /// 【第六十二轮补丁】与进度比 double playRatio 区分：这是播放比例模式
+  final String playerAspect;
   final VoidCallback onOpenSettings;
   final VoidCallback onCloseSettings;
   final ValueChanged<String> onSuperScaleChanged;
   final ValueChanged<String> onPlayRatioChanged;
+  final bool tencentMode;
+  final bool isPlaying;
 
   const _PlayerSurface({
     required this.ctrl,
@@ -1297,11 +1431,13 @@ class _PlayerSurface extends StatelessWidget {
     required this.onClose,
     required this.showSettingsPanel,
     required this.superScale,
-    required this.playRatio,
+    required this.playerAspect,
     required this.onOpenSettings,
     required this.onCloseSettings,
     required this.onSuperScaleChanged,
     required this.onPlayRatioChanged,
+    required this.tencentMode,
+    required this.isPlaying,
   });
 
   static BoxFit _fitOf(String ratio) {
@@ -1325,22 +1461,42 @@ class _PlayerSurface extends StatelessWidget {
   /// 适应=contain / 填充=cover / 拉伸=fill / 16:9、4:3=固定画幅居中。
   Widget _videoLayer(VideoPlayerController controller) {
     Widget layer = FittedBox(
-      fit: _fitOf(playRatio),
+      fit: _fitOf(playerAspect),
       child: SizedBox(
         width: controller.value.size.width,
         height: controller.value.size.height,
         child: VideoPlayer(controller),
       ),
     );
-    if (playRatio == '16:9' || playRatio == '4:3') {
+    if (playerAspect == '16:9' || playerAspect == '4:3') {
       layer = Center(
         child: AspectRatio(
-          aspectRatio: playRatio == '16:9' ? 16 / 9 : 4 / 3,
+          aspectRatio: playerAspect == '16:9' ? 16 / 9 : 4 / 3,
           child: layer,
         ),
       );
     }
     return layer;
+  }
+
+  /// 【第六十三轮】腾讯内核画面层：PlatformView + 播放比例。
+  /// AndroidView 没有固有尺寸，固定画幅用 AspectRatio 居中，其余铺满。
+  Widget _tencentVideoLayer() {
+    Widget v = AndroidView(
+      viewType: TencentPlayback.viewType,
+      layoutDirection: TextDirection.ltr,
+      creationParams: const <String, dynamic>{},
+      creationParamsCodec: const StandardMessageCodec(),
+    );
+    if (playerAspect == '16:9' || playerAspect == '4:3') {
+      v = Center(
+        child: AspectRatio(
+          aspectRatio: playerAspect == '16:9' ? 16 / 9 : 4 / 3,
+          child: v,
+        ),
+      );
+    }
+    return v;
   }
 
   /// 右上角设置按钮点开的侧边栏：不透明度 80%（0xCC）。
@@ -1411,7 +1567,7 @@ class _PlayerSurface extends StatelessWidget {
                     border: Border.all(color: Colors.white24),
                   ),
                   child: DropdownButton<String>(
-                    value: playRatio,
+                    value: playerAspect,
                     isExpanded: true,
                     underline: const SizedBox.shrink(),
                     dropdownColor: const Color(0xFF1A1A26),
@@ -1470,9 +1626,11 @@ class _PlayerSurface extends StatelessWidget {
         children: [
           // 视频画面
           Positioned.fill(
-            child: ctrl != null && ctrl!.value.isInitialized
-                ? _videoLayer(ctrl!)
-                : const ColoredBox(color: Colors.black),
+            child: tencentMode
+                ? _tencentVideoLayer()
+                : (ctrl != null && ctrl!.value.isInitialized
+                    ? _videoLayer(ctrl!)
+                    : const ColoredBox(color: Colors.black)),
           ),
 
           // 缓冲提示：符阵动效（对齐 MoonTVPlus .mtv-on-dark 116px 规格）
@@ -1568,9 +1726,7 @@ class _PlayerSurface extends StatelessWidget {
                         child: Row(
                           children: [
                             _plainPlayerIcon(
-                              (ctrl?.value.isPlaying ?? false)
-                                  ? Icons.pause
-                                  : Icons.play_arrow,
+                              isPlaying ? Icons.pause : Icons.play_arrow,
                               onPlayPause,
                             ),
                             Text(_fmt(position),

@@ -9,7 +9,6 @@ import 'package:encrypt/encrypt.dart' as enc;
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'prefs.dart';
 import 'ffmpeg_bridge.dart';
 import 'm3u8_ad_filter.dart';
 import 'pts_ad_detector.dart';

@@ -179,12 +179,28 @@ jobs:
             echo "::error::download_service.dart 残留未使用 _api 字段（unused_field）"
             MISS=1
           fi
+          # 【第六十三轮】命名冲突修复 + 腾讯视立方内核
+          chk ${P}lib/core/prefs.dart "playbackKernelKeys" "Future<String> get playbackKernel" "tencentLicenceUrl"
+          chk ${P}lib/state/app_state.dart "String playbackKernel = 'exo';" "setPlaybackKernel(String v)"
+          chk ${P}lib/core/tencent_playback.dart "class TencentPlayback" "com.yetvplus.tencent/player" "startTimeout"
+          chk ${P}lib/ui/settings.dart "_card(c, '播放内核'" "腾讯视立方 License"
+          chk ${P}lib/ui/player.dart "required this.playerAspect," "_fallbackToExo()" "_tencentVideoLayer()" "AndroidView(" "_applySeek(Duration d)" "tencentMode: _tencentMode"
+          chk ${P}android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt "TENCENT_CHANNEL =" "startTencent" "applyLicence" "pushState"
+          chk ${P}android/app/build.gradle.kts "com.tencent.liteav:LiteAVSDK_Player"
+          if grep -qF "final String playRatio;" ${P}lib/ui/player.dart; then
+            echo "::error::播放页回归 String playRatio 字段（与 double 进度比同名）"
+            MISS=1
+          fi
+          if grep -qF "import 'prefs.dart';" ${P}lib/core/download_service.dart; then
+            echo "::error::download_service.dart 回归未使用 import"
+            MISS=1
+          fi
           # 【第六十二轮】右上角 80% 侧边栏 / 超分超帧 / 播放比例 / 数据来源
           chk ${P}lib/core/prefs.dart "superScaleKeys" "playRatioOptions" "dataSourceKeys" "alternateDoubanBases"
           chk ${P}lib/state/app_state.dart "String dataSource = 'server';" "Future<void> setDataSource(String v)" "Future<void> setSuperScale(String v)" "Future<void> setPlayRatio(String v)"
           chk ${P}lib/core/api.dart "Future<List<DoubanItem>> _doubanViaDirectSite(" "baseOverride" "Prefs.alternateDoubanBases"
           chk ${P}lib/ui/settings.dart "_card(c, '数据来源'" "st.setDataSource('direct')"
-          chk ${P}lib/ui/player.dart "bool _showSettingsPanel = false;" "_settingsPanel()" "Icons.tune_rounded" "const Color(0xCC101018)" "DropdownButton<String>" "Prefs.playRatioOptions" "_fitOf(playRatio)" "setSuperResolution" "AnimatedPositioned("
+          chk ${P}lib/ui/player.dart "bool _showSettingsPanel = false;" "_settingsPanel()" "Icons.tune_rounded" "const Color(0xCC101018)" "DropdownButton<String>" "Prefs.playRatioOptions" "_fitOf(playerAspect)" "setSuperResolution" "AnimatedPositioned("
           if grep -qF "color: const Color(0xFF101018)" ${P}lib/ui/player.dart; then
             echo "::error::设置侧边栏不是 80% 不透明"
             MISS=1
@@ -305,7 +321,7 @@ jobs:
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第六十二轮（右上角 80% 侧边栏 / 超分超帧 / 播放比例 / 服务端-直连数据来源 / 下载不去除广告 / 在线播放去广告保留 / 转译零联网 / 引擎 AAR 本地预取）"
+          echo "✓ 源码自证通过：第六十三轮（playRatio 命名冲突修复 / 腾讯视立方内核 + 失败回退 Exo / 侧边栏 / 超分超帧 / 播放比例 / 数据来源 / 转译零联网）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4
