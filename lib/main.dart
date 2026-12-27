@@ -110,6 +110,8 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     final dl = context.read<DownloadService>();
     await st.init();
     await dl.restore();
+    // 【第七十九轮】历史已完成的 mp4 直链成片补发到公共 Download 目录。
+    unawaited(dl.publishExisting());
     // 【第四十轮】旧 videoKey（退化成采集源名）会把别的片的已看集串过来。
     // 先做一次性迁移，且必须 await：详情页一进来就会读进度。
     await prefs.migrateLegacyProgress();

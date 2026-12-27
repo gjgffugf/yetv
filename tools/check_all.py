@@ -3085,16 +3085,20 @@ def check_ui_and_download_fixes():
                 add("E", f"acg_verify.dart 缺 {k}（搜索页验证/补抓未落地）")
         if "loadRequest(Uri.parse('${AcgbibiSource.base}/'))" in vp71:
             add("E", "验证页仍停在首页（看不到「继续访问」按钮）")
+    # 【第七十九轮】用户要求删掉「复制错误详情」按钮：详情页不再展示
+    # 任何报错入口；诊断能力仍留在适配器内部（一键测试会刷新）。
     if de71:
-        for k in ("Future<void> _copyAcgReport", "复制报错信息", "ACG 精品仍是 0 集",
-                  "AcgbibiSource.lastEpisodesTrace", "Clipboard.setData"):
-            if k not in de71:
-                add("E", f"detail.dart 缺 {k}（详情页报错入口未落地）")
+        for k in ("_copyAcgReport", "复制报错信息", "ACG 精品仍是 0 集",
+                  "Clipboard.setData"):
+            if k in de71:
+                add("E", f"detail.dart 仍含 {k}（复制错误详情按钮应已删除）")
+        if "'蓝光 beta'," not in de71 or "_prefetchAcgEpisodes" not in de71:
+            add("E", "detail.dart 精简时误删了蓝光角标/精品线路预解析")
     if ac66:
         for k in ("会话状态：索引", "索引样例："):
             if k not in ac66:
                 add("E", f"acgbibi_source.dart 缺 {k}（诊断不含索引覆盖情况）")
-    info.append("第七十二轮：验证页直达搜索页 / 关键词补抓 / 详情页报错复制 检查完成")
+    info.append("第七十二轮：验证页直达搜索页 / 关键词补抓 / 诊断能力 检查完成")
     # ---- 第七十三轮：unicode 剧名反转义 / 衍生标识 / 多候选校验 ----
     if ac66:
         if "static String _playerName(String html) => _jsonUnescape(" not in ac66:
@@ -3112,8 +3116,9 @@ def check_ui_and_download_fixes():
     # app_state 启动恢复 + prefs 落盘共同保证，不再要求 settings 写它。
     if st71 and "AcgbibiSource.boundVodName" not in st71:
         add("E", "app_state.dart 启动未恢复绑定剧名")
-    if de71 and "衍生标识:" not in de71:
-        add("E", "detail.dart 报错信息未包含衍生标识")
+    # 【第七十九轮】详情页复制报错入口已删除；衍生标识仍由适配器诊断输出。
+    if ac66 and '"衍生标识="' not in ac66 and "衍生标识=" not in ac66:
+        add("E", "acgbibi_source.dart 诊断未包含衍生标识")
     info.append("第七十三轮：unicode 剧名反转义 / 剧场版标识隔离 / 多候选校验 检查完成")
     # ---- 第七十四轮：搜索页直抽链接 / 候选扩池 / C 档正片兜底 ----
     if ac66:
@@ -3143,8 +3148,9 @@ def check_ui_and_download_fixes():
         add("E", "app_state.dart 未恢复精确绑定")
     if ap66 and "setAcgHexById" not in ap66:
         add("E", "api.dart 未落盘精确绑定")
-    if de71 and "精确绑定:" not in de71:
-        add("E", "detail.dart 报错信息未含精确绑定诊断")
+    # 【第七十九轮】详情页复制报错入口已删除；精确绑定诊断由适配器输出。
+    if ac66 and "精确绑定" not in ac66:
+        add("E", "acgbibi_source.dart 缺精确绑定诊断")
     info.append("第七十五轮：确定性身份绑定 / 移除 C 档猜测 检查完成")
     # ---- 第七十六轮：Bangumi 混合封面 / 豆瓣图片源设置下线 / ACG 全文绑定 ----
     bg76 = _read(F("lib/core/bangumi.dart",
@@ -3268,6 +3274,27 @@ def check_ui_and_download_fixes():
     if gen and "rounded_alpha" not in gen:
         add("E", "缺图标生成脚本 gen_launcher_icons.py")
     info.append("第七十八轮：设置页红字清理 / 第 2 幅图应用图标 检查完成")
+    # ---- 第七十九轮：mp4 直链成片回到公共 Download / 删除复制报错按钮 ----
+    ds79 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    mn79 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    de79 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if ds79:
+        for k in ("Future<void> _publishDirectMp4", "Future<void> publishExisting()",
+                  "FFmpegBridge.downloadDir()", "FFmpegBridge.safeName(",
+                  "await f.copy(dst)", "t.outputPath = dst",
+                  "await _publishDirectMp4(t);", "if (!t.introAttached) await _attachIntro(t);"):
+            if k not in ds79:
+                add("E", f"download_service.dart 缺 {k}（第七十九轮发布未落地）")
+    if ds79 and ds79.count("await _publishDirectMp4(t);") < 2:
+        add("E", "完成态或启动补发缺少 _publishDirectMp4 调用")
+    if mn79 and "unawaited(dl.publishExisting())" not in mn79:
+        add("E", "main.dart 启动时未补发历史成片")
+    if de79:
+        for k in ("_copyAcgReport", "复制报错信息", "ACG 精品仍是 0 集"):
+            if k in de79:
+                add("E", f"detail.dart 仍含 {k}（复制错误详情按钮应已删除）")
+    info.append("第七十九轮：mp4 成片回到公共 Download / 删除复制报错按钮 检查完成")
 
 
 

@@ -388,14 +388,16 @@ jobs:
           chk ${P}lib/ui/detail.dart "PageStorageKey<String>('detail_source_row')" "_sourceScroll"
           # 【第七十二轮】验证页直达搜索页 / 关键词补抓 / 详情页报错复制
           chk ${P}lib/ui/acg_verify.dart "loadRequest(Uri.parse(_searchUrl))" "_fetchWord" "_persistIndex" "完成并返回"
-          chk ${P}lib/ui/detail.dart "_copyAcgReport" "复制报错信息" "Clipboard.setData"
+          for W in "_copyAcgReport" "复制报错信息" "ACG 精品仍是 0 集"; do
+            if grep -qF -- "$W" ${P}lib/ui/detail.dart; then echo "::error::详情页仍含复制错误详情入口：$W"; MISS=1; fi
+          done
           chk ${P}lib/core/acgbibi_source.dart "会话状态：索引" "索引样例："
           # 【第七十三轮】unicode 剧名反转义 / 剧场版标识隔离 / 多候选校验
           chk ${P}lib/core/acgbibi_source.dart "_jsonUnescape" "_variantTag" "static bool titleMatches" "discoverHexes" "boundVodName"
           chk ${P}lib/core/prefs.dart "acgBindName"
           chk ${P}lib/state/app_state.dart "boundVodName"
           chk ${P}lib/state/app_state.dart "AcgbibiSource.boundVodName"
-          chk ${P}lib/ui/detail.dart "衍生标识:"
+          chk ${P}lib/core/acgbibi_source.dart "衍生标识="
           # 【第七十四轮】搜索页直抽 hex / 12 候选 / C 档正片兜底
           chk ${P}lib/core/acgbibi_source.dart "static int _scoreTitle" "_animeLinkFull" "ranked.take(12)" "启发式兜底"
           chk ${P}lib/ui/acg_verify.dart 'type/$i.html'
@@ -404,7 +406,7 @@ jobs:
           chk ${P}lib/core/prefs.dart "acgHexById"
           chk ${P}lib/state/app_state.dart "loadHexById"
           chk ${P}lib/core/api.dart "setAcgHexById"
-          chk ${P}lib/ui/detail.dart "精确绑定:"
+          chk ${P}lib/core/acgbibi_source.dart "精确绑定"
           # 【第七十六轮】Bangumi 混合封面 / 豆瓣图片源设置下线 / ACG 全文绑定
           chk ${P}lib/core/bangumi.dart "class BangumiSource" "api.bgm.tv" "static Future<String> hybrid"
           chk ${P}lib/core/prefs.dart "bangumi_poster_map"
@@ -427,6 +429,9 @@ jobs:
           test -s ${P}assets/app_icon_source.png || { echo "::error::缺 assets/app_icon_source.png"; MISS=1; }
           chk ${P}android/app/src/main/res/values/colors.xml "#FF150836"
           chk ${P}tools/gen_launcher_icons.py "rounded_alpha"
+          # 【第七十九轮】mp4 成片回到公共 Download / 删除复制报错按钮
+          chk ${P}lib/core/download_service.dart "Future<void> _publishDirectMp4" "Future<void> publishExisting()" "t.outputPath = dst" "if (!t.introAttached) await _attachIntro(t);"
+          chk ${P}lib/main.dart "unawaited(dl.publishExisting())"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

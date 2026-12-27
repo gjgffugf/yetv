@@ -1123,10 +1123,11 @@ class DownloadService extends ChangeNotifier {
           t.message = '已完成';
         }
       }
-      // 【第七十七轮】下载 +（按需）转译全部完成后，把片头拼到最前面。
-      // 只在真正的 mp4 成片上做，失败静默跳过，不影响已完成的下载。
-      if (t.status == DownloadStatus.completed && !t.introAttached) {
-        await _attachIntro(t);
+      // 【第七十九轮】mp4 直链成片发布到公共 Download 目录，
+      // 再在最终文件上加片头（片头只加一次，顺序不能反）。
+      if (t.status == DownloadStatus.completed) {
+        await _publishDirectMp4(t);
+        if (!t.introAttached) await _attachIntro(t);
       }
       // 【第三十八轮】下载 +（按需）转译全部完成后，发前台消息弹窗。
       // 只有真正 completed 才发，暂停 / 失败 / 取消都不打扰用户。
@@ -1154,6 +1155,49 @@ class DownloadService extends ChangeNotifier {
       t.speedBps = 0;
       await _persist();
       _notify();
+    }
+  }
+
+  /// 【第七十九轮】mp4 直链不转译后，成片原本留在应用私有 downloads
+  /// 目录，用户去公共 Download 找不到。这里发布到与转译产物相同的目录
+  /// `/storage/emulated/0/Download/{title}_{集号}.mp4`；写不进去（如未授予
+  /// 所有文件访问权限）就静默保留私有目录成品，绝不丢文件。
+  /// 历史已完成的任务在 restore 后也会走一遍，旧文件一样能找回来。
+  Future<void> _publishDirectMp4(DownloadTask t) async {
+    if (t.isBundle) return;
+    final String src = t.outputPath.isNotEmpty ? t.outputPath : t.filePath;
+    if (src.isEmpty || !src.toLowerCase().endsWith('.mp4')) return;
+    final String dlDir = await FFmpegBridge.downloadDir();
+    // 转译产物本来就在公共目录；重复发布也无害，直接跳过。
+    if (src.startsWith(dlDir)) return;
+    final File f = File(src);
+    if (!await f.exists()) return;
+    final int len = await f.length();
+    if (len <= 0) return;
+    final String name =
+        '${FFmpegBridge.safeName('${t.title}_${t.episodeIndex + 1}')}.mp4';
+    final String dst = '$dlDir/$name';
+    try {
+      final File out = File(dst);
+      if (await out.exists()) await out.delete();
+      await f.copy(dst);
+      // 复制不完整就不删源、不改路径，避免把可用成片弄丢。
+      if (!await out.exists() || await out.length() != len) return;
+      await f.delete();
+      t.filePath = dst;
+      t.outputPath = dst;
+      await _persist();
+    } catch (_) {
+      // 公共目录不可写：保留私有目录成品，路径不变。
+    }
+  }
+
+  /// 【第七十九轮】启动时把历史已完成的私有目录 mp4 也补发到 Download。
+  Future<void> publishExisting() async {
+    for (final DownloadTask t in List<DownloadTask>.from(tasks)) {
+      if (t.status == DownloadStatus.completed) {
+        await _publishDirectMp4(t);
+      }
     }
   }
 
