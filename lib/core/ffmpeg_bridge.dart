@@ -208,7 +208,7 @@ class FFmpegBridge {
     if (origLen <= 0) return false;
 
     final _MediaProbe main = await _probe(videoPath);
-    if (!main.hasVideo || main.durationMs <= 0) {
+    if (!main.hasVideo) {
       lastDiag = '主视频参数探测失败（tbn=${main.tbn} fps=${main.fps}），跳过加片头';
       return false;
     }
@@ -218,13 +218,14 @@ class FFmpegBridge {
       return false;
     }
     final _MediaProbe ip = await _probe(intro);
-    if (!ip.hasVideo || ip.durationMs <= 0) {
+    if (!ip.hasVideo) {
       lastDiag = '片头参数探测失败，跳过加片头';
       return false;
     }
     final int mainVMs = await _streamMs(videoPath, true);
-    if (mainVMs <= 0) {
-      lastDiag = '主视频流时长探测失败，跳过加片头';
+    final int ipVMs = await _streamMs(intro, true);
+    if (mainVMs <= 0 || ipVMs <= 0) {
+      lastDiag = '流时长探测失败（主片 ${mainVMs}ms / 片头 ${ipVMs}ms），跳过加片头';
       return false;
     }
 
@@ -239,7 +240,7 @@ class FFmpegBridge {
     try {
       // 显式 duration 让 concat demuxer 用确定值累加时间戳偏移。
       await list.writeAsString(
-          "file '${esc(intro)}'\nduration ${sec(ip.durationMs)}\n"
+          "file '${esc(intro)}'\nduration ${sec(ipVMs)}\n"
           "file '${esc(videoPath)}'\nduration ${sec(mainVMs)}\n");
       // 两路输入都是 MP4（AAC 已是 ASC），不需要 aac_adtstoasc；
       // 误加会让部分 ffmpeg 版本直接报错退出。
@@ -260,14 +261,19 @@ class FFmpegBridge {
       }
 
       // ---- 第三道防线：实测输出音视频时长 ----
+      // 【第八十四轮】片头素材可能没有音轨：此时成片视频比音频长「一个
+      // 片头时长」是完全正常的，旧版用 |v-a|<=1.5s 会把好片误判成坏片，
+      // 导致「片头没加进去」。改成单边拦截：视频绝不能比音频短（那才是
+      // 画面被加速），视频比音频长不超过「片头时长 + 1.5s」。
       final int outVMs = await _streamMs(tmpOut, true);
       final int outAMs = await _streamMs(tmpOut, false);
-      final int expect = ip.durationMs + mainVMs;
-      final bool avSane = outAMs <= 0 || (outVMs - outAMs).abs() <= 1500;
+      final int expect = ipVMs + mainVMs;
+      final bool avSane = outAMs <= 0 ||
+          (outVMs + 1500 >= outAMs && outVMs - outAMs <= ipVMs + 1500);
       final bool lenSane = outVMs > 0 && (outVMs - expect).abs() <= 2000;
       if (!avSane || !lenSane) {
         lastDiag = '成片时长异常（视频 ${outVMs}ms / 音频 ${outAMs}ms / '
-            '预期 ${expect}ms），已丢弃拼接结果，原片不变';
+            '预期 ${expect}ms / 片头 ${ipVMs}ms），已丢弃拼接结果，原片不变';
         try {
           await joined.delete();
         } catch (_) {}
@@ -414,8 +420,8 @@ class FFmpegBridge {
     final done = Completer<void>();
     try {
       await FFmpegKit.executeAsync(
-        '-hide_banner -i "${_q(path)}" -map 0:${video ? 'v' : 'a'}:0 '
-            '-c copy -f null -',
+        '-hide_banner -progress pipe:1 -i "${_q(path)}" '
+            '-map 0:${video ? 'v' : 'a'}:0 -c copy -f null -',
         (s) {
           if (!done.isCompleted) done.complete();
         },
@@ -426,7 +432,9 @@ class FFmpegBridge {
     } catch (_) {}
     int last = 0;
     for (final l in lines) {
-      final t = _parseTime(l);
+      // 【第八十四轮】ffmpeg-kit 有些版本把 stdout 的 -progress 送进 log
+      // 回调，有些只给 stderr 的 time= 统计行，两条都取最大值。
+      final t = _parseProgressMs(l);
       if (t > last) last = t;
     }
     return last;

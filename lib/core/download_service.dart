@@ -1256,19 +1256,22 @@ class DownloadService extends ChangeNotifier {
         // 【第八十三轮】上一版片头 time_base 不对，会产出「画面加速、
         // 后面黑屏只剩声音」的坏成片。启动补发时顺手体检一次：
         // 只有音视频时长差 > 2s 才会被判定并剪掉坏片头，正常片零开销。
-        if (t.introAttached) {
-          final String p = t.outputPath.isNotEmpty ? t.outputPath : t.filePath;
-          if (p.toLowerCase().endsWith('.mp4')) {
-            try {
-              if (await FFmpegBridge.repairBadIntro(p)) {
-                t.outputPath = p;
-                t.filePath = p;
-                t.message = '已完成 · 已修复片头时间戳';
-                await _persist();
-              }
-            } catch (_) {}
-          }
+        final String p = t.outputPath.isNotEmpty ? t.outputPath : t.filePath;
+        if (t.introAttached && p.toLowerCase().endsWith('.mp4')) {
+          try {
+            if (await FFmpegBridge.repairBadIntro(p)) {
+              t.outputPath = p;
+              t.filePath = p;
+              // 坏片头被剪掉后，用对齐参数重新补加，而不是留个没片头的正片。
+              t.introAttached = false;
+              t.message = '已完成 · 已修复片头时间戳';
+              await _persist();
+            }
+          } catch (_) {}
         }
+        // 【第八十四轮】上一版跳过加片头也落 introAttached=true，那批成片
+        // 以及刚修复好的历史片都永远补不上。启动时统一体检补加一次。
+        if (!t.introAttached) await _attachIntro(t);
       }
     }
   }
@@ -1284,18 +1287,22 @@ class DownloadService extends ChangeNotifier {
       t.message = '正在添加片头…';
       _notify();
       final bool ok = await FFmpegBridge.prependIntro(p);
-      t.introAttached = true; // 无论成功与否都不再重复尝试
+      // 【第八十四轮】上一版「无论成功与否都置 true」导致被三道防线
+      // 跳过的成片再也不会补加片头。现在只有真加上才落标记，失败保留
+      // false 并把原因写进 message，下次启动 publishExisting 会重试。
       if (ok) {
+        t.introAttached = true;
         t.outputPath = p;
         t.filePath = p;
         t.message = '已完成 · 已添加片头';
       } else {
-        t.message = '已完成';
+        t.introAttached = false;
+        t.message = '已完成 · 片头未加（${FFmpegBridge.lastDiag}）';
       }
       await _persist();
     } catch (_) {
-      t.introAttached = true;
-      t.message = '已完成';
+      t.introAttached = false;
+      t.message = '已完成 · 片头未加（处理异常）';
     } finally {
       _notify();
     }

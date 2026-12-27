@@ -3410,6 +3410,40 @@ def check_ui_and_download_fixes():
         if "FFmpegBridge.repairBadIntro(p)" not in ds83:
             add("E", "download_service.dart 缺历史坏片自动体检修复")
     info.append("第八十三轮：片头 time_base 对齐 / 音视频时长校验 / 历史坏片修复 检查完成")
+    # ---- 第八十四轮：好片不再被误判 / 跳过后可补加片头 ----
+    fb84 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    ds84 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if fb84:
+        for k in ("final int ipVMs = await _streamMs(intro, true);",
+                  "final int expect = ipVMs + mainVMs;",
+                  "outVMs + 1500 >= outAMs",
+                  "outVMs - outAMs <= ipVMs + 1500",
+                  "final int expect = ipVMs + mainVMs",
+                  "-progress pipe:1 -i",
+                  "final t = _parseProgressMs(l);",
+                  "duration ${sec(ipVMs)}"):
+            if k not in fb84:
+                add("E", f"ffmpeg_bridge.dart 缺 {k}（第八十四轮未落地）")
+        for k in ("(outVMs - outAMs).abs() <= 1500", "final int expect = ip.durationMs + mainVMs;"):
+            if k in fb84:
+                add("E", f"ffmpeg_bridge.dart 仍残留旧校验：{k}")
+    if ds84:
+        for k in ("t.message = '已完成 · 片头未加（${FFmpegBridge.lastDiag}）';",
+                  "t.introAttached = false;",
+                  "if (!t.introAttached) await _attachIntro(t);",
+                  "// 坏片头被剪掉后，用对齐参数重新补加"):
+            if k not in ds84:
+                add("E", f"download_service.dart 缺 {k}（第八十四轮未落地）")
+        if "t.introAttached = true; // 无论成功与否" in ds84:
+            add("E", "download_service.dart 仍是「无论成功与否都置 true」")
+        # 必须同时存在于 _postProcess 与 publishExisting 两处
+        if ds84.count("if (!t.introAttached) await _attachIntro(t);") != 2:
+            add("E", "download_service.dart 缺 publishExisting 启动补加（应有 2 处）")
+        if "启动时统一体检补加一次" not in ds84:
+            add("E", "download_service.dart 缺启动补加说明")
+    info.append("第八十四轮：片头无音轨好片放行 / 跳过可重试 / 启动补加 检查完成")
 
 
 
