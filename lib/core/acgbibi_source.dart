@@ -1,0 +1,257 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
+import 'package:encrypt/encrypt.dart' as enc;
+
+import 'models.dart';
+
+/// 【第六十六轮】ACG 精品源（acgbibi / omofun 网页镜像）网页型适配器。
+///
+/// 它不是 MacCMS 采集接口，播放地址藏在三层里：
+///   1. 播放页 /anime/{id}/play/{sid}/{n}.html → var player_aaaa（url 是
+///      percent 编码的 32hex 凭据）
+///   2. /static/player/mp4.js 把凭据拼进 iframe：
+///      https://art.v2player.top:8989/player/?url=<token>&...
+///   3. iframe 页里 url: playData('<base64密文>','<ivHex>')，由 common.js
+///      用 AES-128-CBC（key=ABABEF777999CCCD 的 UTF8、iv=ivHex 的 Hex）
+///      本地解出单文件签名 MP4 直链。
+///
+/// 没有 m3u8 清单，所以 HLS 去广告 / 分片下载 / 转译整套都用不上，
+/// 落到本项目的直链下载分支（Range/206 断点续传天然支持）。
+class AcgbibiSource {
+  static const String key = 'acgbibi';
+  static const String name = 'ACG 精品';
+  static const String base = 'https://www.acgbibi.com';
+  static const String playerBase = 'https://art.v2player.top:8989/player/';
+  static const String imageBase = 'https://as.cfhls.top/';
+  static const String ua =
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+  static const String _aesKey = 'ABABEF777999CCCD';
+  static const String _markerPrefix = 'acgbibi://play/';
+
+  static final Dio _dio = Dio(BaseOptions(
+    connectTimeout: const Duration(seconds: 20),
+    receiveTimeout: const Duration(seconds: 30),
+    responseType: ResponseType.plain,
+    validateStatus: (_) => true,
+    headers: <String, dynamic>{
+      'User-Agent': ua,
+      'Accept': '*/*',
+      'Referer': '$base/',
+    },
+  ));
+
+  static bool _dioReady = false;
+  static void _ensureDio() {
+    if (_dioReady) return;
+    (_dio.httpClientAdapter as IOHttpClientAdapter).onHttpClientCreate =
+        (client) {
+      client.badCertificateCallback = (_, __, ___) => true;
+      return client;
+    };
+    _dioReady = true;
+  }
+
+  /// 选集列表里放的是 marker，不是会过期的签名直链。
+  static bool isMarker(String u) => u.startsWith(_markerPrefix);
+  static String marker(String id, int sid, int n) =>
+      '$_markerPrefix$id/$sid/$n';
+
+  static Future<String> _get(String url) async {
+    _ensureDio();
+    final r = await _dio.get<String>(url);
+    if (r.statusCode != 200) {
+      throw StateError('HTTP ${r.statusCode}');
+    }
+    return r.data ?? '';
+  }
+
+  static String _absPic(String raw) {
+    String s = raw.trim();
+    if (s.isEmpty) return '';
+    if (s.startsWith('mac://')) s = s.substring(6);
+    if (s.startsWith('//')) return 'https:$s';
+    if (s.startsWith('http://') || s.startsWith('https://')) return s;
+    return imageBase + s.replaceAll(RegExp(r'^/+'), '');
+  }
+
+  /// 搜索：优先站内 suggest JSON，失败再抓 /search/{词}-------------.html。
+  static Future<List<VideoItem>> search(String q) async {
+    final word = q.trim();
+    if (word.isEmpty) return <VideoItem>[];
+    final List<VideoItem> fromJson = await _searchSuggest(word);
+    if (fromJson.isNotEmpty) return fromJson;
+    return _searchHtml(word);
+  }
+
+  static Future<List<VideoItem>> _searchSuggest(String q) async {
+    try {
+      final u = '$base/index.php/ajax/suggest?mid=1&wd=${Uri.encodeComponent(q)}&limit=30';
+      final body = await _get(u);
+      final dynamic j = jsonDecode(body);
+      if (j is! Map) return <VideoItem>[];
+      final dynamic arr = j['list'] ?? j['data'] ?? j['results'];
+      if (arr is! List) return <VideoItem>[];
+      final out = <VideoItem>[];
+      for (final e in arr) {
+        if (e is! Map) continue;
+        final m = Map<String, dynamic>.from(e);
+        final id = '${m['vod_en'] ?? m['id'] ?? m['vod_id'] ?? ''}'.trim();
+        if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) continue;
+        out.add(VideoItem(
+          key: key,
+          source: key,
+          id: id,
+          title: '${m['vod_name'] ?? m['name'] ?? ''}'.trim(),
+          poster: _absPic('${m['vod_pic'] ?? m['pic'] ?? ''}'),
+          year: '${m['vod_year'] ?? ''}'.trim(),
+        ));
+      }
+      return out;
+    } catch (_) {
+      return <VideoItem>[];
+    }
+  }
+
+  static Future<List<VideoItem>> _searchHtml(String q) async {
+    try {
+      final u = '$base/search/${Uri.encodeComponent(q)}-------------.html';
+      final html = await _get(u);
+      final re = RegExp(
+          r'<a\b[^>]*href="(/anime/([0-9a-f]{32})\.html)"[^>]*>([\s\S]{0,600}?)</a>',
+          caseSensitive: false);
+      final seen = <String>{};
+      final out = <VideoItem>[];
+      for (final m in re.allMatches(html)) {
+        final id = m.group(2)!;
+        if (!seen.add(id)) continue;
+        final chunk = m.group(3) ?? '';
+        String title = RegExp(r'title="([^"]+)"', caseSensitive: false)
+                .firstMatch(m.group(0) ?? '')?.group(1) ??
+            RegExp(r'alt="([^"]+)"', caseSensitive: false)
+                .firstMatch(chunk)?.group(1) ??
+            '';
+        if (title.isEmpty) {
+          title = chunk
+              .replaceAll(RegExp(r'<[^>]*>'), ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim();
+        }
+        final pic = RegExp(
+                r'(?:data-original|data-src|src)="([^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"',
+                caseSensitive: false)
+            .firstMatch(chunk)
+            ?.group(1) ??
+            '';
+        out.add(VideoItem(
+          key: key,
+          source: key,
+          id: id,
+          title: title.isEmpty ? 'ACG 动漫 $id' : title,
+          poster: _absPic(pic),
+        ));
+      }
+      return out;
+    } catch (_) {
+      return <VideoItem>[];
+    }
+  }
+
+  /// 剧集：详情页与播放页都试一遍，取 /anime/{id}/play/1/{n}.html。
+  static Future<List<String>> episodes(VideoItem v) async {
+    final id = v.id.trim();
+    if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) return <String>[];
+    for (final u in <String>[
+      '$base/anime/$id.html',
+      '$base/anime/$id/play/1/1.html',
+    ]) {
+      try {
+        final html = await _get(u);
+        final re = RegExp(
+            r'/anime/' + RegExp.escape(id) + r'/play/1/(\d+)\.html',
+            caseSensitive: false);
+        final set = <int>{};
+        for (final m in re.allMatches(html)) {
+          final n = int.tryParse(m.group(1) ?? '');
+          if (n != null && n > 0 && n < 10000) set.add(n);
+        }
+        if (set.isEmpty) continue;
+        final list = set.toList()..sort();
+        return <String>[for (final n in list) marker(id, 1, n)];
+      } catch (_) {}
+    }
+    return <String>[];
+  }
+
+  /// marker → 真实 MP4 直链。绝不缓存结果，每次播放/下载前重新兑换。
+  static Future<String> resolve(String u) async {
+    if (!isMarker(u)) return u;
+    final parts = u.substring(_markerPrefix.length).split('/');
+    if (parts.length < 3) throw StateError('精品线路地址格式错误');
+    final id = parts[0];
+    final sid = int.tryParse(parts[1]) ?? 1;
+    final nid = int.tryParse(parts[2]) ?? 1;
+
+    final html = await _get('$base/anime/$id/play/$sid/$nid.html');
+    final pm = RegExp(
+            r'(?:var|const|let)\s+player_aaaa\s*=\s*(\{[\s\S]*?\})\s*;',
+            caseSensitive: false)
+        .firstMatch(html);
+    if (pm == null) throw StateError('播放页缺少 player_aaaa');
+    final dynamic data = jsonDecode(pm.group(1)!);
+    if (data is! Map) throw StateError('player_aaaa 解析失败');
+    final m = Map<String, dynamic>.from(data);
+    String token;
+    try {
+      token = Uri.decodeComponent('${m['url'] ?? ''}');
+    } catch (_) {
+      token = '${m['url'] ?? ''}';
+    }
+    if (token.isEmpty) throw StateError('播放页凭据为空');
+
+    final vod = m['vod_data'] is Map
+        ? Map<String, dynamic>.from(m['vod_data'] as Map)
+        : <String, dynamic>{};
+    final pic = _absPic('${vod['vod_pic'] ?? ''}');
+    final dm = RegExp(r'''dmid["':=\s]+(\d+)''').firstMatch(html);
+    final values = <String, String>{
+      'url': token,
+      'dmid': dm?.group(1) ?? '',
+      'next': '',
+      'name': '${vod['vod_name'] ?? ''}',
+      'sid': '$sid',
+      'nid': '$nid',
+      // _absPic 已给绝对地址，与 mp4.js「http 开头时 ph 留空」一致
+      'ph': '',
+      'h': base,
+      'pic': pic,
+    };
+    final qs = <String>[
+      for (final e in values.entries)
+        '${e.key}=${Uri.encodeComponent(e.value)}'
+    ].join('&');
+    final iframe = await _get('$playerBase?$qs');
+
+    final cm = RegExp(
+            r"""playData\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)""",
+            caseSensitive: false)
+        .firstMatch(iframe);
+    if (cm == null) throw StateError('播放器页缺少 playData 密文');
+    final mp4 = _decrypt(cm.group(1)!, cm.group(2)!);
+    if (!mp4.startsWith('http')) throw StateError('精品线路地址解析失败');
+    return mp4.replaceAll('%3D%3D', '==');
+  }
+
+  /// 与 common.js 的 playData 等价：AES-128-CBC / PKCS7 /
+  /// key = Utf8('ABABEF777999CCCD') / iv = Hex(第二参数)。
+  static String _decrypt(String cipherB64, String ivHex) {
+    if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(ivHex)) {
+      throw StateError('播放器页 iv 格式错误');
+    }
+    final k = enc.Key.fromUtf8(_aesKey);
+    final iv = enc.IV.fromHex(ivHex);
+    final e = enc.Encrypter(enc.AES(k, mode: enc.AESMode.cbc, padding: 'PKCS7'));
+    return e.decrypt64(cipherB64, iv: iv);
+  }
+}

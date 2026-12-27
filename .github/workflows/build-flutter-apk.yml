@@ -212,8 +212,8 @@ jobs:
             echo "::error::仍残留腾讯内核标识"
             MISS=1
           fi
-          if grep -qF "kBuildRound = 'r64'" ${P}lib/core/update.dart; then
-            echo "::error::构建轮次仍是 r64"
+          if grep -qF "kBuildRound = 'r65'" ${P}lib/core/update.dart; then
+            echo "::error::构建轮次仍是 r65"
             MISS=1
           fi
           # 【第六十二轮】右上角 80% 侧边栏 / 超分超帧 / 播放比例 / 数据来源
@@ -338,11 +338,23 @@ jobs:
             echo "::error::home.dart 用了 Timer 却没 import 'dart:async'"
             MISS=1
           fi
+          # 【第六十六轮】ACG 精品源（网页型）接入
+          chk ${P}lib/core/acgbibi_source.dart "class AcgbibiSource" "ABABEF777999CCCD" "AESMode.cbc" "art.v2player.top:8989" "isMarker" "player_aaaa" "playData"
+          chk ${P}lib/core/api.dart "AcgbibiSource.search(q)" "await prefs.acgbibiEnabled" "AcgbibiSource.episodes(v)"
+          chk ${P}lib/core/models.dart "'acgbibi': 'ACG 精品'"
+          chk ${P}lib/core/prefs.dart "setAcgbibiEnabled"
+          chk ${P}lib/ui/settings.dart "_card(c, 'ACG 精品源'"
+          chk ${P}lib/ui/player.dart "AcgbibiSource.isMarker(playUrl)" "AcgbibiSource.resolve(playUrl)"
+          chk ${P}lib/core/download_service.dart "originUrl.isNotEmpty ? originUrl : url" "AcgbibiSource.resolve(t.url)"
+          if grep -qF "AESMode.sic" ${P}lib/core/acgbibi_source.dart; then
+            echo "::error::AES 误用默认 SIC/CTR 模式（common.js 是 CBC）"
+            MISS=1
+          fi
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
           fi
-          echo "✓ 源码自证通过：第六十五轮（超分/插帧独立 + 关闭档零开销 + GPU/CPU 双后端 / 腾讯内核移除干净 / playRatio 命名冲突修复保留 / 播放比例 / 数据来源 / 转译零联网）"
+          echo "✓ 源码自证通过：第六十六轮（ACG 精品源网页型接入 / AES-CBC 兑换 / marker 持久化 / 超分插帧独立 / 腾讯内核移除干净 / 播放比例 / 数据来源 / 转译零联网）"
 
       - name: 配置 JDK 21（AGP 9.3.1 lint 组件需要）
         uses: actions/setup-java@v4

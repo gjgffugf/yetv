@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/prefs.dart';
 import '../core/download_service.dart';
 import '../core/m3u8_ad_filter.dart';
+import '../core/acgbibi_source.dart';
 import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
@@ -289,7 +290,11 @@ class _PlayerPageState extends State<PlayerPage> {
     // filterAdsFromM3U8 的规则过滤分片，写成 URL 已绝对化的本地清单
     // 再交给播放器。_playUrl 保持原始地址，下载按钮仍拿得到源 URL。
     String playUrl = _playUrl;
-    if (!widget.offline && playUrl.contains('.m3u8')) {
+    // 【第六十六轮】网页型源：marker → 签名 MP4 直链，每次播放前重新兑换。
+    if (!widget.offline && AcgbibiSource.isMarker(playUrl)) {
+      if (mounted) setState(() => _step = '正在解析精品线路…');
+      playUrl = await AcgbibiSource.resolve(playUrl);
+    } else if (!widget.offline && playUrl.contains('.m3u8')) {
       if (mounted) setState(() => _step = '正在去除广告分片…');
       // 【第六十轮】不再向服务端代理要判定：代理清单与本地清单常不是
       // 同一窗口，差集会误删正片。播放页只用本地去广告逻辑。
@@ -643,15 +648,27 @@ class _PlayerPageState extends State<PlayerPage> {
     unawaited(_loadProgress()); // 把新集的磁盘进度并回选集按钮
   }
 
-  void _switchVariant(int v) {
+  /// 【第六十六轮】网页型源搜索结果不带剧集，切源时按源详情懒加载一次。
+  final Map<int, List<String>> _variantEpisodes = <int, List<String>>{};
+
+  Future<void> _switchVariant(int v) async {
     // 切源不打断当前播放：只换候选集列表，playUrl 不变。
     // 【第五十二轮】想按新源播放时，点选集网格里任意一集即可；
     // 同集也可点（_pickEpisode 现在按播放地址判重，不再按集号早退）。
     if (v < 0 || v >= widget.variants.length) return;
-    setState(() {
-      _variant = v;
-      _episodes = widget.variants[v].episodes;
-    });
+    setState(() => _variant = v);
+    List<String> eps = widget.variants[v].episodes;
+    if (eps.isEmpty) {
+      eps = _variantEpisodes[v] ?? const <String>[];
+      if (eps.isEmpty) {
+        try {
+          eps = (await widget.api.detail(widget.variants[v])).episodes;
+        } catch (_) {}
+        _variantEpisodes[v] = eps;
+      }
+    }
+    if (!mounted || _variant != v) return;
+    setState(() => _episodes = eps);
   }
 
   @override
@@ -1115,7 +1132,7 @@ class _PlayerPageState extends State<PlayerPage> {
                                     color: i == _variant
                                         ? st.brand.withOpacity(0.26)
                                         : null,
-                                    onTap: () => _switchVariant(i),
+                                    onTap: () => unawaited(_switchVariant(i)),
                                     child: Text(
                                       '${sourceDisplayName(widget.variants[i].key, widget.variants[i].source, st.sourceNames)} · ${widget.variants[i].episodes.length}集',
                                       style: const TextStyle(fontSize: 11),

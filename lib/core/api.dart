@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'prefs.dart';
 import 'models.dart';
+import 'acgbibi_source.dart';
 
 /// 数据源自检结果（一条 = 一次请求）。UI 按 label+start 归并展示。
 class DoubanProbe {
@@ -651,6 +652,13 @@ class Api {
         ));
       }
     }
+    // 【第六十六轮】网页型视频源（acgbibi 精品线路）：与采集源并列出现在
+    // 搜索结果里，失败静默跳过，绝不影响原有链路。
+    try {
+      if (await prefs.acgbibiEnabled) {
+        out.addAll(await AcgbibiSource.search(q));
+      }
+    } catch (_) {}
     await _warmRateCacheFromSearch(out);
     return out;
   }
@@ -906,6 +914,10 @@ class Api {
   }
 
   Future<DetailInfo> detail(VideoItem v) async {
+    // 【第六十六轮】网页型源没有采集接口，剧集靠播放页 HTML 解析。
+    if (v.source == AcgbibiSource.key) {
+      return DetailInfo(item: v, episodes: await AcgbibiSource.episodes(v));
+    }
     if (v.episodes.isNotEmpty) return DetailInfo(item: v, episodes: v.episodes);
     try {
       final j = await get('/api/detail',

@@ -243,6 +243,12 @@ class Prefs {
     'https://m.douban.cmliusssn.net',
   ];
 
+  /// 【第六十六轮】ACG 精品源（网页型）是否参与搜索，默认开启。
+  Future<bool> get acgbibiEnabled async =>
+      (await sp).getBool('acgbibi_enabled') ?? true;
+  Future<void> setAcgbibiEnabled(bool v) async =>
+      (await sp).setBool('acgbibi_enabled', v);
+
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
   Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
 

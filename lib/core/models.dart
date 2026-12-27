@@ -26,6 +26,8 @@ const Map<String, String> kSourceChineseNames = <String, String>{
   'p2100': '飘零资源', 'mozhua': '魔爪资源', 'hongniu': '红牛资源',
   'hnm3u8': '红牛资源', 'kudian': '酷点资源', 'tangrenjie': '唐人街',
   'haiwaikan': '海外看', 'heimuer': '黑木耳',
+  // 【第六十六轮】网页型源（无 MacCMS 采集接口，播放页 HTML 解析）
+  'acgbibi': 'ACG 精品',
 };
 
 /// 【第五十三轮】源的显示名：服务端中文名 > 内置中文名 > source > key。

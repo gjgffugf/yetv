@@ -32,11 +32,19 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _probing = false;
   List<DoubanProbe> _probes = <DoubanProbe>[];
   int _rateCacheCount = 0;
+  /// 【第六十六轮】ACG 精品源（网页型）开关
+  bool _acgbibiEnabled = true;
 
   @override
   void initState() {
     super.initState();
     _refreshRateCacheCount();
+    _loadAcgbibiEnabled();
+  }
+
+  Future<void> _loadAcgbibiEnabled() async {
+    final v = await widget.prefs.acgbibiEnabled;
+    if (mounted) setState(() => _acgbibiEnabled = v);
   }
 
   Future<void> _refreshRateCacheCount() async {
@@ -550,6 +558,42 @@ class _SettingsPageState extends State<SettingsPage> {
                               : '从当前服务端获取影视海报数据（现在的效果）',
                           style: TextStyle(
                               color: c.textSecondary, fontSize: 11),
+                        ),
+                      ]),
+
+                      const SizedBox(height: kGap),
+
+                      // 【第六十六轮】网页型视频源（无采集接口，播放页解析）
+                      _card(c, 'ACG 精品源', [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('参与搜索',
+                                      style: TextStyle(
+                                          color: Colors.white, fontSize: 14)),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '单文件 MP4 直链线路，播放前实时解析地址；关闭后搜索不再返回该源',
+                                    style: TextStyle(
+                                        color: c.textSecondary, fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            GlassSwitch(
+                              value: _acgbibiEnabled,
+                              onChanged: (v) async {
+                                await widget.prefs.setAcgbibiEnabled(v);
+                                if (mounted) {
+                                  setState(() => _acgbibiEnabled = v);
+                                }
+                              },
+                              activeColor: st.brand,
+                            ),
+                          ],
                         ),
                       ]),
 

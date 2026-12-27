@@ -1867,7 +1867,7 @@ def check_ui_and_download_fixes():
                 if k not in w38:
                     add("E", f"{wf38} 缺 {k}（无法防止用旧源码编译）")
     up38b = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up38b and "kBuildRound = 'r65'" not in up38b:
+    if up38b and "kBuildRound = 'r66'" not in up38b:
         add("E", "构建轮次标记不是 r55（用户会误判装的是旧包）")
     se38 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
     if se38 and "kBuildRound" not in se38:
@@ -1934,7 +1934,7 @@ def check_ui_and_download_fixes():
             if k not in ds40:
                 add("E", f"download_service.dart 缺 {k}（打包后未清理原文件）")
     up40 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up40 and "kBuildRound = 'r65'" not in up40:
+    if up40 and "kBuildRound = 'r66'" not in up40:
         add("E", "构建轮次不是 r65")
     for wf40 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -1985,7 +1985,7 @@ def check_ui_and_download_fixes():
         if "M3u8AdFilter.fetchCleanForDownload(" in code41:
             add("E", "下载侧仍抓「剥离后」清单（会少下正片分片）")
     up41 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up41 and "kBuildRound = 'r65'" not in up41:
+    if up41 and "kBuildRound = 'r66'" not in up41:
         add("E", "构建轮次不是 r65")
     for wf41 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2030,7 +2030,7 @@ def check_ui_and_download_fixes():
         if "'$i.seg'" in code42 or '"$i.seg"' in code42:
             add("E", "分片缓存仍按索引命名（会复用旧广告分片）")
     up42 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up42 and "kBuildRound = 'r65'" not in up42:
+    if up42 and "kBuildRound = 'r66'" not in up42:
         add("E", "构建轮次不是 r65")
     for wf42 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2093,7 +2093,7 @@ def check_ui_and_download_fixes():
     if ds43 and "_maybeStopForeground()" not in ds43:
         add("E", "download_service.dart 缺 _maybeStopForeground（唤醒锁不释放会耗电）")
     up43 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up43 and "kBuildRound = 'r65'" not in up43:
+    if up43 and "kBuildRound = 'r66'" not in up43:
         add("E", "构建轮次不是 r65")
     for wf43 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2125,7 +2125,7 @@ def check_ui_and_download_fixes():
         if "setState(() => _current = r);" in code44:
             add("E", "onSelect 仍同步换页（硬切会先于过渡动画发生）")
     up44 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up44 and "kBuildRound = 'r65'" not in up44:
+    if up44 and "kBuildRound = 'r66'" not in up44:
         add("E", "构建轮次不是 r65")
     for wf44 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2168,7 +2168,7 @@ def check_ui_and_download_fixes():
             if k not in mi45:
                 add("E", f"mirrors.init.gradle 缺 {k}")
     up45 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up45 and "kBuildRound = 'r65'" not in up45:
+    if up45 and "kBuildRound = 'r66'" not in up45:
         add("E", "构建轮次不是 r65")
     for wf45 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2209,7 +2209,7 @@ def check_ui_and_download_fixes():
             if k not in dt46:
                 add("E", f"detail.dart 缺 {k}（详情页进度不会随写盘即时刷新）")
     up46 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up46 and "kBuildRound = 'r65'" not in up46:
+    if up46 and "kBuildRound = 'r66'" not in up46:
         add("E", "构建轮次不是 r65")
     for wf46 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2246,7 +2246,7 @@ def check_ui_and_download_fixes():
             if k not in ds47:
                 add("E", f"download_service.dart 缺 {k}（冻结清单/原子分片未落地）")
     up47 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up47 and "kBuildRound = 'r65'" not in up47:
+    if up47 and "kBuildRound = 'r66'" not in up47:
         add("E", "构建轮次不是 r65")
     for wf47 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2294,7 +2294,7 @@ def check_ui_and_download_fixes():
             if k not in fb48:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（本地 HLS 清单主路径未落地）")
     up48 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up48 and "kBuildRound = 'r65'" not in up48:
+    if up48 and "kBuildRound = 'r66'" not in up48:
         add("E", "构建轮次不是 r65")
     for wf48 in (".github/workflows/build-both.yml",
                  "YETVPlusFlutter/.github/workflows/build-flutter-apk.yml"):
@@ -2333,7 +2333,7 @@ def check_ui_and_download_fixes():
             if k not in ds49:
                 add("E", f"download_service.dart 缺 {k}（r49 下载后剥离未落地）")
     up49 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up49 and "kBuildRound = 'r65'" not in up49:
+    if up49 and "kBuildRound = 'r66'" not in up49:
         add("E", "构建轮次不是 r65")
     for wf49 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
@@ -2374,7 +2374,7 @@ def check_ui_and_download_fixes():
             if k not in fb50:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（r50 时长证伪/三层转译未落地）")
     up50 = _read(F("lib/core/update.dart", "YETVPlusFlutter/lib/core/update.dart"))
-    if up50 and "kBuildRound = 'r65'" not in up50:
+    if up50 and "kBuildRound = 'r66'" not in up50:
         add("E", "构建轮次不是 r65")
     for wf50 in (".github/workflows/build-both.yml",
                  ".github/workflows/build-flutter-apk.yml",
@@ -2724,7 +2724,7 @@ def check_ui_and_download_fixes():
         # 不得重新引入裸 Opacity 图层（玻璃折射退化）
         if _re.search(r"(?<![.\w])Opacity\(", code62):
             add("E", "播放页引入裸 Opacity 图层")
-    if up62 and "kBuildRound = 'r65'" not in up62:
+    if up62 and "kBuildRound = 'r66'" not in up62:
         add("E", "构建轮次不是 r65")
     info.append("第六十二轮：右上角 80% 侧边栏 / 超分超帧下拉 / 播放比例 / 服务端-直连数据来源 检查完成")
     # ---- 第六十四轮：移除腾讯内核，仅保留 playRatio 命名冲突修复 ----
@@ -2863,6 +2863,73 @@ def check_ui_and_download_fixes():
                      "AndroidView(" in text or "tencent_playback" in text):
             add("E", f"{label} 回归腾讯内核残留")
     info.append("第六十五轮：超分/插帧独立 + 关闭档零开销 + GPU/CPU 双后端 检查完成")
+    # ---- 第六十六轮：ACG 精品源（网页型，无采集接口） ----
+    ac66 = _read(F("lib/core/acgbibi_source.dart",
+                   "YETVPlusFlutter/lib/core/acgbibi_source.dart"))
+    ap66 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    md66 = _read(F("lib/core/models.dart",
+                   "YETVPlusFlutter/lib/core/models.dart"))
+    pf66 = _read(F("lib/core/prefs.dart",
+                   "YETVPlusFlutter/lib/core/prefs.dart"))
+    se66 = _read(F("lib/ui/settings.dart",
+                   "YETVPlusFlutter/lib/ui/settings.dart"))
+    if ac66:
+        for k in ("class AcgbibiSource", "static const String key = 'acgbibi'",
+                  "ABABEF777999CCCD", "AESMode.cbc", "IV.fromHex",
+                  "art.v2player.top:8989", "player_aaaa", "playData",
+                  "static bool isMarker", "static String marker(",
+                  "Future<List<VideoItem>> search(",
+                  "Future<List<String>> episodes(",
+                  "Future<String> resolve("):
+            if k not in ac66:
+                add("E", f"acgbibi_source.dart 缺 {k}（网页型源适配器不完整）")
+        if "AESMode.sic" in ac66:
+            add("E", "AES 误用默认 SIC/CTR 模式（common.js 是 CBC）")
+    else:
+        add("E", "缺 lib/core/acgbibi_source.dart（网页型源未接入）")
+    if ap66:
+        for k in ("import 'acgbibi_source.dart';",
+                  "AcgbibiSource.search(q)", "await prefs.acgbibiEnabled",
+                  "AcgbibiSource.episodes(v)"):
+            if k not in ap66:
+                add("E", f"api.dart 缺 {k}（搜索/详情未接入网页型源）")
+    if md66 and "'acgbibi': 'ACG 精品'" not in md66:
+        add("E", "models.dart 缺 acgbibi 中文源名")
+    if pf66:
+        for k in ("Future<bool> get acgbibiEnabled",
+                  "Future<void> setAcgbibiEnabled(bool v)"):
+            if k not in pf66:
+                add("E", f"prefs.dart 缺 {k}（网页型源开关未落地）")
+    if se66 and "_card(c, 'ACG 精品源'" not in se66:
+        add("E", "settings.dart 缺 ACG 精品源开关卡片")
+    if pl65:
+        for k in ("import '../core/acgbibi_source.dart';",
+                  "AcgbibiSource.isMarker(playUrl)",
+                  "AcgbibiSource.resolve(playUrl)",
+                  "正在解析精品线路…"):
+            if k not in pl65:
+                add("E", f"player.dart 缺 {k}（播放前未兑换精品线路）")
+    ds66 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds66:
+        for k in ("import 'acgbibi_source.dart';", "String url;",
+                  "final String originUrl;",
+                  "originUrl = AcgbibiSource.isMarker(url) ? url : ''",
+                  "'url': originUrl.isNotEmpty ? originUrl : url",
+                  "t.url = await AcgbibiSource.resolve(t.url)"):
+            if k not in ds66:
+                add("E", f"download_service.dart 缺 {k}（下载侧兑换/持久化未落地）")
+        # 只检查 DownloadTask 段（NewDownload / BundleChild 仍是 final url）
+        if "class DownloadTask" in ds66:
+            task_seg = ds66.split("class DownloadTask", 1)[1]
+            task_seg = task_seg.split("bool get active", 1)[0]
+            if "final String url;" in task_seg:
+                add("E", "下载任务 url 回归 final（网页型源无法运行期兑换）")
+        # 兑换结果绝不能写进持久化，否则重启后拿过期签名请求
+        if "'url': originUrl.isNotEmpty ? originUrl : url" not in ds66:
+            add("E", "下载任务持久化未写回 marker（签名过期风险）")
+    info.append("第六十六轮：ACG 精品源网页型接入 / AES-CBC 兑换 / marker 持久化 检查完成")
+
 
 
 

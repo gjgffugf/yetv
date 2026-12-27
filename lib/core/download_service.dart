@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'ffmpeg_bridge.dart';
 import 'm3u8_ad_filter.dart';
+import 'acgbibi_source.dart';
 import 'pts_ad_detector.dart';
 import 'download_foreground.dart';
 import 'zip_writer.dart';
@@ -121,7 +122,10 @@ class DownloadTask {
   final String source;
   final int episodeIndex;
   final String episodeName;
-  final String url;
+  /// 【第六十六轮】网页型源运行期会被换成签名 MP4 直链，故改为可变。
+  String url;
+  /// 兑换前的 marker：持久化始终写它，重启/续传时重新兑换，签名不会过期。
+  final String originUrl;
   DownloadStatus status;
   int percent; // 0~100；-1 表示总大小未知
   int downloadedBytes;
@@ -199,7 +203,8 @@ class DownloadTask {
     this.reconvertReady = false,
     this.adReason = '',
   })  : createdAt = createdAt ?? DateTime.now().millisecondsSinceEpoch,
-        bundleChildren = bundleChildren ?? <BundleChild>[];
+        bundleChildren = bundleChildren ?? <BundleChild>[],
+        originUrl = AcgbibiSource.isMarker(url) ? url : '';
 
   bool get active =>
       status == DownloadStatus.running ||
@@ -215,7 +220,7 @@ class DownloadTask {
         'source': source,
         'episodeIndex': episodeIndex,
         'episodeName': episodeName,
-        'url': url,
+        'url': originUrl.isNotEmpty ? originUrl : url,
         'status': status.name,
         'percent': percent,
         'downloadedBytes': downloadedBytes,
@@ -1074,6 +1079,13 @@ class DownloadService extends ChangeNotifier {
     _tokens[t.id] = token;
     bool isPlaylist = false;
     try {
+      // 【第六十六轮】网页型源：marker → 签名 MP4 直链（每次运行重新兑换，
+      // 且 toJson 仍写回 marker，重启/续传不会拿过期签名去请求）。
+      if (AcgbibiSource.isMarker(t.url)) {
+        t.message = '正在解析精品线路…';
+        _notify();
+        t.url = await AcgbibiSource.resolve(t.url);
+      }
       isPlaylist = await _detectM3u8(t, token);
       if (isPlaylist) {
         await _downloadM3u8(t, token);
