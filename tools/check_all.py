@@ -3403,7 +3403,9 @@ def check_ui_and_download_fixes():
                   "-ss ${(introMs / 1000.0)"):
             if k not in fb83:
                 add("E", f"ffmpeg_bridge.dart 缺 {k}（第八十三轮未落地）")
-        if "-video_track_timescale 90000" in fb83:
+        # 【第八十七轮】90000 只允许出现在「统一时基兜底」里：主视频也
+        # 一起重封装到 90000，而不是只给片头硬编码（那才是第八十三轮的 bug）。
+        if "-video_track_timescale 90000" in fb83 and                 "static Future<bool> _unifiedJoin(" not in fb83:
             add("E", "ffmpeg_bridge.dart 仍硬编码片头 timescale")
         if "IntroClip.matchedPath()" in fb83:
             add("E", "ffmpeg_bridge.dart 仍调用无参数 matchedPath()")
@@ -3527,7 +3529,7 @@ def check_ui_and_download_fixes():
                 add("E", f"MainActivity.kt 缺 {k}（Keystore 加密存储未落地）")
     if se86 and ("'云端同步（Turso）'" not in se86 or "_cloudPush()" not in se86):
         add("E", "settings.dart 缺云端同步卡片")
-    if mn86 and "unawaited(TursoCloud.autoSync(prefs));" not in mn86:
+    if mn86 and "TursoCloud.autoSync(prefs)" not in mn86:
         add("E", "main.dart 缺启动自动云端同步")
     # 明文 JWT 绝不进仓库/交付包
     # 拼接构造，避免检查器自身含完整标记串被自己扫到
@@ -3549,6 +3551,56 @@ def check_ui_and_download_fixes():
                 if m in s:
                     add("E", f"发现明文令牌：{os.path.relpath(fp, ROOT)}")
     info.append("第八十六轮：Bangumi 动漫分类→视频数据源 / Turso Hrana 同步 / Keystore 加密令牌 / 无明文 JWT 检查完成")
+    # ---- 第八十七轮：片头必加（统一时基兜底） / 个人信息页 ----
+    fb87 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    pf87 = _read(F("lib/ui/profile.dart",
+                   "YETVPlusFlutter/lib/ui/profile.dart"))
+    mi87 = _read(F("lib/ui/mine.dart", "YETVPlusFlutter/lib/ui/mine.dart"))
+    pr87 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    as87 = _read(F("lib/state/app_state.dart",
+                   "YETVPlusFlutter/lib/state/app_state.dart"))
+    tc87 = _read(F("lib/core/turso_cloud.dart",
+                   "YETVPlusFlutter/lib/core/turso_cloud.dart"))
+    mn87 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if fb87:
+        for k in ("static Future<bool> _joinIntro(",
+                  "static Future<bool> _unifiedJoin(",
+                  "static Future<bool> _replaceWith(",
+                  "-video_track_timescale 90000 -movflags +faststart",
+                  "const IntroProfile(videoTimescale: 90000)",
+                  "return await _unifiedJoin(videoPath, origLen);",
+                  "-progress pipe:1 -i",
+                  "-c copy -f null -",
+                  "转统一时基兜底"):
+            if k not in fb87:
+                add("E", f"ffmpeg_bridge.dart 缺 {k}（第八十七轮未落地）")
+        if "跳过加片头';\n      return false;\n    }\n    final String? intro" in fb87:
+            add("E", "ffmpeg_bridge.dart 探测失败仍直接放弃（片头必加修复回退）")
+    if pf87:
+        for k in ("class ProfilePage", "_pickAvatar", "_save()",
+                  "st.setProfile(", "TursoCloud.push(widget.prefs)",
+                  "FileImage(File(_avatar))", "'更换头像'"):
+            if k not in pf87:
+                add("E", f"profile.dart 缺 {k}（第八十七轮未落地）")
+    if mi87:
+        for k in ("import 'profile.dart';", "ProfilePage(prefs: widget.prefs)",
+                  "st.userName.isEmpty ? '我的' : st.userName",
+                  "FileImage(File(st.userAvatar))", "点击编辑资料"):
+            if k not in mi87:
+                add("E", f"mine.dart 缺 {k}（个人信息入口未接）")
+    if pr87 and ("Future<String> get userName" not in pr87 or
+                 "Future<String> get userAvatar" not in pr87):
+        add("E", "prefs.dart 缺昵称/头像存取")
+    if as87 and ("Future<void> setProfile(" not in as87 or
+                 "Future<void> refreshProfile(" not in as87):
+        add("E", "app_state.dart 缺 profile setter / 下拉刷新")
+    if tc87 and ("'profile_name'" not in tc87 or
+                 "p.setUserAvatar(v)" not in tc87):
+        add("E", "turso_cloud.dart 未同步昵称/头像")
+    if mn87 and "st.refreshProfile()" not in mn87:
+        add("E", "main.dart 云端下拉后未刷新个人信息")
+    info.append("第八十七轮：片头探测失败走统一时基兜底 / 个人信息页换头像改昵称 / 云端同步资料 检查完成")
 
 
 

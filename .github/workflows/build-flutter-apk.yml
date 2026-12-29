@@ -457,7 +457,13 @@ jobs:
           chk ${P}lib/core/secure_config.dart "'getCloudToken'" "'setCloudToken'"
           chk ${P}android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt "BUILTIN_ENC" "keystoreKey()" "getCloudToken"
           chk ${P}lib/ui/home.dart "await widget.api.bangumiCalendar(tag," "if (sec.name == '动漫') continue;"
-          chk ${P}lib/main.dart "unawaited(TursoCloud.autoSync(prefs));"
+          chk ${P}lib/main.dart "TursoCloud.autoSync(prefs)"
+          # 【第八十七轮】片头必加（统一时基兜底）/ 个人信息页
+          chk ${P}lib/core/ffmpeg_bridge.dart "_unifiedJoin(" "_joinIntro(" "-video_track_timescale 90000 -movflags +faststart" "-progress pipe:1 -i"
+          chk ${P}lib/ui/profile.dart "class ProfilePage" "_pickAvatar" "st.setProfile("
+          chk ${P}lib/ui/mine.dart "ProfilePage(prefs: widget.prefs)" "st.userName.isEmpty ? '我的' : st.userName"
+          chk ${P}lib/core/turso_cloud.dart "'profile_name'" "p.setUserAvatar(v)"
+          chk ${P}lib/main.dart "st.refreshProfile()"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

@@ -197,7 +197,12 @@ class FFmpegBridge {
   ///  2) concat 清单显式写 `duration`，不依赖容器 duration 推算偏移；
   ///  3) 拼接后实测输出的视频流/音频流时长，要求音视频一致且总时长
   ///     ≈ 片头 + 主视频；不达标直接丢弃临时文件，原片一字不动。
-  /// 探测失败也一律跳过加片头，宁可不加绝不产坏片。
+  /// 【第八十七轮】两条路径，探测失败不再直接放弃：
+  ///  A) 探测成功 → 片头按主视频参数对齐后拼接（原三道防线）；
+  ///  B) 探测失败 / A 失败 → 把主视频用 `-c copy` 无损重封装到统一 90000
+  ///     时基（ffmpeg 自动缩放 pts 数值，不重编码、不变速），片头也用
+  ///     90000 固定档，再拼接。这样两路 time_base 必然一致，画面不会加速。
+  /// 两条路径都过同一套「音视频时长」校验，坏片一律丢弃、原片一字不动。
   static Future<bool> prependIntro(String videoPath) async {
     final File f = File(videoPath);
     if (!videoPath.toLowerCase().endsWith('.mp4') || !await f.exists()) {
@@ -208,24 +213,34 @@ class FFmpegBridge {
     if (origLen <= 0) return false;
 
     final _MediaProbe main = await _probe(videoPath);
-    if (!main.hasVideo) {
-      lastDiag = '主视频参数探测失败（tbn=${main.tbn} fps=${main.fps}），跳过加片头';
-      return false;
+    if (main.hasVideo) {
+      final String? intro = await IntroClip.matchedPath(main.profile);
+      if (intro != null) {
+        if (await _joinIntro(videoPath, intro, origLen, main.profile.key)) {
+          return true;
+        }
+      } else {
+        lastDiag = IntroClip.lastDiag;
+      }
+    } else {
+      lastDiag = '主视频参数探测失败（tbn=${main.tbn} fps=${main.fps}），转统一时基兜底';
     }
-    final String? intro = await IntroClip.matchedPath(main.profile);
-    if (intro == null) {
-      lastDiag = IntroClip.lastDiag;
-      return false;
-    }
+    return await _unifiedJoin(videoPath, origLen);
+  }
+
+  /// 把片头拼到指定 mp4 前面；成功时原地替换 target，失败原片不变。
+  static Future<bool> _joinIntro(
+      String videoPath, String intro, int origLen, String tag) async {
+    final File f = File(videoPath);
     final _MediaProbe ip = await _probe(intro);
     if (!ip.hasVideo) {
-      lastDiag = '片头参数探测失败，跳过加片头';
+      lastDiag = '片头参数探测失败（tbn=${ip.tbn} fps=${ip.fps}）';
       return false;
     }
     final int mainVMs = await _streamMs(videoPath, true);
     final int ipVMs = await _streamMs(intro, true);
     if (mainVMs <= 0 || ipVMs <= 0) {
-      lastDiag = '流时长探测失败（主片 ${mainVMs}ms / 片头 ${ipVMs}ms），跳过加片头';
+      lastDiag = '流时长探测失败（主片 ${mainVMs}ms / 片头 ${ipVMs}ms）';
       return false;
     }
 
@@ -262,9 +277,9 @@ class FFmpegBridge {
 
       // ---- 第三道防线：实测输出音视频时长 ----
       // 【第八十四轮】片头素材可能没有音轨：此时成片视频比音频长「一个
-      // 片头时长」是完全正常的，旧版用 |v-a|<=1.5s 会把好片误判成坏片，
-      // 导致「片头没加进去」。改成单边拦截：视频绝不能比音频短（那才是
-      // 画面被加速），视频比音频长不超过「片头时长 + 1.5s」。
+      // 片头时长」是完全正常的，旧版用 |v-a|<=1.5s 会把好片误判成坏片。
+      // 单边拦截：视频绝不能比音频短（那才是画面被加速），视频比音频长
+      // 不超过「片头时长 + 1.5s」；总时长仍须 ≈ 片头+主片 ±2s。
       final int outVMs = await _streamMs(tmpOut, true);
       final int outAMs = await _streamMs(tmpOut, false);
       final int expect = ipVMs + mainVMs;
@@ -280,23 +295,11 @@ class FFmpegBridge {
         return false;
       }
 
-      // 备份原片 → 新片就位 → 删备份；中途出错恢复原片。
-      try {
-        await f.copy(bak);
-        await f.delete();
-        await joined.rename(videoPath);
-        await File(bak).delete();
-        lastDiag = '片头已添加并通过时长校验（${main.profile.key}）';
+      if (await _replaceWith(videoPath, joined, bak)) {
+        lastDiag = '片头已添加并通过时长校验（$tag）';
         return true;
-      } catch (_) {
-        final b = File(bak);
-        if (!await f.exists() && await b.exists()) {
-          try {
-            await b.rename(videoPath);
-          } catch (_) {}
-        }
-        return false;
       }
+      return false;
     } catch (_) {
       return false;
     } finally {
@@ -306,6 +309,67 @@ class FFmpegBridge {
       try {
         final File j = File(tmpOut);
         if (await j.exists()) await j.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// 备份原片 → 新片就位 → 删备份；中途出错恢复原片。
+  static Future<bool> _replaceWith(
+      String target, File joined, String bak) async {
+    final File f = File(target);
+    try {
+      await f.copy(bak);
+      await f.delete();
+      await joined.rename(target);
+      await File(bak).delete();
+      return true;
+    } catch (_) {
+      final b = File(bak);
+      if (!await f.exists() && await b.exists()) {
+        try {
+          await b.rename(target);
+        } catch (_) {}
+      }
+      return false;
+    }
+  }
+
+  /// 【第八十七轮】兜底：统一时基后拼接，绕开「探测不到 tbn/fps」。
+  /// `-c copy -video_track_timescale 90000` 只改 MP4 的 timescale 字段并
+  /// 由 ffmpeg 等比缩放 pts 数值，视频帧本身不解码不重编码、不变速。
+  static Future<bool> _unifiedJoin(String videoPath, int origLen) async {
+    final String remux = '$videoPath.t90000.mp4';
+    final File rf = File(remux);
+    try {
+      final s = await FFmpegKit.execute(
+          '-y -i "${_q(videoPath)}" -c copy '
+          '-video_track_timescale 90000 -movflags +faststart "$remux"');
+      final rc = await s.getReturnCode();
+      if ((rc?.getValue() as num?)?.toInt() != 0 ||
+          !await rf.exists() ||
+          await rf.length() < origLen * 0.8) {
+        lastDiag = '统一时基重封装失败（${lastDiag}）';
+        return false;
+      }
+      final int rLen = await rf.length();
+      final String? intro = await IntroClip.matchedPath(
+          const IntroProfile(videoTimescale: 90000));
+      if (intro == null) {
+        lastDiag = '片头对齐失败：${IntroClip.lastDiag}';
+        return false;
+      }
+      if (!await _joinIntro(remux, intro, rLen, '统一时基90000')) return false;
+      // remux 已含片头，把它换回原路径；失败则原成片完好。
+      final bool ok = await _replaceWith(
+          videoPath, rf, '$videoPath.intro_bak');
+      if (ok) lastDiag = '片头已添加（统一时基兜底）并通过时长校验';
+      return ok;
+    } catch (e) {
+      lastDiag = '统一时基兜底异常：$e';
+      return false;
+    } finally {
+      try {
+        if (await rf.exists()) await rf.delete();
       } catch (_) {}
     }
   }
@@ -372,8 +436,14 @@ class FFmpegBridge {
     final lines = <String>[];
     final done = Completer<void>();
     try {
+      // 【第八十七轮】旧命令 `-hide_banner -i file` 没有输出文件，部分
+      // ffmpeg-kit 构建直接拒跑 / 不把 Input 流信息送进 log 回调，于是
+      // tbn=fps=0 → hasVideo=false → 每部片都「主视频参数探测失败」，
+      // 片头永远加不上。改成有 null 输出的完整 demux（`-c copy` 不解码，
+      // 几十 MB 也是秒级），并加 -progress 让日志回调稳定触发。
       await FFmpegKit.executeAsync(
-        '-hide_banner -i "${_q(path)}"',
+        '-hide_banner -progress pipe:1 -i "${_q(path)}" '
+            '-c copy -f null -',
         (s) {
           if (!done.isCompleted) done.complete();
         },

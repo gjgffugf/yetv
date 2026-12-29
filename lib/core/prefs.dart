@@ -279,6 +279,16 @@ class Prefs {
   Future<void> setHapticsEnabled(bool v) async =>
       (await sp).setBool('haptics_enabled', v);
 
+  // ---- 【第八十七轮】个人信息：昵称 / 头像（本地路径），可云端同步 ----
+  Future<String> get userName async =>
+      (await sp).getString('user_name') ?? '';
+  Future<void> setUserName(String v) async =>
+      (await sp).setString('user_name', v.trim());
+  Future<String> get userAvatar async =>
+      (await sp).getString('user_avatar') ?? '';
+  Future<void> setUserAvatar(String v) async =>
+      (await sp).setString('user_avatar', v.trim());
+
   // ---- 【第八十六轮】Turso 云端同步开关 / 最后同步时间戳 ----
   Future<bool> get cloudSyncEnabled async =>
       (await sp).getBool('cloud_sync_enabled') ?? true;

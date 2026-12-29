@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/api.dart';
@@ -8,6 +10,7 @@ import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
 import 'settings.dart';
+import 'profile.dart';
 import 'detail.dart';
 import 'glass/glass_widgets.dart';
 
@@ -48,24 +51,35 @@ class _MinePageState extends State<MinePage> {
         // 账号卡片 + 深浅模式切换（「我的」右边）
         ElasticIn(
           child: GlassCard(
+            // 【第八十七轮】点头像或名字整块进个人信息页（换头像/改昵称）。
+            onTap: () => Navigator.of(context).push(elasticRoute(
+              ProfilePage(prefs: widget.prefs),
+            )),
             child: Row(
               children: [
                 CircleAvatar(
                   backgroundColor: st.brand.withOpacity(0.3),
-                  child: Icon(Icons.person, color: st.brand),
+                  backgroundImage: st.userAvatar.isNotEmpty &&
+                          File(st.userAvatar).existsSync()
+                      ? FileImage(File(st.userAvatar))
+                      : null,
+                  child: st.userAvatar.isEmpty ||
+                          !File(st.userAvatar).existsSync()
+                      ? Icon(Icons.person, color: st.brand)
+                      : null,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('我的',
-                          style: TextStyle(
+                      Text(st.userName.isEmpty ? '我的' : st.userName,
+                          style: const TextStyle(
                               color: Colors.white,
                               fontSize: 16,
                               fontWeight: FontWeight.bold)),
                       Text(
-                        st.role.isEmpty ? '已登录' : '角色：${st.role}',
+                        st.role.isEmpty ? '已登录 · 点击编辑资料' : '角色：${st.role} · 点击编辑资料',
                         style: TextStyle(color: c.textSecondary, fontSize: 11),
                       ),
                     ],

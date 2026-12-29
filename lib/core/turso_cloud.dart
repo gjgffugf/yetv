@@ -126,7 +126,9 @@ class TursoCloud {
     return <String, String>{
       'prefs': jsonEncode(prefsJson),
       'search_history': jsonEncode(sp.getStringList('search_history') ?? <String>[]),
-      'avatar': sp.getString('bg_path') ?? '',
+      // 【第八十七轮】个人信息页的昵称/头像也进云端同步（头像存本机路径）。
+      'profile_name': sp.getString('user_name') ?? '',
+      'avatar': sp.getString('user_avatar') ?? '',
     };
   }
 
@@ -162,7 +164,7 @@ class TursoCloud {
     }
     final r = await _pipeline([
       _exec('SELECT k,v,updated_at FROM $table '
-          "WHERE k IN ('prefs','search_history','avatar')")
+          "WHERE k IN ('prefs','search_history','avatar','profile_name')")
     ], t);
     if (r == null || r.isEmpty) return 0;
     final resp = r.first['response'];
@@ -207,8 +209,10 @@ class TursoCloud {
             await (await p.sp).setStringList(
                 'search_history', a.map((e) => '$e').take(20).toList());
           }
+        } else if (k == 'profile_name') {
+          await p.setUserName(v);
         } else if (k == 'avatar' && v.isNotEmpty) {
-          await p.setBgPath(v);
+          await p.setUserAvatar(v);
         }
       } catch (_) {}
     }

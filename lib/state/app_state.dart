@@ -38,6 +38,9 @@ class AppState extends ChangeNotifier {
   bool fullscreenActive = false;
   String bgPath = '';
   double bgDim = 0.0;
+  /// 【第八十七轮】个人信息：昵称 / 头像本地路径
+  String userName = '';
+  String userAvatar = '';
   String siteName = 'YETVPLUS';
   /// 【第五十三轮】采集源 key → 中文名（服务端配置 + 内置兜底表）。
   /// 详情页 / 播放页「选择源」用它显示中文名，不再显示 yzzy 这类 key。
@@ -104,10 +107,28 @@ class AppState extends ChangeNotifier {
     playRatio = await prefs.playRatio;
     bgPath = await prefs.bgPath;
     bgDim = await prefs.bgDim;
+    userName = await prefs.userName;
+    userAvatar = await prefs.userAvatar;
     siteName = await prefs.siteName;
     announcement = await prefs.announcement;
     registerEnabled = await prefs.registerEnabled;
     oidcEnabled = await prefs.oidcEnabled;
+    notifyListeners();
+  }
+
+  /// 【第八十七轮】云端下拉后把昵称/头像重新灌进内存并刷新「我的」页。
+  Future<void> refreshProfile() async {
+    userName = await prefs.userName;
+    userAvatar = await prefs.userAvatar;
+    notifyListeners();
+  }
+
+  /// 【第八十七轮】个人信息页保存后即时刷新「我的」页头像与名字。
+  Future<void> setProfile(String name, String avatar) async {
+    userName = name.trim();
+    userAvatar = avatar.trim();
+    await prefs.setUserName(userName);
+    await prefs.setUserAvatar(userAvatar);
     notifyListeners();
   }
 
