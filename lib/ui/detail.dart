@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import '../core/acgbibi_source.dart';
+import '../core/acg_web_session.dart';
 import '../core/api.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
@@ -34,6 +36,12 @@ class _DetailPageState extends State<DetailPage> {
   /// 【第八十轮】精品线路集数后台解析中：按钮显示「解析中…」而非
   /// 误导性的「0集」，与选集区加载动画同一个生命周期。
   bool _acgLoading = false;
+  /// 【第八十五轮】选中 ACG 精品线路且 JS 验证 cookie 未保存时，
+  /// 在「选集窗口」原位内嵌验证网页，首次使用的用户不用去设置页找入口。
+  bool _acgNeedVerify = false;
+  WebViewController? _verifyController;
+  String _verifyStatus = '';
+  bool _verifyWorking = false;
   String _error = '';
   String _lockedPoster = ''; // 切源不换海报
   int _segStart = 0;
@@ -108,8 +116,19 @@ class _DetailPageState extends State<DetailPage> {
     _init();
   }
 
+  /// 当前选中的变体是否是 ACG 精品线路。
+  bool get _isAcgVariant => _variant < _variants.length &&
+      (_variants[_variant].key == AcgbibiSource.key ||
+          _variants[_variant].source == AcgbibiSource.key);
+
   @override
   void dispose() {
+    // 内嵌 WebView 随详情页销毁，挂着的 fetch 必须清掉回退 Dio，
+    // 否则设置页/下一个详情页会拿到失效的 controller。
+    if (AcgWebSession.instance.controller == _verifyController) {
+      AcgbibiSource.webFetch = null;
+      AcgWebSession.instance.controller = null;
+    }
     _sourceScroll.dispose();
     super.dispose();
   }
@@ -138,6 +157,9 @@ class _DetailPageState extends State<DetailPage> {
       }
       // 【第七十七轮】进详情页就解析精品线路集数，不用等用户切到该源。
       unawaited(_prefetchAcgEpisodes());
+      // 【第八十五轮】当前就是 ACG 精品线路时，先验证 JS 验证 cookie
+      // 是否已保存；没保存直接在选集窗口内嵌验证网页。
+      unawaited(_checkAcgVerify());
       return;
     }
     // 首页海报直达：用标题异步解析各源，不阻塞框架
@@ -171,6 +193,7 @@ class _DetailPageState extends State<DetailPage> {
     }
     if (mounted) setState(() => _loading = false);
     unawaited(_prefetchAcgEpisodes());
+    unawaited(_checkAcgVerify());
   }
 
   /// 【第七十七轮】进入详情页即后台解析 ACG 精品线路集数并回填按钮，
@@ -204,6 +227,136 @@ class _DetailPageState extends State<DetailPage> {
       if (mounted) setState(() => _acgLoading = false);
     }
   }
+
+  /// 【第八十五轮】验证用的搜索页：和设置页验证入口完全一致，
+  /// 这个页面才会触发站点的「点击继续访问」混淆 JS 挑战。
+  String get _verifyUrl =>
+      '${AcgbibiSource.base}/search/${Uri.encodeComponent('仙逆')}'
+      '-------------.html';
+
+  /// 当前源是 ACG 精品时，检查 JS 验证 cookie 是否落盘。
+  /// 已保存 → 直接列出剧集（把 cookie 灌回适配器）；未保存 → 在选集
+  /// 窗口原位起一个可见 WebView，让用户点网页里的「继续访问」。
+  Future<void> _checkAcgVerify() async {
+    final String cookie = await widget.prefs.acgCookie;
+    if (!mounted) return;
+    if (cookie.isNotEmpty) {
+      AcgbibiSource.setCookie(cookie);
+      if (_acgNeedVerify) setState(() => _acgNeedVerify = false);
+      return;
+    }
+    if (!_isAcgVariant) {
+      if (_acgNeedVerify) setState(() => _acgNeedVerify = false);
+      return;
+    }
+    await _initVerifyWebView();
+  }
+
+  Future<void> _initVerifyWebView() async {
+    if (_verifyController != null) {
+      if (!_acgNeedVerify && mounted) setState(() => _acgNeedVerify = true);
+      return;
+    }
+    final WebViewController c = WebViewController();
+    _verifyController = c;
+    final AcgWebSession s = AcgWebSession.instance;
+    await s.attach(c);
+    await c.setNavigationDelegate(NavigationDelegate(
+      onPageFinished: (_) => unawaited(_trySaveVerify()),
+      onWebResourceError: (e) {
+        if (mounted) setState(() => _verifyStatus = '网页加载异常：${e.description}');
+      },
+    ));
+    await c.loadRequest(Uri.parse(_verifyUrl));
+    if (mounted) {
+      setState(() {
+        _acgNeedVerify = true;
+        _verifyStatus = '正在加载验证页，若出现「继续访问」请点一下';
+      });
+    }
+  }
+
+  /// 用真实 WebView 会话复检一次搜索页：不再出现验证挑战才算通过。
+  /// 通过后保存 cookie、把 webFetch 指向同一会话，并立刻重新解析剧集。
+  Future<void> _trySaveVerify() async {
+    if (_verifyWorking) return;
+    _verifyWorking = true;
+    final AcgWebSession s = AcgWebSession.instance;
+    try {
+      final bool ok = await s.check(_verifyUrl);
+      if (!mounted) return;
+      if (!ok) {
+        setState(() => _verifyStatus =
+            '${s.status}；请在下方网页里点「继续访问」，再点网页下面的按钮');
+        return;
+      }
+      final String cookie = await s.readCookie();
+      if (cookie.isNotEmpty) {
+        AcgbibiSource.setCookie(cookie);
+        await widget.prefs.setAcgCookie(cookie);
+      }
+      AcgbibiSource.webFetch = s.fetch;
+      setState(() {
+        _acgNeedVerify = false;
+        _verifyStatus = '已保存 JS 验证 cookie';
+      });
+      if (_episodes.isEmpty) await _fetchDetail();
+      unawaited(_prefetchAcgEpisodes());
+    } catch (e) {
+      if (mounted) setState(() => _verifyStatus = '验证失败：$e');
+    } finally {
+      _verifyWorking = false;
+    }
+  }
+
+  /// 选集窗口内的验证卡片：网页直接在选集区打开，不跳设置页。
+  /// 【第八十五轮】验证卡片用普通半透明容器，不叠 backdrop 玻璃层：
+  /// 选集区整块玻璃背板仍是唯一一个 GPU 滤镜，流畅度不受影响。
+  Widget _buildVerifyBox(AppState st, AppColors c) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.07),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: st.brand.withOpacity(0.28)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('还没有保存 JS 验证码 cookie',
+                style: TextStyle(
+                    color: c.text, fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text('在下面网页里点「继续访问」通过验证，再点网页下面的按钮；'
+                '验证过后会直接列出剧集。',
+                style: TextStyle(color: c.textSecondary, fontSize: 11, height: 1.5)),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 240,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: _verifyController == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : WebViewWidget(controller: _verifyController!),
+              ),
+            ),
+            if (_verifyStatus.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(_verifyStatus,
+                  style: TextStyle(color: st.brand, fontSize: 11)),
+            ],
+            const SizedBox(height: 8),
+            GlassOutlinedButton(
+              onPressed: _verifyWorking
+                  ? null
+                  : () => unawaited(_trySaveVerify()),
+              child: Text(
+                  _verifyWorking ? '正在处理…' : '点击通过 · 保存 cookie 并列出剧集',
+                  style: const TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+      );
 
   void _lockPoster() {
     final st = context.read<AppState>();
@@ -242,6 +395,8 @@ class _DetailPageState extends State<DetailPage> {
     await Future.delayed(const Duration(milliseconds: 180));
     if (_variants[i].episodes.isEmpty) await _fetchDetail();
     if (mounted) setState(() => _switching = false);
+    // 切到 ACG 精品线路时才需要验证引导；切回其他源立刻收起网页。
+    unawaited(_checkAcgVerify());
   }
 
   /// 单个集数格：轻量绘制，不再各自挂一个 LiquidGlassCard / GPU 滤镜层。
@@ -599,7 +754,9 @@ class _DetailPageState extends State<DetailPage> {
                                           text: '正在解析剧集…',
                                           color: st.brand)),
                                 )
-                              : _error.isNotEmpty
+                              : _acgNeedVerify
+                                  ? _buildVerifyBox(st, c)
+                                  : _error.isNotEmpty
                                   ? Padding(
                                       padding: const EdgeInsets.all(20),
                                       child: Text(_error,

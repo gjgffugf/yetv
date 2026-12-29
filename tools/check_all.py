@@ -3215,7 +3215,8 @@ def check_ui_and_download_fixes():
             for k in keys:
                 if k not in txt:
                     add("E", f"{label} 缺 {k}（第七十七轮未落地）")
-    if de77 and de77.count("unawaited(_prefetchAcgEpisodes())") != 2:
+    # 【第八十五轮】验证通过后也会重新预解析一次，故这里只要求两个入口都在
+    if de77 and de77.count("unawaited(_prefetchAcgEpisodes())") < 2:
         add("E", "detail.dart 两个入口未都预解析精品线路集数")
     intro_ok = False
     for cand in ("assets/intro.mp4", "YETVPlusFlutter/assets/intro.mp4"):
@@ -3444,6 +3445,36 @@ def check_ui_and_download_fixes():
         if "启动时统一体检补加一次" not in ds84:
             add("E", "download_service.dart 缺启动补加说明")
     info.append("第八十四轮：片头无音轨好片放行 / 跳过可重试 / 启动补加 检查完成")
+    # ---- 第八十五轮：详情页选集窗口内嵌 JS 验证网页 ----
+    de85 = _read(F("lib/ui/detail.dart",
+                   "YETVPlusFlutter/lib/ui/detail.dart"))
+    if de85:
+        for k in ("import 'package:webview_flutter/webview_flutter.dart';",
+                  "import '../core/acg_web_session.dart';",
+                  "bool _acgNeedVerify = false;",
+                  "WebViewController? _verifyController;",
+                  "bool get _isAcgVariant",
+                  "String get _verifyUrl",
+                  "Future<void> _checkAcgVerify()",
+                  "Future<void> _initVerifyWebView()",
+                  "Future<void> _trySaveVerify()",
+                  "Widget _buildVerifyBox(AppState st, AppColors c)",
+                  "WebViewWidget(controller: _verifyController!)",
+                  "还没有保存 JS 验证码 cookie",
+                  "点击通过 · 保存 cookie 并列出剧集",
+                  "final String cookie = await widget.prefs.acgCookie;",
+                  "await widget.prefs.setAcgCookie(cookie);",
+                  "AcgbibiSource.webFetch = s.fetch;",
+                  ": _acgNeedVerify\n                                  ? _buildVerifyBox(st, c)"):
+            if k not in de85:
+                add("E", f"detail.dart 缺 {k}（第八十五轮未落地）")
+        if "AcgVerifyPage" in de85:
+            add("E", "detail.dart 仍跳设置页验证，未做成选集窗口内嵌")
+        if de85.count("unawaited(_checkAcgVerify())") < 3:
+            add("E", "detail.dart 两入口 + 切源未都检查验证 cookie")
+        if de85.count("GlassCard(") > 3:
+            add("E", "验证卡片多叠了玻璃层，选集区流畅度回退")
+    info.append("第八十五轮：选集窗口内嵌 JS 验证网页 / 未保存 cookie 引导 / 已验证直接出集数 检查完成")
 
 
 

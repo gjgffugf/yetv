@@ -449,6 +449,8 @@ jobs:
           # 【第八十四轮】好片不再被误判 / 跳过后可补加片头
           chk ${P}lib/core/ffmpeg_bridge.dart "outVMs + 1500 >= outAMs" "final int ipVMs = await _streamMs(intro, true);" "final t = _parseProgressMs(l);"
           chk ${P}lib/core/download_service.dart "片头未加（\${FFmpegBridge.lastDiag}）" "if (!t.introAttached) await _attachIntro(t);"
+          # 【第八十五轮】选集窗口内嵌 JS 验证网页 / 未保存 cookie 引导
+          chk ${P}lib/ui/detail.dart "_acgNeedVerify" "_checkAcgVerify()" "_buildVerifyBox(st, c)" "还没有保存 JS 验证码 cookie" "WebViewWidget(controller: _verifyController!)" "widget.prefs.setAcgCookie(cookie)"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
