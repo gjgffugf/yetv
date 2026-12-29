@@ -289,11 +289,26 @@ class Prefs {
   Future<void> setUserAvatar(String v) async =>
       (await sp).setString('user_avatar', v.trim());
 
+  // ---- 【第八十九轮】头像图片本体：压缩后 base64，随云端同步上传 ----
+  // 云端只存这段文本（data:image/jpeg;base64,...），启动时读一次后
+  // 写回本机缓存文件并缓存路径，换设备也能显示头像。
+  Future<String> get userAvatarData async =>
+      (await sp).getString('user_avatar_data') ?? '';
+  Future<void> setUserAvatarData(String v) async =>
+      (await sp).setString('user_avatar_data', v);
+
+  // ---- 【第八十九轮】Bangumi 日历落盘缓存：网络失败时用上次好数据 ----
+  Future<String> get bangumiCalendarCache async =>
+      (await sp).getString('bangumi_calendar_cache') ?? '';
+  Future<void> setBangumiCalendarCache(String v) async =>
+      (await sp).setString('bangumi_calendar_cache', v);
+
   // ---- 【第八十六轮】Turso 云端同步开关 / 最后同步时间戳 ----
-  Future<bool> get cloudSyncEnabled async =>
-      (await sp).getBool('cloud_sync_enabled') ?? true;
-  Future<void> setCloudSyncEnabled(bool v) async =>
-      (await sp).setBool('cloud_sync_enabled', v);
+  // 【第八十九轮】云端同步默认开启、不可关闭，设置页不再显示开关。
+  Future<bool> get cloudSyncEnabled async => true;
+  Future<void> setCloudSyncEnabled(bool v) async {
+    await (await sp).setBool('cloud_sync_enabled', true);
+  }
   Future<int> get cloudLastSync async =>
       (await sp).getInt('cloud_last_sync') ?? 0;
   Future<void> setCloudLastSync(int v) async =>

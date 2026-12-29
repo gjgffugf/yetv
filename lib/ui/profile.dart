@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -42,11 +43,20 @@ class _ProfilePageState extends State<ProfilePage> {
     super.dispose();
   }
 
+  /// 【第八十九轮】选图即压缩到 256px 并转 base64 落盘，随云端同步上传；
+  /// 云端读一次后写回本机缓存，换设备也能显示。
   Future<void> _pickAvatar() async {
     try {
       final x = await _picker.pickImage(
-          source: ImageSource.gallery, maxWidth: 512, maxHeight: 512);
-      if (x != null && mounted) setState(() => _avatar = x.path);
+          source: ImageSource.gallery,
+          maxWidth: 256,
+          maxHeight: 256,
+          imageQuality: 78);
+      if (x == null) return;
+      final bytes = await File(x.path).readAsBytes();
+      final data = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      await widget.prefs.setUserAvatarData(data);
+      if (mounted) setState(() => _avatar = x.path);
     } catch (_) {}
   }
 
@@ -56,11 +66,10 @@ class _ProfilePageState extends State<ProfilePage> {
     final st = context.read<AppState>();
     await st.setProfile(_nameCtrl.text, _avatar);
     // 头像/昵称属于云端同步的三类数据之一，改完立刻上推一次。
-    if (await widget.prefs.cloudSyncEnabled) {
-      try {
-        await TursoCloud.push(widget.prefs);
-      } catch (_) {}
-    }
+    // 云端同步默认开启且不可关闭，保存后立即上推一次。
+    try {
+      await TursoCloud.push(widget.prefs);
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _saving = false;
@@ -179,8 +188,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: Text(
-                          '头像与昵称会随「云端同步」一起保存；'
-                          '头像存的是本机路径，换设备需重新选择。',
+                          '头像会压缩后随云端同步上传，换设备也能显示；'
+                          '观看记录只按片名记看到第几集。',
                           style: TextStyle(
                               color: c.textSecondary, fontSize: 11, height: 1.5),
                         ),

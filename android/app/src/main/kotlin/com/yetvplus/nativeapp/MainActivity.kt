@@ -154,6 +154,10 @@ class MainActivity : FlutterActivity() {
                             .remove(KEY_TOKEN).apply()
                         result.success(true)
                     }
+                    "enableHardKeepAlive" -> {
+                        // 【第八十九轮】后台硬保护活：常驻前台服务 + 电池优化白名单。
+                        result.success(enableHardKeepAlive())
+                    }
                     "setOrientation" -> {
                         val landscape = call.argument<Boolean>("landscape") ?: false
                         requestedOrientation = if (landscape)
@@ -242,6 +246,28 @@ class MainActivity : FlutterActivity() {
         String(d.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
     } catch (_: Exception) {
         ""
+    }
+
+    /** 【第八十九轮】启动常驻保活服务，并请求忽略电池优化（只需一次）。 */
+    private fun enableHardKeepAlive(): Boolean = try {
+        AppKeepAliveService.start(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(android.content.Context.POWER_SERVICE)
+                    as android.os.PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                try {
+                    val i = Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:$packageName")
+                    )
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(i)
+                } catch (_: Exception) {}
+            }
+        }
+        true
+    } catch (_: Exception) {
+        false
     }
 
     /** Android 13+ 通知权限；进入下载流程时申请，未授权只是看不到通知，不影响下载。 */

@@ -23,6 +23,7 @@ import 'ui/mine.dart';
 import 'ui/direct_play.dart';
 import 'ui/floating_progress.dart';
 import 'ui/glass/glass_widgets.dart';
+import 'ui/tip_toast.dart';
 import 'luna/liquid_glass_surface.dart';
 
 void main() {
@@ -146,6 +147,10 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     Future.microtask(() {
       FFmpegBridge.ensureDownloadPermission();
     });
+    // 【第八十九轮】后台硬保护活：常驻前台服务 + 忽略电池优化。
+    try {
+      await _channel.invokeMethod('enableHardKeepAlive');
+    } catch (_) {}
 
     // 【第三十八轮】加载页显示期间就并行启动：公告预取 + 云端配置
     // （检查更新 / 下载背景图）。这两件事不再等 MainShell 挂载，
@@ -585,6 +590,9 @@ class _MainShellState extends State<MainShell>
                 builder: (_, __) => CustomPaint(
                   painter: _PageSwitchPainter(
                     _switchAnim.value,
+                    from: _current,
+                    to: _pendingRoute ?? _current,
+                    brand: st.brand,
                     dark: st.darkMode,
                   ),
                 ),
@@ -627,79 +635,114 @@ class _MainShellState extends State<MainShell>
 }
 
 
-/// 【第四十四轮】上方页面区域的切换过渡（不是 Dock 的动画）。
+/// 【第八十九轮】栏目切换：从「前一个页面的布局抽象」形变成
+/// 「下一个页面的布局抽象」，不再是白光从上往下扫过。
 ///
-/// 旧版是「同步 setState 换页 + 事后整屏扫光」：IndexedStack 硬切先发生，
-/// 扫光只是新页上叠一层光，用户看到的就是页面直接跳变；且 Positioned.fill
-/// 连 Dock 一起盖住，观感像 Dock 的动画。
-///
-/// 现在过渡层严格限定在页面区域（bottom 让出 Dock），并在遮罩峰值处
-/// 由 _switchTimer 换页，形成「旧页淡出 → 换页 → 新页淡入」。
-/// 依旧是纯 CustomPaint 自绘：不用 Opacity/Transform widget 包页面，
-/// 渲染树里不新增 layer，Luna 的 BackdropFilter 仍能采到壁纸。
-/// 遮罩只用白色微光，深浅模式都不会出现「瞬间变回黑色主题」。
+/// 每个栏目用一组归一化圆角矩形描述它的版面骨架（轮换图 / 网格 / 列表 /
+/// 单块 / 资料卡）；过渡时逐个 lerp 位置与尺寸，峰值时刻（190ms 换页）
+/// 两组骨架重叠度最高，形成「旧版骨架长成新版骨架」的观感。
+/// 依旧是纯 CustomPaint 自绘：不包 Opacity/Transform layer，
+/// Luna 的 BackdropFilter 仍能采到壁纸，玻璃不会退回纯色块。
 class _PageSwitchPainter extends CustomPainter {
   final double t;
+  final String from;
+  final String to;
+  final Color brand;
   final bool dark;
-  const _PageSwitchPainter(this.t, {required this.dark});
+  const _PageSwitchPainter(this.t,
+      {required this.from, required this.to,
+       required this.brand, required this.dark});
+
+  /// 归一化 [left, top, width, height]，按栏目给出「抽象布局骨架」。
+  static List<List<double>> _layout(String route) {
+    switch (route) {
+      case 'search': // 搜索页：一行输入 + 纵向结果行
+        return <List<double>>[
+          [0.06, 0.03, 0.88, 0.09],
+          [0.06, 0.16, 0.28, 0.20], [0.38, 0.16, 0.56, 0.20],
+          [0.06, 0.40, 0.28, 0.20], [0.38, 0.40, 0.56, 0.20],
+          [0.06, 0.64, 0.28, 0.20], [0.38, 0.64, 0.56, 0.20],
+        ];
+      case 'download': // 下载页：顶部警示条 + 大卡片
+        return <List<double>>[
+          [0.05, 0.02, 0.90, 0.08],
+          [0.05, 0.14, 0.90, 0.32],
+          [0.05, 0.50, 0.90, 0.32],
+        ];
+      case 'direct': // 直链播放：中央一块大画面
+        return <List<double>>[
+          [0.05, 0.04, 0.90, 0.10],
+          [0.10, 0.20, 0.80, 0.50],
+          [0.10, 0.74, 0.80, 0.08],
+        ];
+      case 'mine': // 我的：资料卡 + 若干行
+        return <List<double>>[
+          [0.05, 0.03, 0.90, 0.14],
+          [0.05, 0.21, 0.90, 0.22],
+          [0.05, 0.47, 0.90, 0.10],
+          [0.05, 0.61, 0.90, 0.10],
+          [0.05, 0.75, 0.90, 0.10],
+        ];
+      case 'home': // 首页：顶部轮换大图 + 海报网格
+      default:
+        return <List<double>>[
+          [0.04, 0.02, 0.92, 0.30],
+          [0.04, 0.36, 0.28, 0.22], [0.36, 0.36, 0.28, 0.22],
+          [0.68, 0.36, 0.28, 0.22],
+          [0.04, 0.62, 0.28, 0.22], [0.36, 0.62, 0.28, 0.22],
+          [0.68, 0.62, 0.28, 0.22],
+        ];
+    }
+  }
+
+  static double _lerp(double a, double b, double v) => a + (b - a) * v;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (t >= 1 || size.isEmpty) return;
-    // 钟形包络：0→1（t=0.45）→0，峰值正是 190ms 换页时刻
+    // 钟形包络：0→1（t=0.45，恰是 190ms 换页时刻）→0
     const double peak = 0.45;
     final double bell = t < peak
         ? Curves.easeOut.transform(t / peak)
         : 1 - Curves.easeIn.transform(((t - peak) / (1 - peak)).clamp(0.0, 1.0));
     if (bell <= 0.001) return;
 
-    final Rect all = Offset.zero & size;
-
-    // 整片柔和白色微光：旧页被"抬亮"淡出，新页从亮中淡入
-    final Paint base = Paint()
-      ..color = Colors.white.withOpacity((dark ? 0.13 : 0.10) * bell);
-    canvas.drawRect(all, base);
-
-    // 上下羽化，避免遮罩出现一条硬边界
-    for (final bool top in const <bool>[true, false]) {
-      final double h = size.height * 0.16;
-      final Rect r = top
-          ? Rect.fromLTWH(0, 0, size.width, h)
-          : Rect.fromLTWH(0, size.height - h, size.width, h);
-      final Paint feather = Paint()
-        ..shader = LinearGradient(
-          begin: top ? Alignment.topCenter : Alignment.bottomCenter,
-          end: top ? Alignment.bottomCenter : Alignment.topCenter,
-          colors: <Color>[
-            Colors.white.withOpacity(0.08 * bell),
-            Colors.white.withOpacity(0),
-          ],
-        ).createShader(r);
-      canvas.drawRect(r, feather);
+    final a = _layout(from);
+    final b = _layout(to);
+    final int n = a.length > b.length ? a.length : b.length;
+    // 形变进度：换页前（t<peak）骨架从旧版往中间态收，换页后长成新版。
+    final double morph = Curves.easeInOut.transform(t);
+    final Paint fill = Paint()
+      ..color = brand.withOpacity((dark ? 0.24 : 0.18) * bell)
+      ..style = PaintingStyle.fill;
+    final Paint edge = Paint()
+      ..color = brand.withOpacity(0.55 * bell)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    for (int i = 0; i < n; i++) {
+      // 缺块的骨架塌缩到屏幕中心一个点，视觉上像被吸收/长出来。
+      final List<double> x = i < a.length
+          ? a[i]
+          : <double>[0.48, 0.48, 0.04, 0.04];
+      final List<double> y = i < b.length
+          ? b[i]
+          : <double>[0.48, 0.48, 0.04, 0.04];
+      final double l = _lerp(x[0], y[0], morph) * size.width;
+      final double tp = _lerp(x[1], y[1], morph) * size.height;
+      final double w = _lerp(x[2], y[2], morph) * size.width;
+      final double h = _lerp(x[3], y[3], morph) * size.height;
+      if (w <= 0.5 || h <= 0.5) continue;
+      final RRect rr = RRect.fromRectAndRadius(
+          Rect.fromLTWH(l, tp, w, h), const Radius.circular(14));
+      canvas.drawRRect(rr, fill);
+      canvas.drawRRect(rr, edge);
     }
-
-    // 液态玻璃感的折射带：自左上向右下扫过页面区域
-    final double e = Curves.easeInOut.transform(t);
-    final double cy = -size.height * 0.2 + size.height * 1.4 * e;
-    final double bandH = size.height * 0.30;
-    final Rect band = Rect.fromLTWH(0, cy - bandH / 2, size.width, bandH);
-    final Paint sweep = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[
-          Colors.white.withOpacity(0),
-          Colors.white.withOpacity(0.16 * bell),
-          Colors.white.withOpacity(0),
-        ],
-      ).createShader(band)
-      ..blendMode = BlendMode.srcOver;
-    canvas.drawRect(band, sweep);
   }
 
   @override
   bool shouldRepaint(covariant _PageSwitchPainter old) =>
-      old.t != t || old.dark != dark;
+      old.t != t || old.from != from || old.to != to ||
+      old.brand != brand || old.dark != dark;
 }
 
 /// 公告弹窗（【第三十八轮】）：

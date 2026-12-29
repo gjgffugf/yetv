@@ -3614,6 +3614,97 @@ def check_ui_and_download_fixes():
     if fb88 and "final _MediaProbe p = await _probe(videoPath);" in fb88:
         add("E", "ffmpeg_bridge.dart 仍有未使用的局部变量 p（unused_local_variable）")
     info.append("第八十八轮：AppColors.text → textPrimary / 删除未用变量 p / CI 静态分析可过 检查完成")
+    # ---- 第八十九轮：头像上传 / 观看记录云端 / 强制同步 / Bangumi 修复 / 硬保活 / 全速下载 / 布局形变 / 倒计时提示 / 片头必加 ----
+    tc89 = _read(F("lib/core/turso_cloud.dart",
+                   "YETVPlusFlutter/lib/core/turso_cloud.dart"))
+    pf89 = _read(F("lib/ui/profile.dart", "YETVPlusFlutter/lib/ui/profile.dart"))
+    pr89 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    se89 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
+    bc89 = _read(F("lib/core/bangumi_catalog.dart",
+                   "YETVPlusFlutter/lib/core/bangumi_catalog.dart"))
+    ap89 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    kt89 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt",
+                   "YETVPlusFlutter/android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt"))
+    sv89 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/AppKeepAliveService.kt",
+                   "YETVPlusFlutter/android/app/src/main/kotlin/com/yetvplus/nativeapp/AppKeepAliveService.kt"))
+    mf89 = _read(F("android/app/src/main/AndroidManifest.xml",
+                   "YETVPlusFlutter/android/app/src/main/AndroidManifest.xml"))
+    ds89 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    mn89 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    tt89 = _read(F("lib/ui/tip_toast.dart", "YETVPlusFlutter/lib/ui/tip_toast.dart"))
+    hm89 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    fb89 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    if tc89:
+        for k in ("static bool _pulledOnce = false;",
+                  "Future<String> _materializeAvatar(",
+                  "'watch_progress'", "await p.userAvatarData",
+                  "if (_pulledOnce) return await push(p);",
+                  "await pull(p, apply: true);"):
+            if k not in tc89:
+                add("E", f"turso_cloud.dart 缺 {k}（第八十九轮云端只读一次/头像上传未落地）")
+    if pf89 and ("base64Encode(bytes)" not in pf89 or
+                 "maxWidth: 256" not in pf89 or
+                 "setUserAvatarData(data)" not in pf89):
+        add("E", "profile.dart 头像未压缩成 base64 上传")
+    if pr89 and ("Future<String> get userAvatarData" not in pr89 or
+                 "Future<bool> get cloudSyncEnabled async => true;" not in pr89 or
+                 "Future<String> get bangumiCalendarCache" not in pr89):
+        add("E", "prefs.dart 缺头像数据/强制云同步/日历缓存")
+    if se89:
+        if "value: _cloudSync," in se89 or "_loadCloudSync()" in se89:
+            add("E", "settings.dart 仍显示云端同步开关（第八十九轮要求不可关闭）")
+        if "'立即同步'）" not in se89 and "_cloudBusy ? '正在同步…' : '立即同步'" not in se89:
+            add("E", "settings.dart 缺立即同步按钮")
+    if bc89:
+        for k in ("_endpoints", "/v0/calendar",
+                  "setBangumiCalendarCache", "bangumiCalendarCache",
+                  "_loadDisk", "_saveDisk", "Bangumi 落盘缓存兜底"):
+            if k not in bc89:
+                add("E", f"bangumi_catalog.dart 缺 {k}（动漫获取不到数据未修复）")
+    if ap89 and "BangumiCatalog.calendar(tag, prefs: prefs)" not in ap89:
+        add("E", "api.dart 未把 prefs 传给 Bangumi 日历（落盘兜底不生效）")
+    if kt89 and ("enableHardKeepAlive" not in kt89 or
+                 "AppKeepAliveService.start(this)" not in kt89):
+        add("E", "MainActivity.kt 缺硬保活通道")
+    if sv89:
+        for k in ("class AppKeepAliveService", "PARTIAL_WAKE_LOCK",
+                  "WIFI_MODE_FULL_HIGH_PERF", "START_STICKY", "onTaskRemoved"):
+            if k not in sv89:
+                add("E", f"AppKeepAliveService.kt 缺 {k}（后台硬保活未落地）")
+    if mf89 and "AppKeepAliveService" not in mf89:
+        add("E", "AndroidManifest 未声明硬保活服务")
+    if ds89:
+        for k in ("static const int kFullSpeedThreads = 8;",
+                  "Future<int> _fullSpeedThreads() async => kFullSpeedThreads;",
+                  "await _fullSpeedThreads();"):
+            if k not in ds89:
+                add("E", f"download_service.dart 缺 {k}（未强制全速下载）")
+    if mn89:
+        for k in ("'enableHardKeepAlive'", "_layout(from)", "_layout(to)",
+                  "RRect.fromRectAndRadius", "import 'ui/tip_toast.dart';"):
+            if k not in mn89:
+                add("E", f"main.dart 缺 {k}（布局形变/硬保活未落地）")
+        if "白光从上往下" in mn89 and "class _PageSwitchPainter" not in mn89:
+            add("E", "main.dart 过渡动画回归旧扫光")
+    if tt89:
+        for k in ("void showTipToast(", "class TipToast", "_countEnd",
+                  "Curves.easeIn.transform(slideOut)", "widget.brand",
+                  "OverlayEntry"):
+            if k not in tt89:
+                add("E", f"tip_toast.dart 缺 {k}（右下角倒计时提示未落地）")
+    if hm89 and "_maybeShowTip(context, state, c);" not in hm89:
+        add("E", "home.dart 底部提示未改成右下角气泡")
+    if fb89:
+        for k in ("final bool sizeProof", "final bool baseProof",
+                  "final int ipMs", "片头已添加并通过体积校验",
+                  "-avoid_negative_ts make_zero", "final bool haveDur"):
+            if k not in fb89:
+                add("E", f"ffmpeg_bridge.dart 缺 {k}（片头必加修复未落地）")
+        if "if (!ip.hasVideo) {" in fb89 or "if (mainVMs <= 0 || ipVMs <= 0) {" in fb89:
+            add("E", "ffmpeg_bridge.dart 又把探测结果当必需前置（片头会再次加不上）")
+    info.append("第八十九轮：头像上传/观看记录云端 / 云同步强制开启 / Bangumi 多端点落盘兜底 / 硬保活 / 全速下载 / 布局形变 / 倒计时提示 / 片头体积证据 检查完成")
 
 
 

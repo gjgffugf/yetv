@@ -12,6 +12,7 @@ import 'rate_badge.dart';
 import 'theme.dart';
 import 'detail.dart';
 import 'glass/glass_widgets.dart';
+import 'tip_toast.dart';
 
 /// 首页：大栏目 + 子栏目 + 3 列海报网格，上拉加载下一页，24h 缓存。
 class HomePage extends StatefulWidget {
@@ -92,6 +93,8 @@ class _HomePageState extends State<HomePage> {
   /// 【第三十八轮】筛选气泡当前选中的大分类（默认「热门」）。
   /// 0=热门（综合），其余对应 kMainSections 的下标。
   String _filterMajor = '热门';
+  /// 【第八十九轮】底部提示已改成右下角倒计时气泡，同状态只弹一次。
+  String _lastTip = '';
 
   @override
   void initState() {
@@ -130,6 +133,29 @@ class _HomePageState extends State<HomePage> {
   }
 
   String _cacheKey() => '${_sec.type}:$_tagName:$_page';
+
+  /// 【第八十九轮】底部状态不再常驻文字：需要告知用户时才从右下角弹出，
+  /// 读条按主题色向左收，倒计时结束向右滑出屏幕。
+  void _maybeShowTip(BuildContext context, AppState st, AppColors c) {
+    final String msg = _error.isNotEmpty
+        ? '加载失败，点击重试'
+        : (_noMore
+            ? (_pagingUnsupported
+                ? '已加载全部（该接口不支持分页，已合并 $_supplementSources 个分类）'
+                : '已加载全部')
+            : (_loadingMore
+                ? (_pagingUnsupported
+                    ? '正在从其他分类补充影视…'
+                    : '正在拉取更多影视…')
+                : ''));
+    if (msg.isEmpty || msg == _lastTip) return;
+    _lastTip = msg;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showTipToast(context, msg,
+          brand: st.brand, onTap: _error.isNotEmpty ? _retry : null);
+    });
+  }
 
   Future<void> _retry() async {
     setState(() {
@@ -532,6 +558,7 @@ class _HomePageState extends State<HomePage> {
     final state = context.watch<AppState>();
     final c = AppColors(state.darkMode);
     final base = state.baseUrl;
+    _maybeShowTip(context, state, c);
     // 换服务器地址时旧榜单自动失效
     HomeTabsStore.bind(base);
     // 【第三十六轮】按用户要求改回原来的 1 倍字体：撤销第三十五轮的
@@ -700,59 +727,6 @@ class _HomePageState extends State<HomePage> {
                         },
                             ),
                           ),
-                          ),
-                          // 底部状态：加载更多 / 加载中 / 已加载全部 / 失败重试
-                          Positioned(
-                            bottom: 6,
-                            left: 0,
-                            right: 0,
-                            child: Center(
-                              child: GestureDetector(
-                                onTap: _error.isNotEmpty
-                                    ? _retry
-                                    : (_noMore ? null : _loadMore),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (_loadingMore)
-                                          const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child:
-                                                CircularProgressIndicator(
-                                                    strokeWidth: 2),
-                                          ),
-                                        if (_loadingMore)
-                                          const SizedBox(width: 8),
-                                        Text(
-                                          _loadingMore
-                                              ? (_pagingUnsupported
-                                                  ? '正在从其他分类补充影视…'
-                                                  : '正在拉取更多影视…')
-                                              : (_error.isNotEmpty
-                                                  ? '加载失败，点此重试'
-                                                  : (_noMore
-                                                      ? (_pagingUnsupported
-                                                          ? '已加载全部（该接口不支持分页，已合并 $_supplementSources 个分类）'
-                                                          : '已加载全部')
-                                                      : (_pagingUnsupported
-                                                          ? '服务端不支持分页 · 上拉继续补充其他分类'
-                                                          : '上拉或点击加载更多 (第 ${_page + 1} 页)'))),
-                                          style: TextStyle(
-                                              color: _error.isNotEmpty
-                                                  ? c.hint
-                                                  : c.textSecondary,
-                                              fontSize: 11),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
                           ),
                         ],
                       ),

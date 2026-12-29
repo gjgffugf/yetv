@@ -424,9 +424,15 @@ class DownloadService extends ChangeNotifier {
     };
   }
 
-  /// 【第三十一轮】普通下载固定 1 线程（设置页已移除线程开关）。
+  /// 【第三十一轮】历史兼容方法（设置页早已移除线程开关），不再被下载链路调用。
   /// 多集并发只用于「整合下载」，由 bundleConcurrency 单独控制。
   Future<int> _threads() async => 1;
+
+  /// 【第八十九轮】强制全速下载：不接受任何降速/单线程设置。
+  /// 直链按 8 段 Range 并行，m3u8 分片按 8 路并发；配合已落地的
+  /// 前台服务 + PARTIAL_WAKE_LOCK + WIFI_MODE_FULL_HIGH_PERF 保活。
+  static const int kFullSpeedThreads = 8;
+  Future<int> _fullSpeedThreads() async => kFullSpeedThreads;
 
   /// 【第三十五轮】整合下载固定单线程（用户要求：默认单线程、
   /// 设置中移除并发设置）。保留方法名以免牵动 _runBundle。
@@ -1541,7 +1547,7 @@ class DownloadService extends ChangeNotifier {
   }
 
   Future<void> _downloadDirectOnce(DownloadTask t, CancelToken token) async {
-    final threads = await _threads();
+    final threads = await _fullSpeedThreads();
     final part = File(await _partPath(t));
     int existing = 0;
     if (await part.exists()) existing = await part.length();
@@ -1878,7 +1884,7 @@ class DownloadService extends ChangeNotifier {
       if (uriFiles.containsKey(abs)) uriFiles[e.key] = uriFiles[abs]!;
     }
 
-    final int threads = await _threads();
+    final int threads = await _fullSpeedThreads();
     final int markedAds = items.where((_SegItem e) => e.isAd).length;
     t.segTotal = items.length;
     t.durationMs = totalDurationMs;

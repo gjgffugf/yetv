@@ -1172,7 +1172,7 @@ class Api {
   /// 按 start/limit 切片，兼容首页既有分页与去重逻辑。
   Future<List<DoubanItem>> bangumiCalendar(String tag,
       {int limit = 24, int start = 0}) async {
-    final all = await BangumiCatalog.calendar(tag);
+    final all = await BangumiCatalog.calendar(tag, prefs: prefs);
     if (start >= all.length || limit <= 0) return <DoubanItem>[];
     final slice = all.sublist(start, (start + limit).clamp(0, all.length));
     await _warmRateCache(slice);

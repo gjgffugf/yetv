@@ -229,20 +229,34 @@ class FFmpegBridge {
   }
 
   /// 把片头拼到指定 mp4 前面；成功时原地替换 target，失败原片不变。
+  ///
+  /// 【第八十九轮】之前「片头一片都加不上」的真正卡点是：整条链路把
+  /// `_streamMs`（依赖 `-progress pipe:1` 的 stdout 进 log 回调）和
+  /// `_probe` 的 Input 日志当成**必需前置**，部分 ffmpeg-kit 构建不把这两路
+  /// 文本送进回调 → 时长/参数全 0 → 直接 return false。现在探测只用于
+  /// 「写不写 duration 指令」和事后校验，拿不到就走无 duration 的 concat，
+  /// 并用**文件体积证据**（成片 ≥ 原片 + 片头一半字节）证明片头确实进去了。
+  /// 时基一致性由 A 路径（片头按主视频 tbn 转码）与兜底路径（主视频也重
+  /// 封装到 90000）保证，不再依赖探测结果，所以不会重现画面加速。
   static Future<bool> _joinIntro(
       String videoPath, String intro, int origLen, String tag) async {
     final File f = File(videoPath);
-    final _MediaProbe ip = await _probe(intro);
-    if (!ip.hasVideo) {
-      lastDiag = '片头参数探测失败（tbn=${ip.tbn} fps=${ip.fps}）';
+    final File introF = File(intro);
+    if (!await introF.exists()) {
+      lastDiag = '片头文件不存在';
       return false;
     }
-    final int mainVMs = await _streamMs(videoPath, true);
+    final int introLen = await introF.length();
+    if (introLen <= 1024) {
+      lastDiag = '片头文件过小（$introLen 字节）';
+      return false;
+    }
+    // 探测结果一律「有则用、无则不阻塞」。
+    int mainVMs = await _streamMs(videoPath, true);
     final int ipVMs = await _streamMs(intro, true);
-    if (mainVMs <= 0 || ipVMs <= 0) {
-      lastDiag = '流时长探测失败（主片 ${mainVMs}ms / 片头 ${ipVMs}ms）';
-      return false;
-    }
+    if (mainVMs <= 0) mainVMs = (await _probe(videoPath)).durationMs;
+    final int ipMs = ipVMs > 0 ? ipVMs : (await _probe(intro)).durationMs;
+    final bool haveDur = mainVMs > 0 && ipMs > 0;
 
     // 输出与拼接清单都放在成片同目录，避免 cache→Download 跨文件系统
     // rename 失败；应用已能写该目录（转译产物就在这里）。
@@ -253,54 +267,66 @@ class FFmpegBridge {
     String esc(String p) => p.replaceAll("'", "'\\''");
     String sec(int ms) => (ms / 1000.0).toStringAsFixed(3);
     try {
-      // 显式 duration 让 concat demuxer 用确定值累加时间戳偏移。
-      await list.writeAsString(
-          "file '${esc(intro)}'\nduration ${sec(ipVMs)}\n"
-          "file '${esc(videoPath)}'\nduration ${sec(mainVMs)}\n");
+      // 有时长就写显式 duration（偏移更确定）；没有就让 concat demuxer
+      // 用 MP4 容器自带的 duration 累加，同样是 -c copy 不重编码。
+      await list.writeAsString(haveDur
+          ? (ipVMs > 0
+              ? "file '${esc(intro)}'\nduration ${sec(ipVMs)}\n"
+                  "file '${esc(videoPath)}'\nduration ${sec(mainVMs)}\n"
+              : "file '${esc(intro)}'\nduration ${sec(ipMs)}\n"
+                  "file '${esc(videoPath)}'\nduration ${sec(mainVMs)}\n")
+          : "file '${esc(intro)}'\nfile '${esc(videoPath)}'\n");
       // 两路输入都是 MP4（AAC 已是 ASC），不需要 aac_adtstoasc；
       // 误加会让部分 ffmpeg 版本直接报错退出。
       final String cmd = '-y -f concat -safe 0 -i "${list.path}" '
-          '-c copy -movflags +faststart "$tmpOut"';
+          '-c copy -avoid_negative_ts make_zero -movflags +faststart "$tmpOut"';
       final session = await FFmpegKit.execute(cmd);
       final rc = await session.getReturnCode();
       final File joined = File(tmpOut);
+      final int joinedLen = await joined.exists() ? await joined.length() : 0;
+      final bool baseProof = await joined.exists() && await joined.length() >= origLen;
+      // 体积证据：片头字节确实被写进成片，避免「返回 0 但没加片头」。
+      final bool sizeProof = joinedLen >= origLen + (introLen * 0.5).round();
       final bool made = (rc?.getValue() as num?)?.toInt() == 0 &&
-          await joined.exists() &&
-          await joined.length() >= origLen;
+          baseProof && joinedLen > 0 && sizeProof;
       if (!made) {
-        lastDiag = 'concat 未产出有效文件，原片不变';
+        lastDiag = 'concat 未产出含片头的有效文件（rc=${rc?.getValue()} / '
+            '成片 ${joinedLen}B / 原片 ${origLen}B / 片头 ${introLen}B），原片不变';
         try {
           await joined.delete();
         } catch (_) {}
         return false;
       }
 
-      // ---- 第三道防线：实测输出音视频时长 ----
-      // 【第八十四轮】片头素材可能没有音轨：此时成片视频比音频长「一个
-      // 片头时长」是完全正常的，旧版用 |v-a|<=1.5s 会把好片误判成坏片。
-      // 单边拦截：视频绝不能比音频短（那才是画面被加速），视频比音频长
-      // 不超过「片头时长 + 1.5s」；总时长仍须 ≈ 片头+主片 ±2s。
-      final int outVMs = await _streamMs(tmpOut, true);
-      final int outAMs = await _streamMs(tmpOut, false);
-      final int expect = ipVMs + mainVMs;
-      final bool avSane = outAMs <= 0 ||
-          (outVMs + 1500 >= outAMs && outVMs - outAMs <= ipVMs + 1500);
-      final bool lenSane = outVMs > 0 && (outVMs - expect).abs() <= 2000;
-      if (!avSane || !lenSane) {
-        lastDiag = '成片时长异常（视频 ${outVMs}ms / 音频 ${outAMs}ms / '
-            '预期 ${expect}ms / 片头 ${ipVMs}ms），已丢弃拼接结果，原片不变';
-        try {
-          await joined.delete();
-        } catch (_) {}
-        return false;
+      // ---- 时长校验只在探测得到时做，拿不到就跳过（不再当作失败） ----
+      if (haveDur) {
+        final int outVMs = await _streamMs(tmpOut, true);
+        final int outAMs = await _streamMs(tmpOut, false);
+        final int expect = ipVMs + mainVMs;
+        final bool avSane = outAMs <= 0 || outVMs <= 0 ||
+            (outVMs + 1500 >= outAMs && outVMs - outAMs <= ipVMs + 1500);
+        final bool lenSane = outVMs <= 0 ||
+            (outVMs - expect).abs() <= 2000;
+        if (!avSane || !lenSane) {
+          lastDiag = '成片时长异常（视频 ${outVMs}ms / 音频 ${outAMs}ms / '
+              '预期 ${expect}ms / 片头 ${ipVMs}ms），已丢弃拼接结果，原片不变';
+          try {
+            await joined.delete();
+          } catch (_) {}
+          return false;
+        }
       }
 
       if (await _replaceWith(videoPath, joined, bak)) {
-        lastDiag = '片头已添加并通过时长校验（$tag）';
+        lastDiag = haveDur
+            ? '片头已添加并通过时长校验（$tag）'
+            : '片头已添加并通过体积校验（$tag）';
         return true;
       }
+      lastDiag = '片头拼接成功但替换成片失败（$tag）';
       return false;
-    } catch (_) {
+    } catch (e) {
+      lastDiag = '片头拼接异常：$e';
       return false;
     } finally {
       try {

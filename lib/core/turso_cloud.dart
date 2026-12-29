@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
 
+import 'models.dart';
 import 'prefs.dart';
 import 'secure_config.dart';
 
@@ -27,6 +30,8 @@ class TursoCloud {
   static const String endpoint = '$base/v2/pipeline';
 
   static String lastDiag = '尚未同步';
+  /// 【第八十九轮】冷启动只读一次云端，结果落本机缓存，之后不再重复读。
+  static bool _pulledOnce = false;
 
   static final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 10),
@@ -109,7 +114,9 @@ class TursoCloud {
     return r != null;
   }
 
-  /// 收集本地待同步数据。只放小文本，头像/背景存路径字符串不传文件。
+  /// 收集本地待同步数据。
+  /// 【第八十九轮】头像改为上传压缩后的 base64 图片本体；观看记录只存
+  /// 「片名 → 看到第几集」，换源/换设备后仍能续看。
   static Future<Map<String, String>> _collect(Prefs p) async {
     final sp = await p.sp;
     final prefsJson = <String, dynamic>{
@@ -126,9 +133,14 @@ class TursoCloud {
     return <String, String>{
       'prefs': jsonEncode(prefsJson),
       'search_history': jsonEncode(sp.getStringList('search_history') ?? <String>[]),
-      // 【第八十七轮】个人信息页的昵称/头像也进云端同步（头像存本机路径）。
       'profile_name': sp.getString('user_name') ?? '',
-      'avatar': sp.getString('user_avatar') ?? '',
+      // 头像图片本体（压缩后 base64）；旧版存本机路径，换设备即失效。
+      'avatar': await p.userAvatarData,
+      // 观看记录：只记「片名 → 看到第几集」，不绑定采集源 key。
+      'watch_progress': jsonEncode(<String, int>{
+        for (final WatchRecord r in await p.watchRecords)
+          if (r.title.trim().isNotEmpty) r.title.trim(): r.episode,
+      }),
     };
   }
 
@@ -164,7 +176,7 @@ class TursoCloud {
     }
     final r = await _pipeline([
       _exec('SELECT k,v,updated_at FROM $table '
-          "WHERE k IN ('prefs','search_history','avatar','profile_name')")
+          "WHERE k IN ('prefs','search_history','avatar','profile_name','watch_progress')")
     ], t);
     if (r == null || r.isEmpty) return 0;
     final resp = r.first['response'];
@@ -212,7 +224,32 @@ class TursoCloud {
         } else if (k == 'profile_name') {
           await p.setUserName(v);
         } else if (k == 'avatar' && v.isNotEmpty) {
-          await p.setUserAvatar(v);
+          // 云端头像文本 → 本机缓存文件；路径写回后「我的」页立即显示。
+          await p.setUserAvatarData(v);
+          final String path = await _materializeAvatar(v);
+          if (path.isNotEmpty) {
+            await p.setUserAvatar(path);
+          } else {
+            // 老存档里存的是本机路径字符串，直接沿用，绝不丢显示。
+            await p.setUserAvatar(v);
+          }
+        } else if (k == 'watch_progress') {
+          // 换源看也只按片名记集数：还原成本地观看记录，不写死任何源 key。
+          final a = jsonDecode(v);
+          if (a is Map) {
+            for (final e in a.entries) {
+              final String title = '${e.key}'.trim();
+              final int ep = (e.value is num)
+                  ? (e.value as num).toInt()
+                  : (int.tryParse('${e.value}') ?? 1);
+              if (title.isEmpty || ep < 1) continue;
+              await p.putWatchRecord(WatchRecord(
+                videoKey: VideoItem.progressKeyForTitle(title),
+                title: title,
+                episode: ep,
+              ));
+            }
+          }
         }
       } catch (_) {}
     }
@@ -223,19 +260,32 @@ class TursoCloud {
     return newest;
   }
 
-  /// 自动同步：云端比本地新就下拉，否则上推。任何失败都静默，不阻塞启动。
-  static Future<bool> autoSync(Prefs p) async {
-    if (!await p.cloudSyncEnabled) return false;
+  /// 【第八十九轮】把云端头像文本（data:image/jpeg;base64,... 或纯 base64）
+  /// 写回本机缓存文件，返回可直接给 FileImage 的路径。
+  static Future<String> _materializeAvatar(String v) async {
     try {
-      final remote = await pull(p, apply: false);
-      final local = await p.cloudLastSync;
-      if (remote > local) {
-        await pull(p, apply: true);
-        return true;
-      }
-      return await push(p);
+      String s = v.trim();
+      if (s.contains(',')) s = s.substring(s.indexOf(',') + 1);
+      if (s.isEmpty) return '';
+      final bytes = base64Decode(s);
+      if (bytes.isEmpty) return '';
+      final dir = await getApplicationDocumentsDirectory();
+      final f = File('${dir.path}/yetv_cloud_avatar.jpg');
+      await f.writeAsBytes(bytes, flush: true);
+      return f.path;
     } catch (_) {
-      return false;
+      return '';
     }
+  }
+
+  /// 【第八十九轮】云端同步默认开启且不可关闭；登录/冷启动只读一次云端，
+  /// 读到的内容全部落本机缓存，随后做一次上推。之后直到下次冷启动不再读。
+  static Future<bool> autoSync(Prefs p) async {
+    if (_pulledOnce) return await push(p);
+    _pulledOnce = true;
+    try {
+      await pull(p, apply: true);
+    } catch (_) {}
+    return await push(p);
   }
 }
