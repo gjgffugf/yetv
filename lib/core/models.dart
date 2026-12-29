@@ -309,7 +309,9 @@ const kTvTags = ['热门', '美剧', '英剧', '韩剧', '日剧', '国产剧', 
 final List<MainSection> kMainSections = [
   const MainSection('电影', 'movie', kMovieTags),
   const MainSection('电视剧', 'tv', kTvTags),
-  const MainSection('动漫', 'tv', ['日本动画', '国产动画', '动画']),
+  // 【第八十六轮】动漫分类数据改由 Bangumi `/calendar` 提供，
+  // 三个子栏目是同一份日历的三种排序视角，不再请求服务端 /api/douban。
+  const MainSection('动漫', 'tv', ['每日放送', '高分', '本周新番']),
   const MainSection('综艺', 'tv', ['综艺', '脱口秀']),
   const MainSection('纪录片', 'tv', ['纪录片', '人文']),
 ];

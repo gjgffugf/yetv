@@ -11,6 +11,14 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 
 /**
  * 与主工程包名/图标/签名保持一致。
@@ -19,6 +27,18 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.yetvplus.nativeapp/system"
+
+        // 【第八十六轮】云端同步令牌：仓库/交付包里不放明文 JWT。
+        // BUILTIN_ENC 是令牌经 AES-256-GCM 加密后的 base64(iv+ct+tag)，
+        // 密钥由 BUILTIN_SEED 派生；首次启动解密后用 Android Keystore
+        // 的非导出密钥重新加密落盘，之后明文只在内存里出现。
+        // 这是「加密存储 + 混淆级内置」，APK 可反编译，不能替代令牌轮换。
+        private const val BUILTIN_SEED = "YETVPlus.CloudSync.Keystore.Bridge.v86"
+        private const val BUILTIN_ENC = "obLD1OX2BxgpOktcLMp5CMYRQ9SRuLkwgYue7KOsz47CkJlwOHqVttO1s2qxj7NXbwlTVN7Ih/sUzdc3EO39XYz5DZQ8k9Us577OCge+Uuo86iPn1UH/pFopvEMQxoebMxJj58hiZg3u5iK1vbD/lAMlPgk5C+dDxZm/mG7XhQFSY7ErHgEq720Cgl6xeEWkqCh95vU4KxL3dMGUImlivHze0o5zA8sggelsF2JYbYt6O/GG1AXstFJOKJmAlpZH9CAPL6qdod29pgUTo1gUmGhW921vTUjYcyUnwij2MWjIfRwRQWsPIUbc9v7xNI2AFtOsFCEN+60iYi26HRcKOCX1X7UFBRf/J4c32cnxri6tk2heFGU0/fV9HlTJuqM0//X373a10038p/3i3EVFHaUJ7jR8TXpknVEvwaJGWduot31HpoW9BYOj5kDQS6dN0ORRBWaJYqnlAbLc0/DWVweg9ysgMX4N1UcJGxXDpgSijJ3TfmoWnw=="
+        private const val PREF = "yetv_secure"
+        private const val KEY_TOKEN = "turso_token_enc"
+        private const val KS_ALIAS = "yetv_cloud_token"
+        private const val KS_PROVIDER = "AndroidKeyStore"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -124,6 +144,16 @@ class MainActivity : FlutterActivity() {
                         val backend = call.argument<String>("backend") ?: "auto"
                         result.success(applyEnhance(sr, ip, backend))
                     }
+                    "getCloudToken" -> result.success(cloudToken())
+                    "setCloudToken" -> {
+                        val v = call.argument<String>("value") ?: ""
+                        result.success(storeCloudToken(v))
+                    }
+                    "clearCloudToken" -> {
+                        getSharedPreferences(PREF, MODE_PRIVATE).edit()
+                            .remove(KEY_TOKEN).apply()
+                        result.success(true)
+                    }
                     "setOrientation" -> {
                         val landscape = call.argument<Boolean>("landscape") ?: false
                         requestedOrientation = if (landscape)
@@ -135,6 +165,83 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** 【第八十六轮】取云端令牌：优先读 Keystore 加密存档，没有就用内置密文初始化。 */
+    private fun cloudToken(): String {
+        try {
+            val enc = getSharedPreferences(PREF, MODE_PRIVATE)
+                .getString(KEY_TOKEN, null)
+            if (!enc.isNullOrEmpty()) {
+                val v = keystoreDecrypt(enc)
+                if (v.isNotEmpty()) return v
+            }
+            val builtin = builtinDecrypt()
+            if (builtin.isNotEmpty()) storeCloudToken(builtin)
+            return builtin
+        } catch (_: Exception) {
+            return ""
+        }
+    }
+
+    private fun storeCloudToken(v: String): Boolean = try {
+        if (v.isEmpty()) false
+        else {
+            val k = keystoreKey()
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, k)
+            val iv = c.iv
+            val ct = c.doFinal(v.toByteArray(Charsets.UTF_8))
+            val packed = Base64.encodeToString(iv + ct, Base64.NO_WRAP)
+            getSharedPreferences(PREF, MODE_PRIVATE).edit()
+                .putString(KEY_TOKEN, packed).apply()
+            true
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun keystoreDecrypt(enc: String): String = try {
+        val raw = Base64.decode(enc, Base64.NO_WRAP)
+        if (raw.size <= 12) "" else {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, keystoreKey(),
+                GCMParameterSpec(128, raw, 0, 12))
+            String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+        }
+    } catch (_: Exception) {
+        ""
+    }
+
+    private fun keystoreKey(): javax.crypto.SecretKey {
+        val ks = KeyStore.getInstance(KS_PROVIDER).apply { load(null) }
+        val existing = ks.getKey(KS_ALIAS, null)
+        if (existing is javax.crypto.SecretKey) return existing
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KS_PROVIDER)
+        kg.init(
+            KeyGenParameterSpec.Builder(
+                KS_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return kg.generateKey()
+    }
+
+    /** 内置密文只用于首次初始化；密钥由常量派生，属混淆级保护。 */
+    private fun builtinDecrypt(): String = try {
+        val raw = Base64.decode(BUILTIN_ENC, Base64.NO_WRAP)
+        val key = MessageDigest.getInstance("SHA-256")
+            .digest(BUILTIN_SEED.toByteArray(Charsets.UTF_8))
+        val d = Cipher.getInstance("AES/GCM/NoPadding")
+        d.init(Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"),
+            GCMParameterSpec(128, raw, 0, 12))
+        String(d.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+    } catch (_: Exception) {
+        ""
     }
 
     /** Android 13+ 通知权限；进入下载流程时申请，未授权只是看不到通知，不影响下载。 */

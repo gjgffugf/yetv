@@ -279,6 +279,16 @@ class Prefs {
   Future<void> setHapticsEnabled(bool v) async =>
       (await sp).setBool('haptics_enabled', v);
 
+  // ---- 【第八十六轮】Turso 云端同步开关 / 最后同步时间戳 ----
+  Future<bool> get cloudSyncEnabled async =>
+      (await sp).getBool('cloud_sync_enabled') ?? true;
+  Future<void> setCloudSyncEnabled(bool v) async =>
+      (await sp).setBool('cloud_sync_enabled', v);
+  Future<int> get cloudLastSync async =>
+      (await sp).getInt('cloud_last_sync') ?? 0;
+  Future<void> setCloudLastSync(int v) async =>
+      (await sp).setInt('cloud_last_sync', v);
+
   Future<bool> get mergeSearch async => (await sp).getBool('merge_search') ?? true;
   Future<void> setMergeSearch(bool v) async => (await sp).setBool('merge_search', v);
 

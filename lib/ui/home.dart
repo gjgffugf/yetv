@@ -118,6 +118,8 @@ class _HomePageState extends State<HomePage> {
     if (cached != null) return cached;
     final List<_SourceItem> p = <_SourceItem>[];
     for (final MainSection sec in kMainSections) {
+      // 【第八十六轮】动漫 tag 属于 Bangumi 日历，不是豆瓣榜单，不进补量池。
+      if (sec.name == '动漫') continue;
       for (final String t in sec.tags) {
         if (sec.type == _sec.type && t == _tagName) continue;
         p.add(_SourceItem(sec.type, t));
@@ -196,8 +198,13 @@ class _HomePageState extends State<HomePage> {
     }
 
     try {
-      final list = await widget.api.douban(type, tag,
-          limit: _pageSize, start: _page * _pageSize);
+      // 【第八十六轮】动漫栏目由 Bangumi 拿分类数据；点卡片后详情页
+      // 再用标题去请求视频数据源（searchGrouped），即「Bangumi 发现 → 源播放」。
+      final list = _section == 2
+          ? await widget.api.bangumiCalendar(tag,
+              limit: _pageSize, start: _page * _pageSize)
+          : await widget.api.douban(type, tag,
+              limit: _pageSize, start: _page * _pageSize);
       if (gen != _generation) return; // 旧结果作废
       final known = _items.map((e) => e.id).toSet();
       final added = list.where((e) => !known.contains(e.id)).toList();
@@ -306,6 +313,8 @@ class _HomePageState extends State<HomePage> {
   /// 看到新内容。全部轮完才判「已加载全部」。
   Future<void> _supplement() async {
     final int gen = _generation;
+    // 【第八十六轮】Bangumi 日历本身可分页，别再拿豆瓣榜单补进来串味。
+    if (_section == 2) return;
     if (_supplementing || _noMore) return;
     _supplementing = true;
     try {

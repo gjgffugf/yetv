@@ -8,6 +8,7 @@ import 'core/download_service.dart';
 import 'core/update.dart';
 import 'core/remote_config.dart';
 import 'core/ffmpeg_bridge.dart';
+import 'core/turso_cloud.dart';
 import 'state/app_state.dart';
 import 'state/home_tabs_store.dart';
 import 'ui/theme.dart';
@@ -112,6 +113,8 @@ class _RootState extends State<_Root> with WidgetsBindingObserver {
     await dl.restore();
     // 【第七十九轮】历史已完成的 mp4 直链成片补发到公共 Download 目录。
     unawaited(dl.publishExisting());
+    // 【第八十六轮】Turso 云端同步：只搬偏好/搜索历史/头像，失败静默不阻塞启动。
+    unawaited(TursoCloud.autoSync(prefs));
     // 【第四十轮】旧 videoKey（退化成采集源名）会把别的片的已看集串过来。
     // 先做一次性迁移，且必须 await：详情页一进来就会读进度。
     await prefs.migrateLegacyProgress();

@@ -3475,6 +3475,80 @@ def check_ui_and_download_fixes():
         if de85.count("GlassCard(") > 3:
             add("E", "验证卡片多叠了玻璃层，选集区流畅度回退")
     info.append("第八十五轮：选集窗口内嵌 JS 验证网页 / 未保存 cookie 引导 / 已验证直接出集数 检查完成")
+    # ---- 第八十六轮：Bangumi 动漫分类 → 视频数据源 / Turso 加密云端同步 ----
+    bc86 = _read(F("lib/core/bangumi_catalog.dart",
+                   "YETVPlusFlutter/lib/core/bangumi_catalog.dart"))
+    tc86 = _read(F("lib/core/turso_cloud.dart",
+                   "YETVPlusFlutter/lib/core/turso_cloud.dart"))
+    sc86 = _read(F("lib/core/secure_config.dart",
+                   "YETVPlusFlutter/lib/core/secure_config.dart"))
+    kt86 = _read(F("android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt",
+                   "YETVPlusFlutter/android/app/src/main/kotlin/com/yetvplus/nativeapp/MainActivity.kt"))
+    hm86 = _read(F("lib/ui/home.dart", "YETVPlusFlutter/lib/ui/home.dart"))
+    se86 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
+    mn86 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    ap86 = _read(F("lib/core/api.dart", "YETVPlusFlutter/lib/core/api.dart"))
+    md86 = _read(F("lib/core/models.dart", "YETVPlusFlutter/lib/core/models.dart"))
+    if bc86:
+        for k in ("class BangumiCatalog", "calendarPath = '/calendar'",
+                  "'bgm:$id'", "_pickImage", "_arrange", "Bangumi 日历"):
+            if k not in bc86:
+                add("E", f"bangumi_catalog.dart 缺 {k}（第八十六轮未落地）")
+    if ap86 and "Future<List<DoubanItem>> bangumiCalendar(String tag," not in ap86:
+        add("E", "api.dart 缺 bangumiCalendar（Bangumi 数据未接进 Api）")
+    if md86 and "['每日放送', '高分', '本周新番']" not in md86:
+        add("E", "models.dart 动漫分类标签未改成 Bangumi 视角")
+    if hm86:
+        for k in ("_section == 2\n          ? await widget.api.bangumiCalendar(tag,",
+                  "if (_section == 2) return;", "if (sec.name == '动漫') continue;"):
+            if k not in hm86:
+                add("E", f"home.dart 缺 {k}（Bangumi 分类未分流）")
+    if tc86:
+        for k in ("https://yetvplus-yegaoteng.aws-ap-northeast-1.turso.io",
+                  "endpoint = '$base/v2/pipeline'",
+                  "Authorization': 'Bearer $token'",
+                  "SELECT k,v,updated_at FROM $table",
+                  "INSERT OR REPLACE INTO $table(k,v,updated_at) VALUES(?,?,?)",
+                  "SecureConfig.instance.cloudToken()",
+                  "static Future<bool> autoSync(Prefs p)",
+                  "'search_history'", "'avatar'"):
+            if k not in tc86:
+                add("E", f"turso_cloud.dart 缺 {k}（第八十六轮未落地）")
+    if sc86:
+        for k in ("class SecureConfig", "'getCloudToken'", "'setCloudToken'",
+                  "'clearCloudToken'", "_mem"):
+            if k not in sc86:
+                add("E", f"secure_config.dart 缺 {k}（令牌加密桥未落地）")
+    if kt86:
+        for k in ("BUILTIN_SEED", "BUILTIN_ENC", "getCloudToken",
+                  "setCloudToken", "clearCloudToken", "keystoreKey()",
+                  "KeyGenParameterSpec", "GCMParameterSpec", "builtinDecrypt()"):
+            if k not in kt86:
+                add("E", f"MainActivity.kt 缺 {k}（Keystore 加密存储未落地）")
+    if se86 and ("'云端同步（Turso）'" not in se86 or "_cloudPush()" not in se86):
+        add("E", "settings.dart 缺云端同步卡片")
+    if mn86 and "unawaited(TursoCloud.autoSync(prefs));" not in mn86:
+        add("E", "main.dart 缺启动自动云端同步")
+    # 明文 JWT 绝不进仓库/交付包
+    # 拼接构造，避免检查器自身含完整标记串被自己扫到
+    jwt_marks = ("eyJhbGciOiJF" + "ZERTQSIsInR5cCI6IkpXVCJ9",
+                 "bX8xRSko" + "z5dashmPOkuoYAHE45")
+    for root, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in ('.git', 'build', '.dart_tool')]
+        for fn in files:
+            if not fn.endswith(('.dart', '.kt', '.yml', '.yaml', '.sh', '.py', '.json', '.md', '.txt')):
+                continue
+            fp = os.path.join(root, fn)
+            if fn == "check_all.py":
+                continue
+            try:
+                s = open(fp, encoding='utf-8', errors='ignore').read()
+            except Exception:
+                continue
+            for m in jwt_marks:
+                if m in s:
+                    add("E", f"发现明文令牌：{os.path.relpath(fp, ROOT)}")
+    info.append("第八十六轮：Bangumi 动漫分类→视频数据源 / Turso Hrana 同步 / Keystore 加密令牌 / 无明文 JWT 检查完成")
 
 
 

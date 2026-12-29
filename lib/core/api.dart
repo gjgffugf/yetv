@@ -5,6 +5,7 @@ import 'prefs.dart';
 import 'models.dart';
 import 'acgbibi_source.dart';
 import 'bangumi.dart';
+import 'bangumi_catalog.dart';
 
 /// 数据源自检结果（一条 = 一次请求）。UI 按 label+start 归并展示。
 class DoubanProbe {
@@ -1163,6 +1164,19 @@ class Api {
       );
     }
     return out;
+  }
+
+  /// 【第八十六轮】动漫分类改由 Bangumi 提供数据。
+  /// 返回的 DoubanItem 只含发现信息；点进详情页后由 title 触发
+  /// searchGrouped() 再去请求真正的视频数据源（含 ACG 精品精确绑定）。
+  /// 按 start/limit 切片，兼容首页既有分页与去重逻辑。
+  Future<List<DoubanItem>> bangumiCalendar(String tag,
+      {int limit = 24, int start = 0}) async {
+    final all = await BangumiCatalog.calendar(tag);
+    if (start >= all.length || limit <= 0) return <DoubanItem>[];
+    final slice = all.sublist(start, (start + limit).clamp(0, all.length));
+    await _warmRateCache(slice);
+    return slice;
   }
 
   Future<List<DoubanItem>> douban(String type, String tag,

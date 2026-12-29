@@ -3,6 +3,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../core/api.dart';
 import '../core/acgbibi_source.dart';
+import '../core/secure_config.dart';
+import '../core/turso_cloud.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
 import '../core/update.dart';
@@ -32,12 +34,54 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _acgbibiEnabled = true;
   /// 【第六十六轮补丁】一键探活状态；【第七十八轮】结果不再铺在设置页
   bool _acgbibiProbing = false;
+  /// 【第八十六轮】Turso 云端同步
+  bool _cloudSync = true;
+  bool _cloudBusy = false;
+  String _cloudStatus = '';
+  final TextEditingController _tokenCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _loadAcgbibiEnabled();
+    _loadCloudSync();
+  }
 
+  @override
+  void dispose() {
+    _tokenCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCloudSync() async {
+    final v = await widget.prefs.cloudSyncEnabled;
+    if (mounted) setState(() => _cloudSync = v);
+  }
+
+  Future<void> _cloudPush() async {
+    if (_cloudBusy) return;
+    setState(() => _cloudBusy = true);
+    try {
+      final ok = await TursoCloud.push(widget.prefs);
+      if (mounted) setState(() => _cloudStatus = TursoCloud.lastDiag);
+      if (mounted && !ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('云端同步失败，可稍后重试')));
+      }
+    } finally {
+      if (mounted) setState(() => _cloudBusy = false);
+    }
+  }
+
+  Future<void> _replaceToken() async {
+    final t = _tokenCtrl.text.trim();
+    if (t.isEmpty) return;
+    final ok = await SecureConfig.instance.setCloudToken(t);
+    _tokenCtrl.clear();
+    if (mounted) {
+      setState(() => _cloudStatus =
+          ok ? '令牌已加密保存（Keystore）' : '令牌保存失败');
+    }
   }
 
   Future<void> _loadAcgbibiEnabled() async {
@@ -436,6 +480,73 @@ class _SettingsPageState extends State<SettingsPage> {
                             child: const Text('通过 JS 验证'),
                           ),
                         ),
+                      ]),
+
+                      const SizedBox(height: kGap),
+
+                      // 【第八十六轮】Turso 云端同步：头像/偏好/搜索历史
+                      _card(c, '云端同步（Turso）', [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text('同步偏好设置 / 搜索历史 / 头像',
+                                  style: TextStyle(
+                                      color: Colors.white, fontSize: 14)),
+                            ),
+                            GlassSwitch(
+                              value: _cloudSync,
+                              onChanged: (v) async {
+                                await widget.prefs.setCloudSyncEnabled(v);
+                                if (mounted) setState(() => _cloudSync = v);
+                              },
+                              activeColor: st.brand,
+                            ),
+                          ],
+                        ),
+                        if (_cloudStatus.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(_cloudStatus,
+                              style: TextStyle(
+                                  color: st.brand, fontSize: 11)),
+                        ],
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: GlassOutlinedButton(
+                            onPressed: _cloudBusy ? null : _cloudPush,
+                            child: Text(
+                                _cloudBusy ? '正在同步…' : '立即同步'),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _tokenCtrl,
+                              obscureText: true,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 12),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: '轮换后粘贴新令牌（加密保存）',
+                                hintStyle: const TextStyle(
+                                    color: Colors.white38, fontSize: 11),
+                                filled: true,
+                                fillColor: Colors.white.withOpacity(0.08),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          GlassOutlinedButton(
+                            onPressed: _replaceToken,
+                            child: const Text('替换',
+                                style: TextStyle(fontSize: 12)),
+                          ),
+                        ]),
                       ]),
 
                       const SizedBox(height: kGap),
