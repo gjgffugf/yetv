@@ -3739,6 +3739,27 @@ def check_ui_and_download_fixes():
             if bad in ae90:
                 add("E", f"avatar_editor.dart 含压缩/无关实现：{bad}")
     info.append("第九十轮：圆形头像编辑页 / 滑动缩放定位 / 确定后无损 PNG 上传 / 不压缩 检查完成")
+    # ---- 第九十一轮：编辑页编译错误修复（Rect.fromCenter / ByteData / 0 警） ----
+    ae91 = _read(F("lib/ui/avatar_editor.dart",
+                   "YETVPlusFlutter/lib/ui/avatar_editor.dart"))
+    ds91 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    mn91 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    if ae91:
+        for k in ("import 'dart:typed_data';", "final ByteData? bd =",
+                  "width: w,", "height: h,",
+                  "width: image.width * scale,",
+                  "height: image.height * scale,"):
+            if k not in ae91:
+                add("E", f"avatar_editor.dart 缺 {k}（第九十一轮编译修复未落地）")
+        for bad in ("size: Size(w, h)", "ui.ByteData", "size: Size(image.width"):
+            if bad in ae91:
+                add("E", f"avatar_editor.dart 回归了错误写法：{bad}")
+    if ds91 and "// ignore: unused_element" not in ds91:
+        add("E", "download_service.dart 缺 _threads 未使用告警屏蔽（CI 会出 warning）")
+    if mn91 and "// ignore: unused_import" not in mn91:
+        add("E", "main.dart 缺 tip_toast 未使用 import 告警屏蔽（CI 会出 warning）")
+    info.append("第九十一轮：Rect.fromCenter 参数 / ByteData 命名空间 / 0 警 检查完成")
 
 
 

@@ -481,6 +481,10 @@ jobs:
           # 【第九十轮】圆形头像编辑页 / 确定后无损上传
           chk ${P}lib/ui/profile.dart "AvatarEditorPage(" "data:image/png;base64," "await TursoCloud.push(widget.prefs);"
           chk ${P}lib/ui/avatar_editor.dart "class AvatarEditorPage" "ClipOval(" "ui.ImageByteFormat.png" "onScaleUpdate" "_clampOffset"
+          # 【第九十一轮】编辑页编译错误 / 0 警
+          chk ${P}lib/ui/avatar_editor.dart "import 'dart:typed_data';" "final ByteData? bd =" "width: w," "height: h,"
+          chk ${P}lib/core/download_service.dart "// ignore: unused_element"
+          chk ${P}lib/main.dart "// ignore: unused_import"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

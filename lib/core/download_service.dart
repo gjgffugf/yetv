@@ -426,6 +426,7 @@ class DownloadService extends ChangeNotifier {
 
   /// 【第三十一轮】历史兼容方法（设置页早已移除线程开关），不再被下载链路调用。
   /// 多集并发只用于「整合下载」，由 bundleConcurrency 单独控制。
+  // ignore: unused_element
   Future<int> _threads() async => 1;
 
   /// 【第八十九轮】强制全速下载：不接受任何降速/单线程设置。

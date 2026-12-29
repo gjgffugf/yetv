@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -68,7 +69,8 @@ class _AvatarEditorPageState extends State<AvatarEditorPage> {
     final h = img.height * a;
     return Rect.fromCenter(
       center: Offset(s / 2, s / 2) + _offset,
-      size: Size(w, h),
+      width: w,
+      height: h,
     );
   }
 
@@ -121,7 +123,7 @@ class _AvatarEditorPageState extends State<AvatarEditorPage> {
         Paint(),
       );
       final ui.Image out = await rec.endRecording().toImage(outW, outH);
-      final ui.ByteData? bd =
+      final ByteData? bd =
           await out.toByteData(format: ui.ImageByteFormat.png);
       if (bd == null) throw StateError('PNG 编码失败');
       final dir = await getApplicationDocumentsDirectory();
@@ -278,7 +280,8 @@ class _AvatarPainter extends CustomPainter {
     canvas.clipRect(Offset.zero & s);
     final Rect dst = Rect.fromCenter(
       center: Offset(size / 2, size / 2) + offset,
-      size: Size(image.width * scale, image.height * scale),
+      width: image.width * scale,
+      height: image.height * scale,
     );
     canvas.drawImageRect(
       image,
