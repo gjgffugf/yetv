@@ -3644,10 +3644,10 @@ def check_ui_and_download_fixes():
                   "await pull(p, apply: true);"):
             if k not in tc89:
                 add("E", f"turso_cloud.dart 缺 {k}（第八十九轮云端只读一次/头像上传未落地）")
-    if pf89 and ("base64Encode(bytes)" not in pf89 or
-                 "maxWidth: 256" not in pf89 or
-                 "setUserAvatarData(data)" not in pf89):
-        add("E", "profile.dart 头像未压缩成 base64 上传")
+    # 【第九十轮】头像改为「圆形编辑页 → 确定后无损上传」，不再是选图即压缩。
+    if pf89 and ("setUserAvatarData(" not in pf89 or
+                 "AvatarEditorPage(" not in pf89):
+        add("E", "profile.dart 未接头像编辑页 / 未提交头像数据")
     if pr89 and ("Future<String> get userAvatarData" not in pr89 or
                  "Future<bool> get cloudSyncEnabled async => true;" not in pr89 or
                  "Future<String> get bangumiCalendarCache" not in pr89):
@@ -3705,6 +3705,40 @@ def check_ui_and_download_fixes():
         if "if (!ip.hasVideo) {" in fb89 or "if (mainVMs <= 0 || ipVMs <= 0) {" in fb89:
             add("E", "ffmpeg_bridge.dart 又把探测结果当必需前置（片头会再次加不上）")
     info.append("第八十九轮：头像上传/观看记录云端 / 云同步强制开启 / Bangumi 多端点落盘兜底 / 硬保活 / 全速下载 / 布局形变 / 倒计时提示 / 片头体积证据 检查完成")
+    # ---- 第九十轮：头像编辑页（圆形预览 / 滑动定位 / 确定后无损上传） ----
+    pf90 = _read(F("lib/ui/profile.dart", "YETVPlusFlutter/lib/ui/profile.dart"))
+    ae90 = _read(F("lib/ui/avatar_editor.dart",
+                   "YETVPlusFlutter/lib/ui/avatar_editor.dart"))
+    if pf90:
+        for k in ("import 'avatar_editor.dart';",
+                  "AvatarEditorPage(",
+                  "MaterialPageRoute<String>",
+                  "data:image/png;base64,",
+                  "await widget.prefs.setUserAvatar(cropped);",
+                  "await st.setProfile(_nameCtrl.text, cropped);",
+                  "await TursoCloud.push(widget.prefs);"):
+            if k not in pf90:
+                add("E", f"profile.dart 缺 {k}（第九十轮头像编辑链路未落地）")
+        for bad in ("maxWidth: 256", "imageQuality: 78",
+                    "头像会压缩后随云端同步上传"):
+            if bad in pf90:
+                add("E", f"profile.dart 仍在压缩头像 / 旧文案：{bad}")
+    if ae90 is None:
+        add("E", "缺 lib/ui/avatar_editor.dart（圆形头像编辑页）")
+    elif ae90:
+        for k in ("class AvatarEditorPage", "ClipOval(",
+                  "onScaleStart: (d) => _onScaleStart(d, s, img)",
+                  "onScaleUpdate: (d) => _onScaleUpdate(d, s, img)",
+                  "_clampOffset", "_baseScale(", "_drawRect(",
+                  "ui.ImageByteFormat.png", "getApplicationDocumentsDirectory()",
+                  "Navigator.of(context).pop(f.path)",
+                  "class _AvatarPainter", "_maxScale = 4"):
+            if k not in ae90:
+                add("E", f"avatar_editor.dart 缺 {k}（第九十轮编辑页未落地）")
+        for bad in ("imageQuality", "maxWidth: 256", "libx264"):
+            if bad in ae90:
+                add("E", f"avatar_editor.dart 含压缩/无关实现：{bad}")
+    info.append("第九十轮：圆形头像编辑页 / 滑动缩放定位 / 确定后无损 PNG 上传 / 不压缩 检查完成")
 
 
 

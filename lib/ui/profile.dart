@@ -11,9 +11,10 @@ import '../state/app_state.dart';
 import 'widgets.dart';
 import 'theme.dart';
 import 'glass/glass_widgets.dart';
+import 'avatar_editor.dart';
 
 /// 【第八十七轮】个人信息页：「我的」顶部头像或名字点击进入。
-/// 可更换头像（本地相册路径）、修改昵称，保存后立即同步到 Turso。
+/// 可更换头像（先进圆形编辑页调整显示区域）、修改昵称，保存后立即同步到 Turso。
 class ProfilePage extends StatefulWidget {
   final Prefs prefs;
   const ProfilePage({super.key, required this.prefs});
@@ -43,20 +44,38 @@ class _ProfilePageState extends State<ProfilePage> {
     super.dispose();
   }
 
-  /// 【第八十九轮】选图即压缩到 256px 并转 base64 落盘，随云端同步上传；
-  /// 云端读一次后写回本机缓存，换设备也能显示。
+  /// 【第九十轮】选图后先弹出圆形头像编辑页，用户滑动/缩放确定显示区域；
+  /// 点「确定」拿到无损 PNG 裁剪结果后才提交上传（本地 + Turso）。
+  /// 原图不做任何压缩/缩小：pickImage 不带尺寸与质量参数，裁剪按原始
+  /// 像素 1:1 输出 PNG，base64 上传的就是这块区域的原始数据。
   Future<void> _pickAvatar() async {
     try {
-      final x = await _picker.pickImage(
-          source: ImageSource.gallery,
-          maxWidth: 256,
-          maxHeight: 256,
-          imageQuality: 78);
-      if (x == null) return;
-      final bytes = await File(x.path).readAsBytes();
-      final data = 'data:image/jpeg;base64,${base64Encode(bytes)}';
-      await widget.prefs.setUserAvatarData(data);
-      if (mounted) setState(() => _avatar = x.path);
+      final x = await _picker.pickImage(source: ImageSource.gallery);
+      if (x == null || !mounted) return;
+      final st = context.read<AppState>();
+      final String? cropped = await Navigator.of(context).push<String>(
+        MaterialPageRoute<String>(
+          builder: (_) => AvatarEditorPage(
+            imagePath: x.path,
+            brand: st.brand,
+          ),
+        ),
+      );
+      if (cropped == null || cropped.isEmpty || !mounted) return;
+      final bytes = await File(cropped).readAsBytes();
+      await widget.prefs
+          .setUserAvatarData('data:image/png;base64,${base64Encode(bytes)}');
+      await widget.prefs.setUserAvatar(cropped);
+      await st.setProfile(_nameCtrl.text, cropped);
+      if (!mounted) return;
+      setState(() {
+        _avatar = cropped;
+        _status = '头像已上传';
+      });
+      // 确定之后才真正提交到云端。
+      try {
+        await TursoCloud.push(widget.prefs);
+      } catch (_) {}
     } catch (_) {}
   }
 
@@ -188,7 +207,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: Text(
-                          '头像会压缩后随云端同步上传，换设备也能显示；'
+                          '选图后可在圆形编辑页滑动调整显示位置，点确定后无损上传；'
                           '观看记录只按片名记看到第几集。',
                           style: TextStyle(
                               color: c.textSecondary, fontSize: 11, height: 1.5),
