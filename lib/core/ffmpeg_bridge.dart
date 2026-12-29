@@ -382,7 +382,6 @@ class FFmpegBridge {
     if (!videoPath.toLowerCase().endsWith('.mp4') || !await f.exists()) {
       return false;
     }
-    final _MediaProbe p = await _probe(videoPath);
     final int vMs = await _streamMs(videoPath, true);
     final int aMs = await _streamMs(videoPath, false);
     if (vMs <= 0 || aMs <= 0 || aMs - vMs <= 2000) return false;

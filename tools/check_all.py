@@ -3601,6 +3601,19 @@ def check_ui_and_download_fixes():
     if mn87 and "st.refreshProfile()" not in mn87:
         add("E", "main.dart 云端下拉后未刷新个人信息")
     info.append("第八十七轮：片头探测失败走统一时基兜底 / 个人信息页换头像改昵称 / 云端同步资料 检查完成")
+    # ---- 第八十八轮：CI 编译错误修复（AppColors 无 text getter） ----
+    de88 = _read(F("lib/ui/detail.dart",
+                   "YETVPlusFlutter/lib/ui/detail.dart"))
+    fb88 = _read(F("lib/core/ffmpeg_bridge.dart",
+                   "YETVPlusFlutter/lib/core/ffmpeg_bridge.dart"))
+    if de88:
+        if "color: c.text," in de88 or "color: c.text)" in de88:
+            add("E", "detail.dart 用了不存在的 AppColors.text（应用 textPrimary）")
+        if "color: c.textPrimary, fontSize: 13" not in de88:
+            add("E", "detail.dart 验证卡片标题未用 c.textPrimary")
+    if fb88 and "final _MediaProbe p = await _probe(videoPath);" in fb88:
+        add("E", "ffmpeg_bridge.dart 仍有未使用的局部变量 p（unused_local_variable）")
+    info.append("第八十八轮：AppColors.text → textPrimary / 删除未用变量 p / CI 静态分析可过 检查完成")
 
 
 

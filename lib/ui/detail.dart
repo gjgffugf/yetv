@@ -325,7 +325,7 @@ class _DetailPageState extends State<DetailPage> {
           children: [
             Text('还没有保存 JS 验证码 cookie',
                 style: TextStyle(
-                    color: c.text, fontSize: 13, fontWeight: FontWeight.w600)),
+                    color: c.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
             Text('在下面网页里点「继续访问」通过验证，再点网页下面的按钮；'
                 '验证过后会直接列出剧集。',

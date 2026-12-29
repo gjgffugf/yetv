@@ -464,6 +464,8 @@ jobs:
           chk ${P}lib/ui/mine.dart "ProfilePage(prefs: widget.prefs)" "st.userName.isEmpty ? '我的' : st.userName"
           chk ${P}lib/core/turso_cloud.dart "'profile_name'" "p.setUserAvatar(v)"
           chk ${P}lib/main.dart "st.refreshProfile()"
+          # 【第八十八轮】AppColors.text 编译错误 / 未用变量
+          chk ${P}lib/ui/detail.dart "color: c.textPrimary, fontSize: 13"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1
