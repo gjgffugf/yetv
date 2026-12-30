@@ -48,14 +48,27 @@ class _AcgVerifyPageState extends State<AcgVerifyPage> {
   void dispose() {
     // WebViewController 随页面销毁，挂着的 fetch 会失效，必须清空回退 Dio。
     // 方法 tear-off 每次求值不是同一对象，不能用 identical 判定。
+    // 【第九十二轮】连 session.controller / onEvent 一起清，否则详情页
+    // 内嵌验证框会拿到已销毁的 controller，导致「不弹验证框、只显示 0 集」。
     AcgbibiSource.webFetch = null;
+    final s = AcgWebSession.instance;
+    if (s.controller == _controller) {
+      s.controller = null;
+      s.onEvent = null;
+    }
     _wordCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _init() async {
     await _session.attach(_controller);
+    // 【第九十二轮】网页里的「继续访问」点击/脚本错误回报到状态栏，
+    // App 在用户点过之后主动复检，不依赖页面自己跳转。
+    _session.onEvent = _onWebEvent;
     await _controller.setNavigationDelegate(NavigationDelegate(
+      // 显式放行所有导航：验证脚本写 cookie 后会 reload / 跳转，
+      // 不设 onNavigationRequest 时个别 WebView 版本会拦掉脚本发起的跳转。
+      onNavigationRequest: (_) => NavigationDecision.navigate,
       onPageFinished: (_) => unawaited(_onPageFinished()),
       onWebResourceError: (e) {
         if (mounted) setState(() => _status = '加载异常：${e.description}');
@@ -82,17 +95,46 @@ class _AcgVerifyPageState extends State<AcgVerifyPage> {
     await _controller.loadRequest(Uri.parse(_searchUrl));
   }
 
+  /// 网页内事件：点了「继续访问」→ 稍等脚本写完 cookie 后主动复检；
+  /// 脚本报错 → 直接显示，避免「点了没反应」却没有任何线索。
+  void _onWebEvent(String ev) {
+    if (!mounted) return;
+    if (ev.startsWith('error:')) {
+      setState(() => _status = '网页脚本报错：${ev.substring(6)}');
+      return;
+    }
+    if (ev == 'continue' || ev == 'found') {
+      if (ev == 'continue') {
+        setState(() => _status = '已收到「继续访问」点击，正在等待验证生效…');
+        Future<void>.delayed(const Duration(milliseconds: 1800), () {
+          if (mounted) unawaited(_onPageFinished());
+        });
+      }
+    }
+  }
+
   Future<void> _onPageFinished() async {
     if (_working) return;
     _working = true;
+    await _session.injectClickWatch();
     if (mounted) setState(() => _status = '页面已加载，正在检查 JS 验证…');
     final ok = await _session.check(_searchUrl);
     if (!mounted) return;
     if (ok) {
       await _save();
     } else {
+      // 用户点了网页按钮却没反应时，App 侧兜底触发一次（不覆盖原逻辑）。
+      final tapped = await _session.tapContinue();
+      if (tapped == 'clicked') {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        if (await _session.check(_searchUrl)) {
+          await _save();
+          _working = false;
+          return;
+        }
+      }
       setState(() => _status =
-          '${_session.status}；请在下方网页里点「继续访问」，完成后再点「保存会话」');
+          '${_session.status}；请在下方网页里点「继续访问」（或点下方按钮），完成后再点「保存会话」${tapped == 'not-found' ? '（页面未找到按钮）' : ''}');
     }
     _working = false;
   }
@@ -106,9 +148,30 @@ class _AcgVerifyPageState extends State<AcgVerifyPage> {
   }
 
   /// 用已验证的 WebView 会话批量建全站索引并落盘。
+  /// 【第九十二轮】必须先 check 通过：之前手动点「保存会话」会绕过验证，
+  /// 把站点自设的无效 cookie 落盘，详情页误判已验证 → 不再弹验证框、永远 0 集。
   Future<void> _save() async {
     if (_working && _saved) return;
     _working = true;
+    if (mounted) setState(() => _status = '正在复检 JS 验证…');
+    bool ok = await _session.check(_searchUrl);
+    if (!ok) {
+      // 顺手替用户点一次网页按钮，再给脚本一点时间写 cookie。
+      final tapped = await _session.tapContinue();
+      if (tapped == 'clicked') {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        ok = await _session.check(_searchUrl);
+      }
+    }
+    if (!ok) {
+      await widget.prefs.setAcgVerified(false);
+      if (mounted) {
+        setState(() => _status =
+            '${_session.status}；未通过 JS 验证，不会保存无效 cookie。请在下方网页点「继续访问」');
+      }
+      _working = false;
+      return;
+    }
     if (mounted) setState(() => _status = '验证已通过，正在建立全站标题索引…');
     final all = <String, String>{};
     final pages = <String>[
@@ -128,6 +191,7 @@ class _AcgVerifyPageState extends State<AcgVerifyPage> {
       AcgbibiSource.setCookie(cookie);
       await widget.prefs.setAcgCookie(cookie);
     }
+    await widget.prefs.setAcgVerified(true);
     // 页面存活期间让同一会话继续可被适配器复用；dispose 时清空。
     AcgbibiSource.webFetch = _session.fetch;
     _saved = true;

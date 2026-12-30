@@ -3760,6 +3760,68 @@ def check_ui_and_download_fixes():
     if mn91 and "// ignore: unused_import" not in mn91:
         add("E", "main.dart 缺 tip_toast 未使用 import 告警屏蔽（CI 会出 warning）")
     info.append("第九十一轮：Rect.fromCenter 参数 / ByteData 命名空间 / 0 警 检查完成")
+    # ---- 第九十二轮：布局骨架贴合截图 / 验证判定 / 继续访问兜底 / 令牌框移除 ----
+    mn92 = _read(F("lib/main.dart", "YETVPlusFlutter/lib/main.dart"))
+    se92 = _read(F("lib/ui/settings.dart", "YETVPlusFlutter/lib/ui/settings.dart"))
+    pr92 = _read(F("lib/core/prefs.dart", "YETVPlusFlutter/lib/core/prefs.dart"))
+    ws92 = _read(F("lib/core/acg_web_session.dart",
+                   "YETVPlusFlutter/lib/core/acg_web_session.dart"))
+    av92 = _read(F("lib/ui/acg_verify.dart", "YETVPlusFlutter/lib/ui/acg_verify.dart"))
+    dt92 = _read(F("lib/ui/detail.dart", "YETVPlusFlutter/lib/ui/detail.dart"))
+    if mn92:
+        for k in ("String _morphFrom = 'home';", "String _morphTo = 'home';",
+                  "from: _morphFrom,", "to: _morphTo,",
+                  "_morphFrom = _current;", "_morphTo = r;",
+                  "case 'download':", "case 'direct':",
+                  "[0.05, 0.085, 0.90, 0.30]", "[0.04, 0.08, 0.92, 0.25]",
+                  "[0.52, 0.345, 0.44, 0.055]"):
+            if k not in mn92:
+                add("E", f"main.dart 缺 {k}（第九十二轮布局形变修复未落地）")
+        if "to: _pendingRoute ?? _current" in mn92:
+            add("E", "main.dart 形变终点仍随换页中途改变")
+    if se92:
+        for bad in ("轮换后粘贴新令牌", "_tokenCtrl", "_replaceToken()",
+                    "'../core/secure_config.dart'"):
+            if bad in se92:
+                add("E", f"settings.dart 仍残留令牌输入框：{bad}")
+        if "_cloudBusy ? '正在同步…' : '立即同步'" not in se92:
+            add("E", "settings.dart 缺立即同步按钮")
+    if pr92 and ("Future<bool> get acgVerified" not in pr92 or
+                 "Future<void> setAcgVerified(bool v)" not in pr92):
+        add("E", "prefs.dart 缺 acgVerified 验证标记")
+    if ws92:
+        for k in ("void Function(String event)? onEvent;",
+                  "Future<void> injectClickWatch()",
+                  "Future<String> tapContinue()",
+                  "window.addEventListener(\"error\"",
+                  "document.addEventListener(\"click\""):
+            if k not in ws92:
+                add("E", f"acg_web_session.dart 缺 {k}（继续访问点击兜底未落地）")
+    if av92:
+        for k in ("onNavigationRequest: (_) => NavigationDecision.navigate",
+                  "_session.onEvent = _onWebEvent;",
+                  "await _session.injectClickWatch()",
+                  "await widget.prefs.setAcgVerified(true);",
+                  "await widget.prefs.setAcgVerified(false);",
+                  "s.controller = null;",
+                  "final tapped = await _session.tapContinue();"):
+            if k not in av92:
+                add("E", f"acg_verify.dart 缺 {k}（验证页修复未落地）")
+    if dt92:
+        for k in ("final bool verified = await widget.prefs.acgVerified;",
+                  "await widget.prefs.setAcgVerified(true);",
+                  "s.onEvent = _onVerifyWebEvent;",
+                  "await s.injectClickWatch();",
+                  "final tapped = await s.tapContinue();",
+                  "onNavigationRequest: (_) => NavigationDecision.navigate",
+                  "_acgNeedVerify = true;"):
+            if k not in dt92:
+                add("E", f"detail.dart 缺 {k}（第九十二轮验证引导修复未落地）")
+        if ("if (cookie.isNotEmpty) {\n"
+            "      AcgbibiSource.setCookie(cookie);\n"
+            "      if (_acgNeedVerify)") in dt92:
+            add("E", "detail.dart 仍只看 cookie 非空就跳过验证引导")
+    info.append("第九十二轮：布局骨架贴合真机截图 / 形变起止固定 / 令牌框移除 / 验证标记 / 继续访问点击兜底 检查完成")
 
 
 

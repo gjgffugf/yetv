@@ -617,6 +617,14 @@ class Prefs {
   Future<void> setAcgCookie(String v) async =>
       (await sp).setString('acg_cookie', v);
 
+  /// 【第九十二轮】只有 WebView 会话里「搜索页不再出现验证挑战」才算通过。
+  /// 之前只看 cookie 字符串非空：验证页点了「保存会话」但「继续访问」没生效时，
+  /// 会把站点自设的无效 cookie 落盘，详情页据此跳过验证引导 → 永远 0 集。
+  Future<bool> get acgVerified async =>
+      (await sp).getBool('acg_verified') ?? false;
+  Future<void> setAcgVerified(bool v) async =>
+      (await sp).setBool('acg_verified', v);
+
   Future<void> logout() async {
     await setCookie('');
     await setRole('');

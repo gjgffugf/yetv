@@ -3,7 +3,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../core/api.dart';
 import '../core/acgbibi_source.dart';
-import '../core/secure_config.dart';
 import '../core/turso_cloud.dart';
 import '../core/models.dart';
 import '../core/prefs.dart';
@@ -37,7 +36,6 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 【第八十九轮】Turso 云端同步默认开启且不可关闭，无开关状态。
   bool _cloudBusy = false;
   String _cloudStatus = '';
-  final TextEditingController _tokenCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -47,11 +45,6 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.prefs.setCloudSyncEnabled(true);
   }
 
-  @override
-  void dispose() {
-    _tokenCtrl.dispose();
-    super.dispose();
-  }
 
   Future<void> _cloudPush() async {
     if (_cloudBusy) return;
@@ -65,17 +58,6 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     } finally {
       if (mounted) setState(() => _cloudBusy = false);
-    }
-  }
-
-  Future<void> _replaceToken() async {
-    final t = _tokenCtrl.text.trim();
-    if (t.isEmpty) return;
-    final ok = await SecureConfig.instance.setCloudToken(t);
-    _tokenCtrl.clear();
-    if (mounted) {
-      setState(() => _cloudStatus =
-          ok ? '令牌已加密保存（Keystore）' : '令牌保存失败');
     }
   }
 
@@ -498,26 +480,6 @@ class _SettingsPageState extends State<SettingsPage> {
                             child: Text(
                                 _cloudBusy ? '正在同步…' : '立即同步'),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _tokenCtrl,
-                          obscureText: true,
-                          style: const TextStyle(
-                              color: Colors.white, fontSize: 12),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: '轮换后粘贴新令牌（加密保存）',
-                            hintStyle: const TextStyle(
-                                color: Colors.white38, fontSize: 11),
-                            filled: true,
-                            fillColor: Colors.white.withOpacity(0.08),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                          onSubmitted: (_) => _replaceToken(),
                         ),
                       ]),
 

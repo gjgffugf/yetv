@@ -125,9 +125,11 @@ class _DetailPageState extends State<DetailPage> {
   void dispose() {
     // 内嵌 WebView 随详情页销毁，挂着的 fetch 必须清掉回退 Dio，
     // 否则设置页/下一个详情页会拿到失效的 controller。
-    if (AcgWebSession.instance.controller == _verifyController) {
+    final s = AcgWebSession.instance;
+    if (s.controller == _verifyController) {
       AcgbibiSource.webFetch = null;
-      AcgWebSession.instance.controller = null;
+      s.controller = null;
+      s.onEvent = null;
     }
     _sourceScroll.dispose();
     super.dispose();
@@ -234,13 +236,17 @@ class _DetailPageState extends State<DetailPage> {
       '${AcgbibiSource.base}/search/${Uri.encodeComponent('仙逆')}'
       '-------------.html';
 
-  /// 当前源是 ACG 精品时，检查 JS 验证 cookie 是否落盘。
-  /// 已保存 → 直接列出剧集（把 cookie 灌回适配器）；未保存 → 在选集
+  /// 当前源是 ACG 精品时，检查 JS 验证是否真正通过。
+  /// 【第九十二轮】判定从「cookie 字符串非空」改成「acgVerified 标记」：
+  /// 验证页点了「保存会话」但「继续访问」没生效时，会落盘站点自设的
+  /// 无效 cookie，旧版据此跳过引导 → 选了精品线路却只显示 0 集。
+  /// 已验证 → 直接列出剧集（把 cookie 灌回适配器）；未验证 → 在选集
   /// 窗口原位起一个可见 WebView，让用户点网页里的「继续访问」。
   Future<void> _checkAcgVerify() async {
+    final bool verified = await widget.prefs.acgVerified;
     final String cookie = await widget.prefs.acgCookie;
     if (!mounted) return;
-    if (cookie.isNotEmpty) {
+    if (verified && cookie.isNotEmpty) {
       AcgbibiSource.setCookie(cookie);
       if (_acgNeedVerify) setState(() => _acgNeedVerify = false);
       return;
@@ -249,41 +255,86 @@ class _DetailPageState extends State<DetailPage> {
       if (_acgNeedVerify) setState(() => _acgNeedVerify = false);
       return;
     }
+    // 无效 cookie 会污染后续所有 Dio 请求头，先清掉再起验证会话。
+    if (cookie.isNotEmpty) {
+      AcgbibiSource.setCookie('');
+      await widget.prefs.setAcgCookie('');
+    }
     await _initVerifyWebView();
   }
 
   Future<void> _initVerifyWebView() async {
-    if (_verifyController != null) {
-      if (!_acgNeedVerify && mounted) setState(() => _acgNeedVerify = true);
+    // 无论 WebView 初始化是否出错，都保证把验证引导显示出来，
+    // 不能再出现「没验证却不弹框、只显示 0 集」。
+    try {
+      if (_verifyController != null) {
+        if (!_acgNeedVerify && mounted) setState(() => _acgNeedVerify = true);
+        return;
+      }
+      final WebViewController c = WebViewController();
+      _verifyController = c;
+      final AcgWebSession s = AcgWebSession.instance;
+      await s.attach(c);
+      s.onEvent = _onVerifyWebEvent;
+      await c.setNavigationDelegate(NavigationDelegate(
+        onNavigationRequest: (_) => NavigationDecision.navigate,
+        onPageFinished: (_) => unawaited(_trySaveVerify()),
+        onWebResourceError: (e) {
+          if (mounted) {
+            setState(() => _verifyStatus = '网页加载异常：${e.description}');
+          }
+        },
+      ));
+      await c.loadRequest(Uri.parse(_verifyUrl));
+      if (mounted) {
+        setState(() {
+          _acgNeedVerify = true;
+          _verifyStatus = '正在加载验证页，若出现「继续访问」请点一下';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _acgNeedVerify = true;
+          _verifyStatus = '验证页初始化异常：$e；可到设置页「通过 JS 验证」';
+        });
+      }
+    }
+  }
+
+  /// 网页内点了「继续访问」→ 等脚本写完 cookie 后 App 主动复检；
+  /// 脚本报错直接写进状态，避免「点了没反应」没有任何线索。
+  void _onVerifyWebEvent(String ev) {
+    if (!mounted) return;
+    if (ev.startsWith('error:')) {
+      setState(() => _verifyStatus = '网页脚本报错：${ev.substring(6)}');
       return;
     }
-    final WebViewController c = WebViewController();
-    _verifyController = c;
-    final AcgWebSession s = AcgWebSession.instance;
-    await s.attach(c);
-    await c.setNavigationDelegate(NavigationDelegate(
-      onPageFinished: (_) => unawaited(_trySaveVerify()),
-      onWebResourceError: (e) {
-        if (mounted) setState(() => _verifyStatus = '网页加载异常：${e.description}');
-      },
-    ));
-    await c.loadRequest(Uri.parse(_verifyUrl));
-    if (mounted) {
-      setState(() {
-        _acgNeedVerify = true;
-        _verifyStatus = '正在加载验证页，若出现「继续访问」请点一下';
+    if (ev == 'continue') {
+      setState(() => _verifyStatus = '已收到「继续访问」点击，正在保存会话…');
+      Future<void>.delayed(const Duration(milliseconds: 1800), () {
+        if (mounted) unawaited(_trySaveVerify());
       });
     }
   }
 
   /// 用真实 WebView 会话复检一次搜索页：不再出现验证挑战才算通过。
-  /// 通过后保存 cookie、把 webFetch 指向同一会话，并立刻重新解析剧集。
+  /// 通过后保存 cookie + 已验证标记、把 webFetch 指向同一会话，并立刻重新解析剧集。
   Future<void> _trySaveVerify() async {
     if (_verifyWorking) return;
     _verifyWorking = true;
     final AcgWebSession s = AcgWebSession.instance;
     try {
-      final bool ok = await s.check(_verifyUrl);
+      await s.injectClickWatch();
+      bool ok = await s.check(_verifyUrl);
+      if (!ok) {
+        // 用户点网页按钮没反应时，App 侧兜底触发一次（不覆盖原页面逻辑）。
+        final tapped = await s.tapContinue();
+        if (tapped == 'clicked') {
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          ok = await s.check(_verifyUrl);
+        }
+      }
       if (!mounted) return;
       if (!ok) {
         setState(() => _verifyStatus =
@@ -295,6 +346,7 @@ class _DetailPageState extends State<DetailPage> {
         AcgbibiSource.setCookie(cookie);
         await widget.prefs.setAcgCookie(cookie);
       }
+      await widget.prefs.setAcgVerified(true);
       AcgbibiSource.webFetch = s.fetch;
       setState(() {
         _acgNeedVerify = false;
