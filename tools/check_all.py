@@ -3822,6 +3822,34 @@ def check_ui_and_download_fixes():
             "      if (_acgNeedVerify)") in dt92:
             add("E", "detail.dart 仍只看 cookie 非空就跳过验证引导")
     info.append("第九十二轮：布局骨架贴合真机截图 / 形变起止固定 / 令牌框移除 / 验证标记 / 继续访问点击兜底 检查完成")
+    # ---- 第九十三轮：并行分段实时进度 / 分段复用 / 零进度降级 ----
+    ds93 = _read(F("lib/core/download_service.dart",
+                   "YETVPlusFlutter/lib/core/download_service.dart"))
+    if ds93:
+        for k in ("class _ParallelFallback implements Exception",
+                  "on _ParallelFallback catch (e)",
+                  "await _clearSegmentParts(t.id);",
+                  "Future<void> _clearSegmentParts(String id)",
+                  "final segToken = CancelToken();",
+                  "segToken.cancel('并行零进度')",
+                  "segToken.cancel('任务暂停')",
+                  "onChunk(c.length);",
+                  "void onChunk(int n)",
+                  "watchdog.cancel();",
+                  "if (has == want) {",
+                  "final pending = <int>[];",
+                  "await for (final c in f.openRead())",
+                  "if (resp.statusCode != 206) {",
+                  "t.speedBps = (since * 1000 / (now - lastTick)).round();",
+                  "if (token.isCancelled) rethrow;",
+                  "if (t.totalBytes <= 0) t.totalBytes = total;"):
+            if k not in ds93:
+                add("E", f"download_service.dart 缺 {k}（第九十三轮下载修复未落地）")
+        for bad in ("t.downloadedBytes += await f.length();",
+                    "sink.add(await f.readAsBytes());"):
+            if bad in ds93:
+                add("E", f"download_service.dart 仍有旧的整段才记进度/整段读内存写法：{bad}")
+    info.append("第九十三轮：并行分段实时进度 / 分段复用 / 零进度降级单线程 / 暂停传播 检查完成")
 
 
 

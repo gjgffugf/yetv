@@ -492,6 +492,8 @@ jobs:
           chk ${P}lib/core/acg_web_session.dart "Future<void> injectClickWatch()" "Future<String> tapContinue()"
           chk ${P}lib/ui/acg_verify.dart "await widget.prefs.setAcgVerified(true);" "onNavigationRequest: (_) => NavigationDecision.navigate"
           chk ${P}lib/ui/detail.dart "final bool verified = await widget.prefs.acgVerified;" "final tapped = await s.tapContinue();"
+          # 【第九十三轮】下载实时进度 / 分段复用 / 零进度降级
+          chk ${P}lib/core/download_service.dart "class _ParallelFallback implements Exception" "onChunk(c.length);" "segToken.cancel('并行零进度')" "if (has == want) {"
           if [ "$MISS" -ne 0 ]; then
             echo "::error::仓库源码不是最新交付版本：请把交付包 YETVPlusFlutter/ 下内容完整覆盖到仓库同名目录后重跑"
             exit 1

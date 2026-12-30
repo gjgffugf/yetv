@@ -16,6 +16,15 @@ import 'pts_ad_detector.dart';
 import 'download_foreground.dart';
 import 'zip_writer.dart';
 
+/// 【第九十三轮】并行分段不可用或长时间零进度时，抛给
+/// _downloadDirectOnce 立刻降级单线程，不进入外层「整段重试」。
+class _ParallelFallback implements Exception {
+  final String reason;
+  const _ParallelFallback(this.reason);
+  @override
+  String toString() => reason;
+}
+
 enum DownloadStatus {
   queued, running, paused, completed, failed, converting, zipping
 }
@@ -1547,6 +1556,8 @@ class DownloadService extends ChangeNotifier {
     }
   }
 
+  /// 【第九十三轮】并行分段不可用 / 长时间零进度：立刻降级单线程流式，
+  /// 不再让 8 路请求干等 15s×4 重试，也不再把已下载的分段重下。
   Future<void> _downloadDirectOnce(DownloadTask t, CancelToken token) async {
     final threads = await _fullSpeedThreads();
     final part = File(await _partPath(t));
@@ -1573,7 +1584,24 @@ class DownloadService extends ChangeNotifier {
     } catch (_) {}
 
     if (rangeOk && threads > 1) {
-      await _downloadDirectParallel(t, token, part, total, threads);
+      try {
+        await _downloadDirectParallel(t, token, part, total, threads);
+      } on _ParallelFallback catch (e) {
+        if (token.isCancelled) rethrow;
+        // 干净降级：清掉不完整残留，从头走单线程流式（实时进度 + 断点续传）。
+        await _clearSegmentParts(t.id);
+        if (await part.exists()) await part.delete();
+        t.downloadedBytes = 0;
+        t.percent = 0;
+        t.speedBps = 0;
+        t.totalBytes = total;
+        t.message = '并行不可用，已切单线程续传（${e.reason}）';
+        _notify();
+        await _downloadDirectSingle(t, token, part, 0);
+        // 服务器不给 content-length 时，保留 HEAD 探测到的总大小，
+        // 否则卡片会显示「0 B / 未知大小」而不是 603 MB。
+        if (t.totalBytes <= 0) t.totalBytes = total;
+      }
     } else {
       await _downloadDirectSingle(t, token, part, existing);
     }
@@ -1584,6 +1612,21 @@ class DownloadService extends ChangeNotifier {
     await part.rename(finalFile.path);
     t.filePath = finalFile.path;
     t.totalBytes = await finalFile.length();
+  }
+
+  /// 清掉某任务的所有分段临时文件（降级单线程前用）。
+  Future<void> _clearSegmentParts(String id) async {
+    try {
+      final d = await dir;
+      await for (final e in d.list()) {
+        if (e is File && e.path.contains('seg_${id}_') &&
+            e.path.endsWith('.bin')) {
+          try {
+            await e.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _downloadDirectSingle(
@@ -1615,14 +1658,17 @@ class DownloadService extends ChangeNotifier {
     await _streamTo(resp, part, t, existing, null);
   }
 
+  /// 【第九十三轮】8 段 Range 并行，但不再「整段写完才记进度」：
+  ///  * 每收到一个 chunk 就累计 downloadedBytes / speedBps / percent；
+  ///  * 已完整落盘的分段直接复用，重试不重下已完成的段；
+  ///  * 服务器忽略 Range / 403 / 416 / 8 秒零进度 → 抛 _ParallelFallback
+  ///    立刻降级单线程，避免「0 B / 0% 一直不动」。
   Future<void> _downloadDirectParallel(DownloadTask t, CancelToken token,
       File part, int total, int threads) async {
     final chunk = (total / threads).ceil();
     final parts = <File>[];
     t.totalBytes = total;
-    t.downloadedBytes = 0;
     t.message = '正在下载… $threads 线程';
-    _notify();
 
     int cursor = 0;
     final ranges = <List<int>>[];
@@ -1637,63 +1683,160 @@ class DownloadService extends ChangeNotifier {
       parts.add(File('$dirPath/seg_${t.id}_$i.bin'));
     }
 
-    // 分批并发，避免一次开 32 条连接把内存打满
-    const wave = 8;
-    for (var base = 0; base < ranges.length; base += wave) {
-      final end = (base + wave).clamp(0, ranges.length);
-      await Future.wait(List.generate(end - base, (k) async {
-        final i = base + k;
-        final r = ranges[i];
-        final resp = await _withRetry<Response<ResponseBody>>(() async {
-          return _dio.get<ResponseBody>(
-            t.url,
-            cancelToken: token,
-            options: Options(
-              responseType: ResponseType.stream,
-              connectTimeout: _directTimeout,
-              receiveTimeout: _directTimeout,
-              headers: {
-                'User-Agent': _ua,
-                'Accept': '*/*',
-                'Range': 'bytes=${r[0]}-${r[1]}',
-              },
-            ),
-          );
-        }, token);
-        if (resp.statusCode != 206 && resp.statusCode != 200) {
-          throw DioException(
-              requestOptions: resp.requestOptions,
-              response: resp,
-              message: '分段 ${i + 1} HTTP ${resp.statusCode}');
+    // 已完整落盘的分段直接复用；不完整的删掉重下。
+    int doneBytes = 0;
+    final pending = <int>[];
+    for (var i = 0; i < ranges.length; i++) {
+      final want = ranges[i][1] - ranges[i][0] + 1;
+      final f = parts[i];
+      final has = await f.exists() ? await f.length() : 0;
+      if (has == want) {
+        doneBytes += has;
+      } else {
+        if (await f.exists()) await f.delete();
+        pending.add(i);
+      }
+    }
+    t.downloadedBytes = doneBytes;
+    t.percent = (doneBytes * 100 ~/ total).clamp(0, 100);
+    t.speedBps = 0;
+    _notify();
+
+    // 局部 token：零进度看门狗只掐分段请求，不影响任务自身的暂停/取消。
+    final segToken = CancelToken();
+    int lastBytes = doneBytes;
+    int idleTicks = 0;
+    bool noProgress = false;
+    final Timer watchdog =
+        Timer.periodic(const Duration(seconds: 2), (tm) {
+      if (token.isCancelled) {
+        if (!segToken.isCancelled) segToken.cancel('任务暂停');
+        return;
+      }
+      if (t.downloadedBytes > lastBytes) {
+        lastBytes = t.downloadedBytes;
+        idleTicks = 0;
+      } else {
+        idleTicks++;
+        if (idleTicks >= 4 && !noProgress) {
+          noProgress = true;
+          segToken.cancel('并行零进度');
         }
-        final f = parts[i];
-        final sink = f.openWrite();
-        await for (final c in resp.data!.stream) {
-          sink.add(c);
-        }
-        await sink.flush();
-        await sink.close();
-        t.downloadedBytes += await f.length();
+      }
+    });
+
+    int lastTick = DateTime.now().millisecondsSinceEpoch;
+    int since = 0;
+    void onChunk(int n) {
+      if (token.isCancelled) {
+        if (!segToken.isCancelled) segToken.cancel('任务暂停');
+        return;
+      }
+      t.downloadedBytes += n;
+      since += n;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (now - lastTick >= 500) {
+        t.speedBps = (since * 1000 / (now - lastTick)).round();
+        since = 0;
+        lastTick = now;
         t.percent = (t.downloadedBytes * 100 ~/ total).clamp(0, 100);
         t.message = '正在下载… $threads 线程';
         _notify();
-      }));
+      }
     }
 
-    // 按 Range 顺序合并
-    final sink = part.openWrite();
-    for (final f in parts) {
-      sink.add(await f.readAsBytes());
+    try {
+      // 分批并发，避免一次开过多连接把内存打满
+      const wave = 8;
+      for (var base = 0; base < pending.length; base += wave) {
+        final end = (base + wave).clamp(0, pending.length);
+        await Future.wait(List.generate(end - base, (k) async {
+          final i = pending[base + k];
+          final r = ranges[i];
+          final resp = await _withRetry<Response<ResponseBody>>(() async {
+            return _dio.get<ResponseBody>(
+              t.url,
+              cancelToken: segToken,
+              options: Options(
+                responseType: ResponseType.stream,
+                connectTimeout: _directTimeout,
+                receiveTimeout: _directTimeout,
+                headers: {
+                  'User-Agent': _ua,
+                  'Accept': '*/*',
+                  'Range': 'bytes=${r[0]}-${r[1]}',
+                },
+              ),
+            );
+          }, segToken);
+          // 返回 200 说明服务器忽略了 Range（会重复写整片），必须降级。
+          if (resp.statusCode != 206) {
+            throw _ParallelFallback('分段 ${i + 1} HTTP ${resp.statusCode}');
+          }
+          final f = parts[i];
+          final sink = f.openWrite();
+          try {
+            await for (final c in resp.data!.stream) {
+              sink.add(c);
+              onChunk(c.length);
+            }
+            await sink.flush();
+            await sink.close();
+          } catch (_) {
+            try {
+              await sink.close();
+            } catch (_) {}
+            rethrow;
+          }
+        }));
+      }
+
+      // 长度校验：不完整就当网络中断，交给外层重试（已完成段会复用）。
+      for (var i = 0; i < ranges.length; i++) {
+        final want = ranges[i][1] - ranges[i][0] + 1;
+        final got = await parts[i].exists() ? await parts[i].length() : 0;
+        if (got != want) {
+          throw StateError('分段 ${i + 1} 不完整（$got/$want）');
+        }
+      }
+
+      // 合并阶段字节数不再增长，先停看门狗，避免被误判成「零进度」而降级重下。
+      watchdog.cancel();
+
+      // 按 Range 顺序流式合并，不把 600MB 整段读进内存。
+      if (await part.exists()) await part.delete();
+      final sink = part.openWrite(mode: FileMode.append);
+      for (final f in parts) {
+        await for (final c in f.openRead()) {
+          sink.add(c);
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      for (final f in parts) {
+        try {
+          await f.delete();
+        } catch (_) {}
+      }
+      t.downloadedBytes = total;
+      t.percent = 99;
+      t.message = '正在合并分段…';
+      _notify();
+    } catch (e) {
+      if (token.isCancelled) rethrow;
+      if (e is _ParallelFallback) {
+        if (!segToken.isCancelled) segToken.cancel('并行降级');
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        rethrow;
+      }
+      if (noProgress) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        throw _ParallelFallback('并行 8 秒零进度');
+      }
+      rethrow;
+    } finally {
+      watchdog.cancel();
     }
-    await sink.flush();
-    await sink.close();
-    for (final f in parts) {
-      try {
-        await f.delete();
-      } catch (_) {}
-    }
-    t.percent = 99;
-    _notify();
   }
 
   Future<void> _streamTo(Response<ResponseBody> resp, File part,
